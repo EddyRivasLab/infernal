@@ -21,6 +21,7 @@
 #include "hmmer.h"
 
 #include "infernal.h"
+#include "cm_fast_calibrate.h"
 
 #define OUTOPTS "-a,-b,-1,--mlhmm,--fhmm,--cp9ascm"
 
@@ -496,6 +497,15 @@ etarget_rule_of_format(int format)
  *              long CMs are often built with small --EmN etc.)
  *            The CM's own E-value parameters (ECM lines, from
  *            cmcalibrate) belong to the CM and are kept.
+ *            If the CM has E-value parameters but no null3-off set
+ *            (NONULL3 lines, for cmsearch/cmscan --nonull3), as in any
+ *            calibrated INFERNAL1/a file, the null3-off set is computed
+ *            from them with fastcal's corrector,
+ *            cm_FastCalibrate_Null3OffFromOn() using their stored tailp
+ *            (brief 26_0823-032; the tailp choice is brief 26_0823-006's).
+ *            A 0-bp CM gets the corrector's 0-bp form, which was fit on
+ *            Infernal 1.1.5 cmbuild --noss CMs (brief 26_0422-070). A
+ *            null3-off set already in the file is kept.
  *
  * Returns:   eslOK on success, errbuf filled on failure.
  */
@@ -559,6 +569,12 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
   if (lowre_sim) /* as cmbuild's output_lowre_note() (brief 26_0824-099) */
     fprintf(stderr, "# NOTE: %s: relative entropy %.3f bits is below the default target %.3f bits; glocal Fwd filter stats simulated (as cmbuild --Esim).\n",
             cm->name, relent, target);
+
+  /* null3-off set from a cmcalibrate on-set (brief 26_0823-032) */
+  if ((cm->flags & CMH_EXPTAIL_STATS) && ! (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) {
+    if ((status = cm_FastCalibrate_Null3OffFromOn(cm, TRUE)) != eslOK)
+      ESL_XFAIL(status, errbuf, "CM %s: failed to compute its null3-off E-value parameters from its E-value parameters", cm->name);
+  }
 
   if (pri != NULL) Prior_Destroy(pri);
   return eslOK;
