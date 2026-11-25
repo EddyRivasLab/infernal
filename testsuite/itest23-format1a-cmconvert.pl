@@ -11,7 +11,8 @@
 # 3. cmconvert -b, then cmconvert -a, round-trips to the same 1/a file.
 # 4. cmconvert --outfmt 1/a of the same CMs in INFERNAL1/e writes
 #    INFERNAL1/a, and cmconvert --upgrade of that gives back the 1/e
-#    file, apart from version stamps, whitespace and COM lines.
+#    file, apart from version stamps, whitespace, COM lines and the
+#    null3-off set (NONULL3 lines) --upgrade adds (brief 26_0823-032).
 # 5. A 1/a CM with an invalid E-value database size (as some old files
 #    have) is refused by cmconvert with a message saying to recalibrate
 #    it, and no CM is written.
@@ -82,7 +83,7 @@ if ($? != 0) { die "FAIL: subtest 4: cmconvert --outfmt 1/a failed:\n" . slurp($
 if (grep { /^INFERNAL1/ && ! /^INFERNAL1\/a/ } read_lines($to1a)) { die "FAIL: subtest 4: cmconvert --outfmt 1/a didn't write INFERNAL1/a\n"; }
 `$builddir/src/cmconvert --cpu 1 --upgrade $to1a > $back 2> $err`;
 if ($? != 0) { die "FAIL: subtest 4: cmconvert --upgrade of the 1/a file failed:\n" . slurp($err); }
-if (normalized($back, 1) ne normalized($lib1e, 1)) { die "FAIL: subtest 4: 1/e -> 1/a -> 1/e changed the models\n"; }
+if (normalized($back, 1, 1) ne normalized($lib1e, 1, 1)) { die "FAIL: subtest 4: 1/e -> 1/a -> 1/e changed the models\n"; }
 
 # 5.
 my $bad = tmp("bad.cm");
@@ -109,8 +110,9 @@ sub write_lines { my ($f, @l) = @_; open(my $fh, ">", $f) || die "FAIL: couldn't
 # file contents without version-stamp lines (and COM lines if <nocom>),
 # with each run of whitespace collapsed to one space
 sub normalized {
-    my ($f, $nocom) = @_;
+    my ($f, $nocom, $nonull3) = @_;
     my @l = grep { ! /^(INFERNAL1|HMMER3)\// } read_lines($f);
-    if ($nocom) { @l = grep { ! /^COM / } @l; }
+    if ($nocom)   { @l = grep { ! /^COM / } @l; }
+    if ($nonull3) { @l = grep { ! /^NONULL3_/ } @l; }
     return join("", map { s/[ \t]+/ /gr } @l);
 }

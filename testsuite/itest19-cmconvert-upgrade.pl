@@ -15,8 +15,11 @@
 #    A 0-bp INFERNAL1/a file built by Infernal 1.1 upgrades to HP7 ml.
 # 2. Without --upgrade, an old-format CM stays in an old format.
 # 3. A calibrated INFERNAL1/a file upgrades to INFERNAL1/e, keeping its
-#    CM parameters and cmcalibrate E-value parameters; cmsearch runs on
-#    it, default and --hmmonly; upgrading the result changes nothing.
+#    CM parameters and cmcalibrate E-value parameters, and gaining a
+#    null3-off set (NONULL3 lines) computed from them, so cmsearch
+#    --nonull3 doesn't fall back to the null3-on set (brief
+#    26_0823-032); cmsearch runs on it, default, --hmmonly and
+#    --nonull3; upgrading the result changes nothing.
 # 4. HP7 values written only by development versions (a2, a1) are
 #    rejected: formats that were never released aren't supported.
 # 5. A v1.0 file converts to INFERNAL1/e without --upgrade, as with it;
@@ -117,9 +120,11 @@ my @fmt = grep { /^INFERNAL1/ } read_lines($up4);
 if (scalar(@fmt) != 4 || grep { ! /^INFERNAL1\/e/ } @fmt) { die "FAIL: subtest 3: expected 4 INFERNAL1/e CMs\n"; }
 if (join("", grep { /^ECM/ } read_lines($oldcm)) ne join("", grep { /^ECM/ } read_lines($up4))) { die "FAIL: subtest 3: ECM lines changed\n"; }
 if (join("", state_lines($oldcm)) ne join("", state_lines($up4))) { die "FAIL: subtest 3: CM parameters changed\n"; }
-foreach my $opts ("", "--hmmonly") {
-    `$builddir/src/cmsearch --cpu 0 $opts $up4 $seqs > /dev/null 2>&1`;
+if (scalar(grep { /^NONULL3_(LC|GC|LI|GI) / } read_lines($up4)) != 16) { die "FAIL: subtest 3: expected 4 NONULL3 lines per CM\n"; }
+foreach my $opts ("", "--hmmonly", "--nonull3") {
+    my $out = `$builddir/src/cmsearch --cpu 0 $opts $up4 $seqs 2>&1`;
     if ($? != 0) { die "FAIL: subtest 3: cmsearch $opts on the upgraded CM failed\n"; }
+    if ($out =~ /WARNING: --nonull3/) { die "FAIL: subtest 3: cmsearch --nonull3 fell back to null3-on E-value parameters\n"; }
 }
 `$builddir/src/cmconvert --upgrade $up4 > $up4b 2> /dev/null`;
 if ($? != 0) { die "FAIL: subtest 3: cmconvert --upgrade of a current-format CM failed\n"; }
