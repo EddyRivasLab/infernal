@@ -32,6 +32,12 @@ extern int  cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int use_onset_tailp);
  */
 extern int  cm_FastCalibrate_HasErePredictor(const CM_t *cm, int *ret_has);
 
+/* cm_FastCalibrate_HasEreCells()
+ *   The same, for a model class: 0-bp (is_noss TRUE) or structured, with
+ *   consensus length clen. Checked by the regression test.
+ */
+extern int  cm_FastCalibrate_HasEreCells(int is_noss, int clen, int *ret_has);
+
 /* cm_LocalMu()
  *   Fixed-lambda mini-simulation for local mu_extrap estimation.
  *   Overwrites cm->expA[EXP_CM_LC/LI]->mu_extrap and ->mu_orig.

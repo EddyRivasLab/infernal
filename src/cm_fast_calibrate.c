@@ -2129,16 +2129,35 @@ cm_FastCalibrate(CM_t *cm)
 int
 cm_FastCalibrate_HasErePredictor(const CM_t *cm, int *ret_has)
 {
-  int nd, mode;
+  int nd;
   int is_noss = 1;
-  int bucket;
-
-  *ret_has = FALSE;
-  if (!g_models.loaded && load_models() != eslOK) return eslFAIL;
 
   for (nd = 0; nd < cm->nodes; nd++)
     if (cm->ndtype[nd] == MATP_nd) { is_noss = 0; break; }
-  bucket = bucket_of(cm->clen);
+  return cm_FastCalibrate_HasEreCells(is_noss, cm->clen, ret_has);
+}
+
+/* Function:  cm_FastCalibrate_HasEreCells()
+ *
+ * Purpose:   As cm_FastCalibrate_HasErePredictor(), for a model class:
+ *            0-bp (<is_noss> TRUE) or structured, with consensus
+ *            length <clen>. The regression test checks it against the
+ *            expected coverage, so that embedding new ere cells (which
+ *            lifts cmbuild's no-E-value gate for that class) takes a
+ *            deliberate test edit (brief 26_0823-031).
+ *
+ * Returns:   eslOK, with <*ret_has> TRUE if at least one ere lambda
+ *            cell is defined for the class, else FALSE; eslFAIL if the
+ *            models fail to load.
+ */
+int
+cm_FastCalibrate_HasEreCells(int is_noss, int clen, int *ret_has)
+{
+  int mode;
+  int bucket = bucket_of(clen);
+
+  *ret_has = FALSE;
+  if (!g_models.loaded && load_models() != eslOK) return eslFAIL;
   for (mode = 0; mode < N_MODES; mode++)
     if ((is_noss ? g_models.ere_noss_lambda[bucket][mode].defined
                  : g_models.ere_str_lambda [bucket][mode].defined)) { *ret_has = TRUE; break; }
