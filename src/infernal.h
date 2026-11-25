@@ -2126,6 +2126,7 @@ typedef struct cm_p7_calopts_s {
 #define CM_P7_GFPRED_P7ML    1  /* the ML p7 HMM filter of a model with basepairs (brief 26_0824-085) */
 #define CM_P7_GFPRED_H3PRI   2  /* the HMM-only search HMM (CM_HP7_H3PRI) of a model with basepairs (brief 26_0824-093) */
 #define CM_P7_GFPRED_P7MLEMOD 3 /* the ML p7 HMM filter of an entropy-modified model with basepairs (brief 26_0824-096) */
+#define CM_P7_GFPRED_P7MLLOWRE 4 /* the ML p7 HMM filter of a lower-entropy model with basepairs, in its domain (briefs 26_0824-100/26_0824-102) */
 
 /* model configuration options, cm->config_opts */
 #define CM_CONFIG_LOCAL         (1<<0)  /* configure the model for local alignment */
