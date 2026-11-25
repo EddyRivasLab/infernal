@@ -3771,7 +3771,7 @@ extern int          cm_p7_DeriveFilterHMMs(CM_t *cm, int xform, P7_HMM **ret_fp7
 extern int          cm_p7_AttachDerivedFilterHMMs(CM_t *cm, char *errbuf);
 extern void         cm_p7_CalOptsSetDefaults(CM_P7_CALOPTS *co, int clen, int do_sim);
 extern int          cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7_HMM **ret_hp7, int *ret_emod, double *opt_ret_relent, double *opt_ret_target, char *errbuf);
-extern int          cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, int *opt_ret_lowre_sim, double *opt_ret_relent, double *opt_ret_target, char *errbuf);
+extern int          cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, int *opt_ret_lowre_sim, double *opt_ret_relent, double *opt_ret_target, int *opt_ret_emod, char *errbuf);
 extern int          cm_p7_UseHMMOnlyFilter(CM_t *cm);
 extern const char  *cm_p7_HMMOnlyXformString(int xform);
 extern int          cm_p7_HMMOnlyXformCode(const char *s);

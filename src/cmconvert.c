@@ -555,7 +555,7 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
 #ifdef HMMER_THREADS
   ncpus = ESL_MIN(esl_opt_GetInteger(go, "--cpu"), esl_threads_GetCPUCount());
 #endif
-  if ((status = cm_p7_CalibrateDerivedFilterHMMs(cm, &co, ncpus, &lowre_sim, &relent, &target, errbuf)) != eslOK) goto ERROR;
+  if ((status = cm_p7_CalibrateDerivedFilterHMMs(cm, &co, ncpus, &lowre_sim, &relent, &target, NULL, errbuf)) != eslOK) goto ERROR;
   if (lowre_sim) /* as cmbuild's output_lowre_note() (brief 26_0824-099) */
     fprintf(stderr, "# NOTE: %s: relative entropy %.3f bits is below the default target %.3f bits; glocal Fwd filter stats simulated (as cmbuild --Esim).\n",
             cm->name, relent, target);

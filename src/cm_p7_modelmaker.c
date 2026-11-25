@@ -1931,12 +1931,17 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7
  *           opt_ret_relent    - optRETURN: <cm>'s mean match relative entropy
  *                               (cm_IsEntropyModified(), as written)
  *           opt_ret_target    - optRETURN: the default target it was compared to
+ *           opt_ret_emod      - optRETURN: TRUE if <cm> is entropy-modified
+ *                               (cm_IsEntropyModified(), as written), else
+ *                               FALSE; cmbuild uses it to choose <cm>'s
+ *                               fastcal E-value predictor too (brief
+ *                               26_0823-031)
  *           errbuf            - for error messages
  *
  * Returns:  eslOK on success, errbuf filled on failure.
  */
 int
-cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, int *opt_ret_lowre_sim, double *opt_ret_relent, double *opt_ret_target, char *errbuf)
+cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, int *opt_ret_lowre_sim, double *opt_ret_relent, double *opt_ret_target, int *opt_ret_emod, char *errbuf)
 {
   int     status;
   P7_HMM *fhmm = NULL;
@@ -2006,6 +2011,7 @@ cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, i
   if(opt_ret_lowre_sim != NULL) *opt_ret_lowre_sim = lowre_sim;
   if(opt_ret_relent    != NULL) *opt_ret_relent    = relent;
   if(opt_ret_target    != NULL) *opt_ret_target    = target;
+  if(opt_ret_emod      != NULL) *opt_ret_emod      = emod;
   return eslOK;
 
  ERROR:

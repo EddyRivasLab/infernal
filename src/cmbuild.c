@@ -290,12 +290,14 @@ static struct {
  * build_and_calibrate_p7_filter() had its glocal Fwd filter stats
  * simulated because its relative entropy is below the default target
  * (cm_p7_CalibrateDerivedFilterHMMs()), for output_lowre_note()
- * (brief 26_0824-099).
+ * (brief 26_0824-099), and whether that CM is entropy-modified, for
+ * output_result()'s choice of fastcal predictor (brief 26_0823-031).
  */
 static struct {
   int    esim_forced; /* TRUE if simulated for that reason */
   double relent;      /* the CM's mean match relative entropy, as cm_IsEntropyModified() measured it */
   double target;      /* the default target it was compared to */
+  int    emod;        /* cm_IsEntropyModified() of the CM as written: TRUE/FALSE; -1 if not yet decided */
 } g_lowre;
 
 static char usage[]  = "[-options] <cmfile_out> <msafile>";
@@ -551,18 +553,6 @@ master(const ESL_GETOPTS *go, struct cfg_s *cfg)
    if (esl_opt_IsUsed(go, "--smallcm-lambda"))
      g_smallcm_lambda = esl_opt_GetReal(go, "--smallcm-lambda");
    g_smallcm_clen_max = esl_opt_GetInteger(go, "--smallcm-clenmax");
-
-   /* brief 074: ere-path dispatch. A non-default entropy target (--ere X or
-    * --enone) shifts the built model off the default-relent operating point
-    * where the shipped C0 fastcal predictor was fit, so C0 mispredicts the
-    * E-value params (brief 047/073). Route cm_FastCalibrate to the dedicated
-    * ere predictor for these builds; the default --eent path is UNCHANGED
-    * (byte-identical to pre-074). One boolean covers all --ere X values and
-    * --enone — the specific target is reflected in the CM's features, which
-    * the ere predictor reads. Composes with the brief-061 guard (when present
-    * on this branch, it skips fastcal entirely for --pbegin/--pend/--null
-    * builds; this flag only selects WHICH predictor a surviving build uses). */
-   g_fastcal_ere_mode = (esl_opt_IsUsed(go, "--ere") || esl_opt_IsUsed(go, "--enone")) ? 1 : 0;
 
    /* brief 41: ship default is mini-sim OFF (ridge-only). --localmu turns it
     * back on for A/B and experiments; --no-localmu is accepted as an explicit
@@ -1497,6 +1487,18 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * errors only (brief 26_0821-135). */
    }
    else {
+     /* Choose fastcal's predictor from the model, not the command line
+      * (brief 26_0823-031): an entropy-modified CM (--ere, --enone,
+      * --eset or --eforce moved its eff seq # off the default solve's)
+      * is off the default relative-entropy operating point the C0
+      * predictor was fit at, and gets the ere predictor; a default-like
+      * CM gets C0, whatever options were typed (e.g. --ere 0.59, a
+      * below-floor --ere, or an --enone that changed nothing). The
+      * decision is cm_IsEntropyModified() of the CM as written, the
+      * same one that chose its filter's E-value predictor in
+      * build_and_calibrate_p7_filter(). */
+     if (g_lowre.emod < 0) ESL_FAIL(eslEINCONCEIVABLE, errbuf, "fastcal: CM %s has no entropy-modified decision", cm->name);
+     g_fastcal_ere_mode = g_lowre.emod ? 1 : 0;
      if ((status = cm_FastCalibrate(cm)) != eslOK) ESL_FAIL(status, errbuf, "cm_FastCalibrate failed");
    }
    if ((status = cm_file_WriteASCII(cfg->cmoutfp, -1, cm)) != eslOK) ESL_FAIL(status, errbuf, "CM save failed");
@@ -2361,6 +2363,7 @@ set_effective_seqnumber(const ESL_GETOPTS *go, const struct cfg_s *cfg,
   g_ere.max_neff    = 0.;
   g_ere.esim_forced = FALSE;
   g_lowre.esim_forced = FALSE; /* set by build_and_calibrate_p7_filter() (brief 26_0824-099) */
+  g_lowre.emod        = -1;    /* set by build_and_calibrate_p7_filter() (brief 26_0823-031) */
 
   if(cfg->be_verbose) { 
     w = esl_stopwatch_Create();
@@ -2761,7 +2764,7 @@ build_and_calibrate_p7_filter(const ESL_GETOPTS *go, const struct cfg_s *cfg, ch
   ncpus = ESL_MIN(esl_opt_GetInteger(go, "--cpu"), esl_threads_GetCPUCount());
 #endif
   cm->hp7_xform = hp7_xform;
-  if ((status = cm_p7_CalibrateDerivedFilterHMMs(cm, &co, ncpus, &g_lowre.esim_forced, &g_lowre.relent, &g_lowre.target, errbuf)) != eslOK) return status;
+  if ((status = cm_p7_CalibrateDerivedFilterHMMs(cm, &co, ncpus, &g_lowre.esim_forced, &g_lowre.relent, &g_lowre.target, &g_lowre.emod, errbuf)) != eslOK) return status;
 
   if (cfg->be_verbose) { 
     fprintf(cfg->ofp, "done.  ");

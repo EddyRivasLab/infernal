@@ -57,8 +57,9 @@ extern int    g_localmu_smallonly;   /* if 1, run cm_LocalMu only for clen < g_s
 extern int    g_localmu_fitlambda;   /* if 1, refit lambda in cm_LocalMu (default); 0 = hold ridge lambda */
 
 /* brief 074: ere-path dispatch flag. 0 = shipped C0 --eent path (default,
- * byte-identical to pre-074); 1 = route cm_FastCalibrate to the ere predictor
- * (set by cmbuild for --ere/--enone builds). */
+ * byte-identical to pre-074); 1 = route cm_FastCalibrate to the ere predictor.
+ * cmbuild sets it per model from cm_IsEntropyModified() of the CM as written,
+ * not from the command line (brief 26_0823-031). */
 extern int    g_fastcal_ere_mode;
 
 /* cm_FastCalibrateCleanup()
