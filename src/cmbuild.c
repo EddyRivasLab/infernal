@@ -300,6 +300,14 @@ static struct {
   int    emod;        /* cm_IsEntropyModified() of the CM as written: TRUE/FALSE; -1 if not yet decided */
 } g_lowre;
 
+/* Why output_result() wrote no E-value statistics for an entropy-
+ * modified CM, for output_no_evalue_note() (brief 26_0823-031) */
+enum noev_reason_e {
+  NOEV_NONE            = 0,  /* E-value statistics written (or skipped for --pbegin etc.) */
+  NOEV_ERE_UNREACHABLE = 1,  /* --eforce at an unreachable --ere target */
+  NOEV_NO_ERE_CELLS    = 2   /* entropy-modified, and the ere predictor has no cells for this model */
+};
+
 static char usage[]  = "[-options] <cmfile_out> <msafile>";
 static char banner[] = "covariance model construction from multiple sequence alignments";
 
@@ -311,6 +319,7 @@ static int    process_build_workunit(const ESL_GETOPTS *go, const struct cfg_s *
 static int    output_result(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, int msaidx, int cmidx, ESL_MSA *msa, CM_t *cm, Parsetree_t *mtr, Parsetree_t **tr);
 static int    output_ere_outcome(const ESL_GETOPTS *go, const struct cfg_s *cfg, ESL_MSA *msa, CM_t *cm);
 static int    output_lowre_note(const struct cfg_s *cfg, CM_t *cm);
+static int    output_no_evalue_note(const struct cfg_s *cfg, CM_t *cm, int reason);
 static int    check_and_clean_msa(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa, char **ret_pknot_ss);
 static int    set_relative_weights(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
 static int    check_fragments(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
@@ -1479,6 +1488,8 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
     * cm_FastCalibrate() leaves CMH_EXPTAIL_STATS unset, so cm_file_WriteASCII
     * emits no ECM lines.
     */
+   int no_evalue = NOEV_NONE; /* fastcal skipped for an entropy-modified build? (brief 26_0823-031) */
+   int has_ere;
    int nondefault_construct =
         esl_opt_IsUsed(go, "--pbegin")  || esl_opt_IsUsed(go, "--pebegin") ||
         esl_opt_IsUsed(go, "--pend")    || esl_opt_IsUsed(go, "--pfend")   ||
@@ -1494,6 +1505,23 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * errors only (brief 26_0821-135). */
    }
    else {
+     if (g_lowre.emod < 0) ESL_FAIL(eslEINCONCEIVABLE, errbuf, "fastcal: CM %s has no entropy-modified decision", cm->name);
+     /* Entropy-modified builds fastcal can't predict (brief
+      * 26_0823-031): --eforce at an unreachable --ere target (eff seq #
+      * pegged at its maximum; glocal E-values can be off by thousands
+      * of bits, brief 26_0823-007), and models the ere predictor has
+      * no cells for (0-bp CMs with clen > 300 today), which would
+      * silently get the default-build predictor. Like the
+      * non-default construction above, they get NO E-value statistics
+      * (all or nothing: a CM file can't omit some modes' ECM lines),
+      * and output_no_evalue_note() says why. */
+     if (g_ere.outcome == ERE_UNREACHABLE) no_evalue = NOEV_ERE_UNREACHABLE;
+     else if (g_lowre.emod) {
+       if ((status = cm_FastCalibrate_HasErePredictor(cm, &has_ere)) != eslOK) ESL_FAIL(status, errbuf, "cm_FastCalibrate_HasErePredictor failed");
+       if (! has_ere) no_evalue = NOEV_NO_ERE_CELLS;
+     }
+   }
+   if (! nondefault_construct && no_evalue == NOEV_NONE) {
      /* Choose fastcal's predictor from the model, not the command line
       * (brief 26_0823-031): an entropy-modified CM (--ere, --enone,
       * --eset or --eforce moved its eff seq # off the default solve's)
@@ -1504,7 +1532,6 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * decision is cm_IsEntropyModified() of the CM as written, the
       * same one that chose its filter's E-value predictor in
       * build_and_calibrate_p7_filter(). */
-     if (g_lowre.emod < 0) ESL_FAIL(eslEINCONCEIVABLE, errbuf, "fastcal: CM %s has no entropy-modified decision", cm->name);
      g_fastcal_ere_mode = g_lowre.emod ? 1 : 0;
      if ((status = cm_FastCalibrate(cm)) != eslOK) ESL_FAIL(status, errbuf, "cm_FastCalibrate failed");
    }
@@ -1512,6 +1539,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
 
    if ((status = output_ere_outcome(go, cfg, msa, cm)) != eslOK) return status;
    if ((status = output_lowre_note(cfg, cm))            != eslOK) return status;
+   if ((status = output_no_evalue_note(cfg, cm, no_evalue)) != eslOK) return status;
 
    if (avgpad >= 0.0) {
      fprintf(cfg->ofp, "%8d %-20s %8d %8.2f %6" PRId64 " %5d %4d %4d %5.3f %5.3f %6.1f %s\n",
@@ -2881,6 +2909,37 @@ output_lowre_note(const struct cfg_s *cfg, CM_t *cm)
   if(! g_lowre.esim_forced) return eslOK;
   fprintf(cfg->ofp, "# NOTE: %s: relative entropy %.3f bits is below the default target %.3f bits; glocal Fwd filter stats simulated (--Esim).\n",
           cm->name, g_lowre.relent, g_lowre.target);
+  fflush(cfg->ofp);
+  return eslOK;
+}
+
+/* output_no_evalue_note()
+ * Incept:    EPN, Wed Nov 25 2026 (w/Claude)
+ *
+ * Purpose:   If output_result() wrote no E-value statistics for an
+ *            entropy-modified CM because cmbuild can't predict them
+ *            (<reason>, a noev_reason_e), say so and what to do, in
+ *            the per-model output after the --ere lines and before the
+ *            tabular line (brief 26_0823-031).
+ */
+static int
+output_no_evalue_note(const struct cfg_s *cfg, CM_t *cm, int reason)
+{
+  if(reason == NOEV_ERE_UNREACHABLE) {
+    fprintf(cfg->ofp, "# WARNING: %s: NO E-value statistics were written: cmbuild can't predict them\n", cm->name);
+    fprintf(cfg->ofp, "# for a model whose --ere target is unreachable with --eforce.\n");
+    fprintf(cfg->ofp, "# Run 'cmcalibrate' on this CM before using cmsearch/cmscan\n");
+    fprintf(cfg->ofp, "# (use 'cmcalibrate --nonull3' if you will search with --nonull3).\n");
+  }
+  else if(reason == NOEV_NO_ERE_CELLS) {
+    fprintf(cfg->ofp, "# WARNING: %s: NO E-value statistics were written: cmbuild can't predict them\n", cm->name);
+    fprintf(cfg->ofp, "# for a model with no base pairs and consensus length %d built with non-default\n", cm->clen);
+    fprintf(cfg->ofp, "# entropy weighting (--ere, --enone, --eset or --eforce). cmsearch and cmscan search\n");
+    fprintf(cfg->ofp, "# a model with no base pairs in HMM-only mode by default, which doesn't need them;\n");
+    fprintf(cfg->ofp, "# to search in CM mode (--nohmmonly), run 'cmcalibrate' on this CM first.\n");
+  }
+  else return eslOK;
+
   fflush(cfg->ofp);
   return eslOK;
 }

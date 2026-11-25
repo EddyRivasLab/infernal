@@ -25,6 +25,13 @@ extern int  cm_FastCalibrate(CM_t *cm);
  */
 extern int  cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int use_onset_tailp);
 
+/* cm_FastCalibrate_HasErePredictor()
+ *   Set *ret_has TRUE if the ere predictor has a lambda cell for any ECM
+ *   mode for cm's topology and clen bucket (today: FALSE only for 0-bp CMs
+ *   with clen > 300). Returns eslOK, or eslFAIL if the models fail to load.
+ */
+extern int  cm_FastCalibrate_HasErePredictor(const CM_t *cm, int *ret_has);
+
 /* cm_LocalMu()
  *   Fixed-lambda mini-simulation for local mu_extrap estimation.
  *   Overwrites cm->expA[EXP_CM_LC/LI]->mu_extrap and ->mu_orig.

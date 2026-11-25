@@ -2109,6 +2109,43 @@ cm_FastCalibrate(CM_t *cm)
 }
 
 
+/* Function:  cm_FastCalibrate_HasErePredictor()
+ *
+ * Purpose:   Say whether the ere predictor has a lambda cell for any of
+ *            the 4 ECM modes for <cm>'s topology (structured or 0-bp)
+ *            and consensus-length bucket. If it has none,
+ *            cm_FastCalibrate() in ere mode (g_fastcal_ere_mode) would
+ *            silently use the C0 predictor for every mode, which was
+ *            fit on default builds only. As embedded today, that is
+ *            exactly 0-bp CMs with clen > 300 (only tiny/small 0-bp
+ *            ere cells exist; brief 26_0823-007). cmbuild writes no ECM
+ *            lines for an entropy-modified CM without ere cells (brief
+ *            26_0823-031). Loads the models if needed.
+ *
+ * Returns:   eslOK, with <*ret_has> TRUE if at least one ere lambda
+ *            cell is defined for <cm>, else FALSE; eslFAIL if the
+ *            models fail to load.
+ */
+int
+cm_FastCalibrate_HasErePredictor(const CM_t *cm, int *ret_has)
+{
+  int nd, mode;
+  int is_noss = 1;
+  int bucket;
+
+  *ret_has = FALSE;
+  if (!g_models.loaded && load_models() != eslOK) return eslFAIL;
+
+  for (nd = 0; nd < cm->nodes; nd++)
+    if (cm->ndtype[nd] == MATP_nd) { is_noss = 0; break; }
+  bucket = bucket_of(cm->clen);
+  for (mode = 0; mode < N_MODES; mode++)
+    if ((is_noss ? g_models.ere_noss_lambda[bucket][mode].defined
+                 : g_models.ere_str_lambda [bucket][mode].defined)) { *ret_has = TRUE; break; }
+  return eslOK;
+}
+
+
 /* Function:  cm_FastCalibrate_Null3OffFromOn()
  *
  * Purpose:   Compute the null3-OFF E-value parameter set <cm->expA_nonull3>
