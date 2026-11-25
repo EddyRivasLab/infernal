@@ -850,6 +850,13 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
     else if (esl_opt_IsUsed(go, "--prior"))    { fprintf(ofp, "# --prior given: glocal Forward stats will be simulated (--Esim); this is slower.\n"); }
     else if (eset0)                            { fprintf(ofp, "# --eset 0 given: glocal Forward stats will be simulated (--Esim); this is slower.\n"); }
   }
+  /* --eset builds are entropy-modified, so fastcal predicts their CM
+   * E-value parameters with its ere predictor, which was not trained
+   * on them (brief 26_0823-031) */
+  if (esl_opt_IsOn(go, "--eset")) {
+    fprintf(ofp, "# WARNING: E-value parameters that cmbuild predicts are less certain for --eset models;\n");
+    fprintf(ofp, "# for calibrated E-values, run 'cmcalibrate' on the CM file before searching.\n");
+  }
   if (esl_opt_IsUsed(go, "--Ereal"))       { fprintf(ofp, "# sample realistic, not iid seqs for HMM calibration: yes\n"); }
   if (esl_opt_IsUsed(go, "--Enull3"))      { fprintf(ofp, "# use null3 correction during HMM calibration:        yes\n"); }
   if (esl_opt_IsUsed(go, "--Ebias"))       { fprintf(ofp, "# use bias correction during HMM calibration:         yes\n"); }
