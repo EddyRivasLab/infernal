@@ -319,7 +319,7 @@ static int    process_build_workunit(const ESL_GETOPTS *go, const struct cfg_s *
 static int    output_result(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, int msaidx, int cmidx, ESL_MSA *msa, CM_t *cm, Parsetree_t *mtr, Parsetree_t **tr);
 static int    output_ere_outcome(const ESL_GETOPTS *go, const struct cfg_s *cfg, ESL_MSA *msa, CM_t *cm);
 static int    output_lowre_note(const struct cfg_s *cfg, CM_t *cm);
-static int    output_no_evalue_note(const struct cfg_s *cfg, CM_t *cm, int reason);
+static int    output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason);
 static int    check_and_clean_msa(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa, char **ret_pknot_ss);
 static int    set_relative_weights(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
 static int    check_fragments(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
@@ -1539,7 +1539,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
 
    if ((status = output_ere_outcome(go, cfg, msa, cm)) != eslOK) return status;
    if ((status = output_lowre_note(cfg, cm))            != eslOK) return status;
-   if ((status = output_no_evalue_note(cfg, cm, no_evalue)) != eslOK) return status;
+   if ((status = output_no_evalue_note(go, cfg, cm, no_evalue)) != eslOK) return status;
 
    if (avgpad >= 0.0) {
      fprintf(cfg->ofp, "%8d %-20s %8d %8.2f %6" PRId64 " %5d %4d %4d %5.3f %5.3f %6.1f %s\n",
@@ -2923,18 +2923,29 @@ output_lowre_note(const struct cfg_s *cfg, CM_t *cm)
  *            tabular line (brief 26_0823-031).
  */
 static int
-output_no_evalue_note(const struct cfg_s *cfg, CM_t *cm, int reason)
+output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason)
 {
+  static char *eopts[] = { "--ere", "--eforce", "--enone", "--eset", "--emaxseq", "--eminseq", "--esigma", "--ehmmre" };
+  char used[128] = "";
+  int  i;
+
   if(reason == NOEV_ERE_UNREACHABLE) {
     fprintf(cfg->ofp, "# WARNING: %s: NO E-value statistics were written: cmbuild can't predict them\n", cm->name);
-    fprintf(cfg->ofp, "# for a model whose --ere target is unreachable with --eforce.\n");
+    fprintf(cfg->ofp, "# reliably for a model whose --ere target is unreachable with --eforce.\n");
     fprintf(cfg->ofp, "# Run 'cmcalibrate' on this CM before using cmsearch/cmscan\n");
     fprintf(cfg->ofp, "# (use 'cmcalibrate --nonull3' if you will search with --nonull3).\n");
   }
   else if(reason == NOEV_NO_ERE_CELLS) {
+    /* name the weighting options that were used */
+    for(i = 0; i < (int) (sizeof(eopts) / sizeof(eopts[0])); i++)
+      if(esl_opt_IsUsed(go, eopts[i])) {
+        if(used[0] != '\0') strcat(used, " ");
+        strcat(used, eopts[i]);
+      }
     fprintf(cfg->ofp, "# WARNING: %s: NO E-value statistics were written: cmbuild can't predict them\n", cm->name);
-    fprintf(cfg->ofp, "# for a model with no base pairs and consensus length %d built with non-default\n", cm->clen);
-    fprintf(cfg->ofp, "# entropy weighting (--ere, --enone, --eset or --eforce). cmsearch and cmscan search\n");
+    fprintf(cfg->ofp, "# reliably for a model with no base pairs and consensus length %d built with\n", cm->clen);
+    if(used[0] != '\0') fprintf(cfg->ofp, "# non-default entropy weighting (%s). cmsearch and cmscan search\n", used);
+    else                 fprintf(cfg->ofp, "# non-default entropy weighting. cmsearch and cmscan search\n");
     fprintf(cfg->ofp, "# a model with no base pairs in HMM-only mode by default, which doesn't need them;\n");
     fprintf(cfg->ofp, "# to search in CM mode (--nohmmonly), run 'cmcalibrate' on this CM first.\n");
   }
