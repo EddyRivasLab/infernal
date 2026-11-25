@@ -440,8 +440,9 @@ static const double gfcalib_p7ml_shrink_coef[5] = {
  * Builds with a lower relative entropy than the default (--ere below
  * 0.59) are entropy-modified too, but were in neither training set;
  * this block is up to 56,000x conservative on them (brief 26_0824-097),
- * so their glocal Forward stats are simulated instead
- * (cm_p7_CalibrateDerivedFilterHMMs(); brief 26_0824-099).
+ * so they get the lower-entropy block below or, outside its domain,
+ * simulated glocal Forward stats (cm_p7_CalibrateDerivedFilterHMMs();
+ * briefs 26_0824-099/26_0824-102).
  */
 static const double gfcalib_p7mlemod_feat_mu[4] = {
    4.809867461044248,     /* log(clen) */
@@ -2080,17 +2081,22 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7
  *           Unless co->do_sim already says to simulate, an entropy-
  *           modified <cm> with base pairs whose relative entropy is
  *           below the default target (e.g. cmbuild --ere 0.4, or
- *           --eset 1) has the glocal Forward parameters of both HMMs
- *           simulated, as with co->do_sim, with co->sim_gfwdN
- *           sequences and tail co->sim_gftailp: neither glocal
- *           lambda/tau block was trained on such filters, and both
- *           are often over 10x conservative on them, up to 56,000x
- *           at P=1e-8 (brief 26_0824-097). <*opt_ret_lowre_sim> says
- *           whether this happened, so the caller can say so. The
- *           decision is made from <cm> as written, so cmbuild and
- *           cmconvert --upgrade make the same one, and with the same
- *           co->seed they write the same parameters. (brief
- *           26_0824-099)
+ *           --eset 1) is a lower-entropy CM: neither the --p7ml nor
+ *           the entropy-modified block was trained on such filters,
+ *           and both are often over 10x conservative on them, up to
+ *           56,000x at P=1e-8 (brief 26_0824-097). If its filter's
+ *           mean match relative entropy is at least
+ *           GFCALIB_LOWRE_MIN_MEANH and its clen at most
+ *           GFCALIB_LOWRE_MAX_CLEN, the filter gets the lower-entropy
+ *           lambda block (brief 26_0824-100; deployed by brief
+ *           26_0824-102). Otherwise the glocal Forward parameters of
+ *           both HMMs are simulated, as with co->do_sim, with
+ *           co->sim_gfwdN sequences and tail co->sim_gftailp (brief
+ *           26_0824-099), and <*opt_ret_lowre_sim> says so, so the
+ *           caller can say so too. The decision is made from <cm> as
+ *           written, so cmbuild and cmconvert --upgrade make the same
+ *           one, and with the same co->seed they write the same
+ *           parameters.
  *
  *           Any filter HMM <cm> carries (and its E-value parameters)
  *           is discarded first.
@@ -2099,7 +2105,8 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7
  *           co                - calibration settings
  *           ncpus             - number of worker threads (0: serial)
  *           opt_ret_lowre_sim - optRETURN: TRUE if simulation was forced
- *                               for a lower-entropy <cm>, else FALSE
+ *                               for a lower-entropy <cm> (outside the
+ *                               lower-entropy block's domain), else FALSE
  *           opt_ret_relent    - optRETURN: <cm>'s mean match relative entropy
  *                               (cm_IsEntropyModified(), as written)
  *           opt_ret_target    - optRETURN: the default target it was compared to
@@ -2134,12 +2141,18 @@ cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, i
   if((status = cm_p7_DeriveFilterHMMsAsWritten(cm, co->etarget_rule, &fhmm, &hhmm, &emod, &relent, &target, errbuf)) != eslOK) return status;
   gfpred = cm_p7_UseP7mlPredictor(cm, TRUE, emod);
 
-  /* a lower-entropy CM: simulate, don't predict (brief 26_0824-099) */
+  /* a lower-entropy CM: the lower-entropy block in its domain (brief
+   * 26_0824-102), else simulate, don't predict (brief 26_0824-099) */
   if(! do_sim && gfpred == CM_P7_GFPRED_P7MLEMOD && relent < target) {
-    lowre_sim = TRUE;
-    do_sim    = TRUE;
-    gfwdN     = co->sim_gfwdN;
-    gftailp   = co->sim_gftailp;
+    if(fhmm->M <= GFCALIB_LOWRE_MAX_CLEN && mean_relentropy_bits(fhmm) >= GFCALIB_LOWRE_MIN_MEANH) {
+      gfpred = CM_P7_GFPRED_P7MLLOWRE;
+    }
+    else {
+      lowre_sim = TRUE;
+      do_sim    = TRUE;
+      gfwdN     = co->sim_gfwdN;
+      gftailp   = co->sim_gftailp;
+    }
   }
 
   /* calibrate the filter HMM, then the HMM-only HMM the same way (as
@@ -2151,7 +2164,7 @@ cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, i
                                gftailp,                                    /* fraction of tail mass to fit for glocal Fwd */
                                co->seed,                                   /* RNG seed for calibration */
                                ncpus,
-                               gfpred,                                     /* the filter is the ML HMM: --p7ml lambda/tau coefficients, by weighting (briefs 26_0824-085/26_0824-096) */
+                               gfpred,                                     /* the filter is the ML HMM: --p7ml lambda/tau coefficients, by weighting (briefs 26_0824-085/26_0824-096/26_0824-102) */
                                do_sim,                                     /* simulate, don't predict, glocal Fwd stats? (briefs 26_0824-087/26_0824-099) */
                                &fgfmu, &fgflambda))
      != eslOK) { ESL_XFAIL(status, errbuf, "Error calibrating the filter p7 HMM"); }

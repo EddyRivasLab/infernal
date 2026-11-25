@@ -289,8 +289,9 @@ static struct {
 /* Whether the CM most recently passed through
  * build_and_calibrate_p7_filter() had its glocal Fwd filter stats
  * simulated because its relative entropy is below the default target
+ * and it is outside the lower-entropy predictor's domain
  * (cm_p7_CalibrateDerivedFilterHMMs()), for output_lowre_note()
- * (brief 26_0824-099).
+ * (briefs 26_0824-099/26_0824-102).
  */
 static struct {
   int    esim_forced; /* TRUE if simulated for that reason */
@@ -2701,9 +2702,10 @@ build_and_calibrate_p7_filter(const ESL_GETOPTS *go, const struct cfg_s *cfg, ch
   /* --Esim: simulate glocal Fwd stats instead of predicting them, either
    * because the user asked, or because the build is outside the
    * predictor's trained domain (esim_forced_by(), ERE_UNREACHABLE
-   * below, and a relative entropy below the default target, which
+   * below, and a relative entropy below the default target outside the
+   * lower-entropy predictor's domain, which
    * cm_p7_CalibrateDerivedFilterHMMs() decides from the CM as written
-   * (brief 26_0824-099)). The glocal Fwd sample
+   * (briefs 26_0824-099/26_0824-102)). The glocal Fwd sample
    * size and tail fraction default to 5000 and 0.05 (brief 26_0824-086),
    * overriding both the option-table defaults and --Efitlam's, unless
    * --EgfN/--Egftp were typed (brief 26_0824-087).
@@ -2857,7 +2859,8 @@ output_ere_outcome(const ESL_GETOPTS *go, const struct cfg_s *cfg, ESL_MSA *msa,
  * Incept:    EPN, Tue Nov 24 2026 (w/Claude)
  *
  * Purpose:   If <cm>'s glocal Fwd filter stats were simulated because
- *            its relative entropy is below the default target (g_lowre,
+ *            its relative entropy is below the default target and it
+ *            is outside the lower-entropy predictor's domain (g_lowre,
  *            set by build_and_calibrate_p7_filter()), say so in the
  *            per-model output, just before the model's tabular line,
  *            after any output_ere_outcome() line (brief 26_0824-099).

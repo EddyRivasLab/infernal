@@ -250,10 +250,16 @@ seconds for most CMs, and minutes for CMs of tens of thousands of
 positions or more. A CM with basepairs that was built with a relative
 entropy below the default target (for example with
 .BR "cmbuild --ere 0.4" )
-has its filter HMM statistics simulated, as
+is treated as
 .B cmbuild
-does, with a NOTE on standard error; this takes minutes, or hours
-for CMs of more than a thousand positions.
+treats it (see
+.B --Esim
+in the
+.B cmbuild
+man page): if it has more than 807 consensus positions, or its filter
+HMM's mean match relative entropy is below 0.10 bits, its filter HMM
+statistics are simulated, with a NOTE on standard error; this takes
+minutes, or hours for CMs of more than a thousand positions.
 
 .TP
 .BI --prior " <f>"
