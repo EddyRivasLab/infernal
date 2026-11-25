@@ -1505,7 +1505,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * errors only (brief 26_0821-135). */
    }
    else {
-     if (g_lowre.emod < 0) ESL_FAIL(eslEINCONCEIVABLE, errbuf, "fastcal: CM %s has no entropy-modified decision", cm->name);
+     if (g_lowre.emod < 0) ESL_FAIL(eslEINCONCEIVABLE, errbuf, "internal error: CM %s was not classified for E-value prediction", cm->name);
      /* Entropy-modified builds fastcal can't predict (brief
       * 26_0823-031): --eforce at an unreachable --ere target (eff seq #
       * pegged at its maximum; glocal E-values can be off by thousands
@@ -1517,7 +1517,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * and output_no_evalue_note() says why. */
      if (g_ere.outcome == ERE_UNREACHABLE) no_evalue = NOEV_ERE_UNREACHABLE;
      else if (g_lowre.emod) {
-       if ((status = cm_FastCalibrate_HasErePredictor(cm, &has_ere)) != eslOK) ESL_FAIL(status, errbuf, "cm_FastCalibrate_HasErePredictor failed");
+       if ((status = cm_FastCalibrate_HasErePredictor(cm, &has_ere)) != eslOK) ESL_FAIL(status, errbuf, "failed to load the E-value prediction models");
        if (! has_ere) no_evalue = NOEV_NO_ERE_CELLS;
      }
    }
