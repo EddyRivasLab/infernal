@@ -613,6 +613,7 @@
 1  exercise  build:vault/enon    @src/cmbuild@ --enone -F %V.CM% !testsuite/Vault.sto! 
 1  exercise  build:vault/ere     @src/cmbuild@ --ere 0.8 -F %V.CM% !testsuite/Vault.sto! 
 1  exercise  build:vault/erelo   @src/cmbuild@ --ere 0.3 -F %V.CM% !testsuite/Vault.sto! 
+1  exercise  build:vault/eselo   @src/cmbuild@ --eset 0.2 -F %V.CM% !testsuite/Vault.sto! 
 1  exercise  build:vault/eset    @src/cmbuild@ --eset 10.0 -F %V.CM% !testsuite/Vault.sto! 
 1  exercise  build:vault/ems     @src/cmbuild@ --eminseq 8.0 -F %V.CM% !testsuite/Vault.sto! 
 1  exercise  build:trna/esig     @src/cmbuild@ --esigma 3.0 -F %TRNA.CM% !testsuite/tRNA.sto! 
