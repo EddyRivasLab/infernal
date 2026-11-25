@@ -80,6 +80,7 @@
 1 exercise  itest/removed-formats   !testsuite/itest25-removed-formats.pl!   @@ !! %OUTFILES%
 1 exercise  itest/format1a-refused  !testsuite/itest26-format1a-refused.pl!  @@ !! %OUTFILES%
 1 exercise  itest/lowre-esim      !testsuite/itest27-lowre-esim.pl!       @@ !! %OUTFILES%
+1 exercise  itest/fastcal-dispatch !testsuite/itest28-fastcal-dispatch.pl!  @@ !! %OUTFILES%
 1 exercise  itest/brute             @src/itest_brute@
 
 ################################################################
