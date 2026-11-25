@@ -570,8 +570,13 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
     fprintf(stderr, "# NOTE: %s: relative entropy %.3f bits is below the default target %.3f bits; glocal Fwd filter stats simulated (as cmbuild --Esim).\n",
             cm->name, relent, target);
 
-  /* null3-off set from a cmcalibrate on-set (brief 26_0823-032) */
+  /* null3-off set from a cmcalibrate on-set (brief 26_0823-032). The
+   * binary reader, like Infernal 1.1's, doesn't raise is_valid on the
+   * E-value parameters it reads, which the corrector requires;
+   * CMH_EXPTAIL_STATS says they are all there. */
   if ((cm->flags & CMH_EXPTAIL_STATS) && ! (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) {
+    int m;
+    for (m = 0; m < EXP_NMODES; m++) cm->expA[m]->is_valid = TRUE;
     if ((status = cm_FastCalibrate_Null3OffFromOn(cm, TRUE)) != eslOK)
       ESL_XFAIL(status, errbuf, "CM %s: failed to compute its null3-off E-value parameters from its E-value parameters", cm->name);
   }
