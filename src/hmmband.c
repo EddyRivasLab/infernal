@@ -5220,9 +5220,9 @@ cp9_AlignThresh1(double t1)
  *            DEFAULT_CP9BANDS_THRESH2), so the default thresh2 gives
  *            CP9BANDS_ALN_THRESH2 and each band tightening step (thresh2
  *            -= DELTA_CP9BANDS_THRESH2, to MIN_CP9BANDS_THRESH2) moves it
- *            in proportion: with 0.998, by 0.001 per step down to 0.975.
- *            Brief 26_0821-209 tuned 0.998 on alignments, with this
- *            scaling. Search compares with <t2> itself.
+ *            in proportion: with 0.999, by 0.0005 per step down to
+ *            0.9875 (brief 26_0821-218; tuned with this scaling). Search
+ *            compares with <t2> itself.
  */
 double
 cp9_AlignThresh2(double t2)

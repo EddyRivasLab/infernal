@@ -114,16 +114,19 @@
  * occupancies with thresh1 and thresh2 rescaled so that they start at
  * these values instead of DEFAULT_CP9BANDS_THRESH{1,2}: thresh2's margin
  * below 1, 1 - thresh2, and thresh1 are multiplied by the same factor at
- * every band tightening step, so with 0.998 thresh2 goes 0.998, 0.997,
- * ... down to 0.975 (brief 26_0821-209 tuned thresh2 = 0.998 on
- * alignments, with row-normalized posteriors). See cp9_AlignThresh1(),
- * cp9_AlignThresh2(). Search uses cp9b->thresh{1,2} unchanged.
+ * every band tightening step, so with 0.999 thresh2 goes 0.999, 0.9985,
+ * ... down to 0.9875. Brief 26_0821-209 chose 0.998 on alignments with
+ * row-normalized posteriors; brief 26_0821-218 re-tuned it on the float
+ * calculation (0.995 to 0.999; 0.999 best on held-out RNAcentral rRNA and
+ * confirmed on rmark4e, seed and non-rRNA panels) and kept thresh1. See
+ * cp9_AlignThresh1(), cp9_AlignThresh2(). Search uses cp9b->thresh{1,2}
+ * unchanged.
  */
 #ifndef CP9BANDS_ALN_THRESH1
 #define CP9BANDS_ALN_THRESH1        0.01
 #endif
 #ifndef CP9BANDS_ALN_THRESH2
-#define CP9BANDS_ALN_THRESH2        0.998
+#define CP9BANDS_ALN_THRESH2        0.999
 #endif
 
 /* number of possible integer GC contents, example 40 = 0.40 GC */
