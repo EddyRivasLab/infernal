@@ -4583,7 +4583,7 @@ output_scores(FILE *ofp, CM_t *cm, char *errbuf, CM_ALNDATA **dataA, int ndata, 
       char retrybuf[CM_BANDRETRY_STRLEN];
       if(dataA[i]->tau > -0.5) fprintf(ofp, "  %7.2g", dataA[i]->tau); /* tau is -1. if aln did not use HMM bands */
       else                     fprintf(ofp, "  %7s", "-");
-      if(do_trunc && dataA[i]->tr != NULL) fprintf(ofp, "  %7.2f  %7.2f", dataA[i]->thresh1, dataA[i]->thresh2); 
+      if(do_trunc && dataA[i]->tr != NULL) fprintf(ofp, "  %7.3f  %7.3f", dataA[i]->thresh1, dataA[i]->thresh2); 
       else                     fprintf(ofp, "  %7s  %7s", "-", "-");
       fprintf(ofp, "  %11s  %9s", cm_alndata_MethodString(dataA[i]->method), cm_alndata_BandRetryString(dataA[i]->bandretry, retrybuf));
     }

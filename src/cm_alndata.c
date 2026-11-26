@@ -1458,8 +1458,8 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	if(w != NULL) esl_stopwatch_Stop(w);
 	secs_bands = (w == NULL) ? 0. : w->elapsed;
 	tau     = cm->tau;
-	thresh1 = cm->cp9b->thresh1;
-	thresh2 = cm->cp9b->thresh2;
+	thresh1 = cp9_AlignThresh1(cm->cp9b->thresh1); /* the values the start/end predictor used (brief 26_0821-218) */
+	thresh2 = cp9_AlignThresh2(cm->cp9b->thresh2);
 	/* note: we don't set these three if cp9b_valid is TRUE */
 
 	/* brief 26_0821-116: band calculation is done; free its CP9 matrices before
