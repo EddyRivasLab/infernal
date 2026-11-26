@@ -1587,6 +1587,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
 {
   int   k;
   double pocc;
+  double thresh1 = cp9_AlignThresh1(cp9b->thresh1); /* this path is alignment only */
+  double thresh2 = cp9_AlignThresh2(cp9b->thresh2);
 
   /* Part 1: sp1/sp2 — leftmost nodes with significant occupancy. */
   k = 1;
@@ -1595,8 +1597,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
     if(pocc_arr[k] < 0.0) { k++; }
     else {
       pocc = pocc_arr[k];
-      if((cp9b->sp1 == -1) && (pocc > cp9b->thresh1)) cp9b->sp1 = k;
-      if((cp9b->sp2 == -1) && (pocc > cp9b->thresh2)) cp9b->sp2 = k;
+      if((cp9b->sp1 == -1) && (pocc > thresh1)) cp9b->sp1 = k;
+      if((cp9b->sp2 == -1) && (pocc > thresh2)) cp9b->sp2 = k;
       k++;
     }
   }
@@ -1618,8 +1620,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
       if(pocc_arr[k] < 0.0) { k--; }
       else {
         pocc = pocc_arr[k];
-        if((cp9b->ep1 == -1) && (pocc > cp9b->thresh1)) cp9b->ep1 = k;
-        if((cp9b->ep2 == -1) && (pocc > cp9b->thresh2)) cp9b->ep2 = k;
+        if((cp9b->ep1 == -1) && (pocc > thresh1)) cp9b->ep1 = k;
+        if((cp9b->ep2 == -1) && (pocc > thresh2)) cp9b->ep2 = k;
         k--;
       }
     }

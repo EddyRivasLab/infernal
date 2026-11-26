@@ -423,7 +423,7 @@ hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9Bands_t *cp9b,
 
   /* Step: Marginal-alignment candidate states (thresh1/thresh2-dependent, only for truncation passes). */
   if(do_trunc) {
-    cp9_PredictStartAndEndPositions(cp9b, i0, j0);
+    cp9_PredictStartAndEndPositions(cp9b, i0, j0, doing_search);
     if((status = cp9_MarginalCandidatesFromStartEndPositions(cm, cp9b, pass_idx, errbuf)) != eslOK) return status;
   }
   else {
@@ -5193,6 +5193,43 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
   return NULL;
 }
 
+/* Function:  cp9_AlignThresh1()
+ * Incept:    EPN, Thu Nov 26 2026 (w/Claude)
+ *
+ * Purpose:   Return the threshold the start/end predictors compare node
+ *            occupancies with for sp1 and ep1 ('maybe used' nodes) when
+ *            aligning, for cp9b->thresh1 == <t1>: <t1> scaled by
+ *            CP9BANDS_ALN_THRESH1 / DEFAULT_CP9BANDS_THRESH1, so the
+ *            default thresh1 gives CP9BANDS_ALN_THRESH1 and each band
+ *            tightening step (thresh1 += DELTA_CP9BANDS_THRESH1) moves it
+ *            in proportion. Search compares with <t1> itself.
+ */
+double
+cp9_AlignThresh1(double t1)
+{
+  return t1 * (CP9BANDS_ALN_THRESH1 / DEFAULT_CP9BANDS_THRESH1);
+}
+
+/* Function:  cp9_AlignThresh2()
+ * Incept:    EPN, Thu Nov 26 2026 (w/Claude)
+ *
+ * Purpose:   Return the threshold the start/end predictors compare node
+ *            occupancies with for sp2 and ep2 ('likely used' nodes) when
+ *            aligning, for cp9b->thresh2 == <t2>: the margin 1 - <t2> is
+ *            scaled by (1 - CP9BANDS_ALN_THRESH2) / (1 -
+ *            DEFAULT_CP9BANDS_THRESH2), so the default thresh2 gives
+ *            CP9BANDS_ALN_THRESH2 and each band tightening step (thresh2
+ *            -= DELTA_CP9BANDS_THRESH2, to MIN_CP9BANDS_THRESH2) moves it
+ *            in proportion: with 0.998, by 0.001 per step down to 0.975.
+ *            Brief 26_0821-209 tuned 0.998 on alignments, with this
+ *            scaling. Search compares with <t2> itself.
+ */
+double
+cp9_AlignThresh2(double t2)
+{
+  return 1. - (1. - t2) * ((1. - CP9BANDS_ALN_THRESH2) / (1. - DEFAULT_CP9BANDS_THRESH2));
+}
+
 /* Function: cp9_PredictStartAndEndPositions()
  * Date:     EPN, Tue Sep  6 11:43:18 2011
  *
@@ -5200,7 +5237,8 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
  *          bands and node occupancies (cp9b->occ, set with the
  *          posteriors), determine the first and final HMM nodes that
  *          have a probability of being occupied that exceeds
- *          <cp9b->thresh1> and <cp9b->thresh2>.
+ *          <cp9b->thresh1> and <cp9b->thresh2> (for alignment, as
+ *          rescaled by cp9_AlignThresh1() and cp9_AlignThresh2()).
  *          Store these four values in:
  *          <cp9b->sp1>: minimum position that might be used       (p > cp9b->thresh1, typically 0.01)
  *          <cp9b->sp2>: minimum position that will likely be used (p > cp9b->thresh2, typically 0.98)
@@ -5230,18 +5268,19 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
  * CP9Bands_t cp9b: the cp9 bands
  * int i0           start of target subsequence (often 1, beginning of dsq)
  * int j0           end of target subsequence (often L, end of dsq)
+ * int doing_search TRUE if the bands are for search (thresholds used as is)
  *
  * Returns: void
  *
  * xref: ELN2 notebook, p.146-147; ~nawrockie/notebook/11_0816_inf_banded_trcyk/00LOG 
  */
 void
-cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0)
+cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0, int doing_search)
 {
   int    k;                               /* counter over nodes of the model */
   double pocc;                            /* occupancy probability */
-  double thresh1 = cp9b->thresh1;
-  double thresh2 = cp9b->thresh2;
+  double thresh1 = (doing_search) ? cp9b->thresh1 : cp9_AlignThresh1(cp9b->thresh1);
+  double thresh2 = (doing_search) ? cp9b->thresh2 : cp9_AlignThresh2(cp9b->thresh2);
 
   /* Calculate minimum start positions: */
   k = 1;
