@@ -847,40 +847,46 @@ cp9_BckRow(CP9_t *cp9, const CP9_FSC *S, ESL_DSQ x, int do_scan, const CP9_FROW 
 
   for (k = 0; k <= M; k++) cur->el[k] = -eslINFINITY;
 
-  /* EL_M from itself. As in the int implementation this reads the
-   * EL_M cell just reset above, not prv's, so it stays impossible. */
+  /* EL_M from itself, emitting the next residue. (Up to 1.1.5 this read
+   * the EL_M cell just reset above instead of prv's, so Backward lacked
+   * the EL_M self loop that Forward has, and their totals differed even
+   * in exact arithmetic; brief 26_0821-218.) */
   if((cp9->flags & CPLAN9_EL) && (cp9->has_el[M]))
-    cur->el[M] = cur->el[M] + el_selfsc;
-
-  cur->m[M]  = prv->i[M] + FTSC(cp9O_MI,M);
-  cur->m[M] += msc[M];
-  if((cp9->flags & CPLAN9_EL) && (cp9->has_el[M]))
-    cur->m[M] = FLogsum(cur->m[M], cur->el[M] + FTSC(cp9O_MEL,M));
-
-  cur->i[M]  = prv->i[M] + FTSC(cp9O_II,M);
-  cur->i[M] += isc[M];
-
-  cur->d[M]  = prv->i[M] + FTSC(cp9O_DI,M);
+    cur->el[M] = prv->el[M] + el_selfsc;
 
   /* EL_k -> M_M, which has no transition score */
   if(cp9->flags & CPLAN9_EL) {
     for(c = 0; c < cp9->el_from_ct[M]; c++)
       cur->el[cp9->el_from_idx[M][c]] = FLogsum(cur->el[cp9->el_from_idx[M][c]], prv->m[M]);
   }
-
-  /* In a scan, a parse can end at any position. */
-  if(do_scan) {
-    /* EL_k -> E; as in the int implementation, this sets (does not add to) the EL cells */
-    if(cp9->flags & CPLAN9_EL) {
-      for(c = 0; c < cp9->el_from_ct[M+1]; c++)
-        cur->el[cp9->el_from_idx[M+1][c]] = 0.;
-    }
-    cur->m[M] = FLogsum(cur->m[M],
-                        FLogsum(cur->el[M] + FTSC(cp9O_MEL,M), /* M_M <- EL_M <- E, 0 EL self loops */
-                                FTSC(cp9O_ME,M)));             /* M_M <- E */
-    cur->i[M] = FLogsum(cur->i[M], (FTSC(cp9O_IM,M) + 0));     /* I_M <- E */
-    cur->d[M] = FLogsum(cur->d[M], (FTSC(cp9O_DM,M) + 0));     /* D_M <- E */
+  /* In a scan, a parse can end at any position: EL_k -> E. (Up to 1.1.5
+   * this set the EL cells to 0, discarding the terms above; brief
+   * 26_0821-218.) */
+  if(do_scan && (cp9->flags & CPLAN9_EL)) {
+    for(c = 0; c < cp9->el_from_ct[M+1]; c++)
+      cur->el[cp9->el_from_idx[M+1][c]] = FLogsum(cur->el[cp9->el_from_idx[M+1][c]], 0.);
   }
+
+  /* M_M, I_M, D_M. Every term of a match or insert cell, including, in a
+   * scan, ending the parse here (-> E), precedes the emission of this
+   * residue, which is added last. (Up to 1.1.5 the scan's end terms, and
+   * M_M -> EL_M, were added after the emission, so those parses lacked
+   * it and Forward and Backward disagreed; brief 26_0821-218.) */
+  cur->m[M] = prv->i[M] + FTSC(cp9O_MI,M);
+  if((cp9->flags & CPLAN9_EL) && (cp9->has_el[M]))
+    cur->m[M] = FLogsum(cur->m[M], cur->el[M] + FTSC(cp9O_MEL,M));
+  if(do_scan)
+    cur->m[M] = FLogsum(cur->m[M], FTSC(cp9O_ME,M));   /* M_M -> E */
+  cur->m[M] += msc[M];
+
+  cur->i[M] = prv->i[M] + FTSC(cp9O_II,M);
+  if(do_scan)
+    cur->i[M] = FLogsum(cur->i[M], FTSC(cp9O_IM,M));   /* I_M -> E */
+  cur->i[M] += isc[M];
+
+  cur->d[M] = prv->i[M] + FTSC(cp9O_DI,M);
+  if(do_scan)
+    cur->d[M] = FLogsum(cur->d[M], FTSC(cp9O_DM,M));   /* D_M -> E */
 
   for (k = M-1; k >= 1; k--) {
     /* EL_k' -> M_k for all valid k', and EL_k -> EL_k */
@@ -896,15 +902,14 @@ cp9_BckRow(CP9_t *cp9, const CP9_FSC *S, ESL_DSQ x, int do_scan, const CP9_FROW 
                          (cur->d[k+1] + FTSC(cp9O_MD,k)));
     if((cp9->flags & CPLAN9_EL) && (cp9->has_el[k]))
       cur->m[k] = FLogsum(cur->m[k], cur->el[k] + FTSC(cp9O_MEL,k)); /* score for entering EL */
+    if(do_scan) /* M_k -> E */
+      cur->m[k] = FLogsum(cur->m[k], FTSC(cp9O_ME,k));
     cur->m[k] += msc[k];
 
     cur->i[k]  = FLogsum(FLogsum((prv->m[k+1] + FTSC(cp9O_IM,k)),
                                  (prv->i[k]   + FTSC(cp9O_II,k))),
                          (cur->d[k+1] + FTSC(cp9O_ID,k)));
     cur->i[k] += isc[k];
-
-    if(do_scan) /* M_k <- E; the emission of this residue by M_k is already added */
-      cur->m[k] = FLogsum(cur->m[k], (FTSC(cp9O_ME,k) + 0));
 
     cur->d[k]  = FLogsum(FLogsum((prv->m[k+1] + FTSC(cp9O_DM,k)),
                                  (prv->i[k]   + FTSC(cp9O_DI,k))),

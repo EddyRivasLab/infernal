@@ -2106,10 +2106,10 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
  * double with an exact log-sum, with every cell outside kmin[i]..kmax[i] set
  * to -inf as soon as it is computed. Its in-band cells therefore sum exactly
  * the parses that stay inside the band, which is what the banded kernels must
- * compute. With a full band it is the unbanded F/B. One deliberate departure
- * from cp9_Backward(): EL_M keeps its self-loop there too (cp9_Backward()
- * adds el_selfsc to a cell it has just set to -INFTY), so that Forward and
- * Backward use the same transitions. */
+ * compute. With a full band it is the unbanded F/B. EL_M keeps its self-loop
+ * in Backward too, as cp9_Backward() does since brief 26_0821-218 (up to
+ * 1.1.5 it added el_selfsc to a cell it had just set to -INFTY), so that
+ * Forward and Backward use the same transitions. */
 typedef struct {
   int     L, M;
   double *fm, *fi, *fd, *fe;
@@ -2446,7 +2446,7 @@ utest_full_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int N,
     if(cp9_Backward(cp9, errbuf, mx, dsq, 1, L, FALSE, TRUE, FALSE, NULL, NULL, &ibsc) != eslOK) esl_fatal("%s: cp9_Backward failed", what);
     worst_int = ESL_MAX(worst_int, ESL_MAX(fabs(ifsc - r->fsc), fabs(ibsc - r->bsc)));
     if(fabs(ifsc - r->fsc) > 2e-4 * (L+M)) esl_fatal("%s: cp9_Forward %.4f vs reference %.4f", what, ifsc, r->fsc);
-    if(! cp9->has_el[M] && fabs(ibsc - r->bsc) > 2e-4 * (L+M)) esl_fatal("%s: cp9_Backward %.4f vs reference %.4f", what, ibsc, r->bsc);
+    if(fabs(ibsc - r->bsc) > 2e-4 * (L+M)) esl_fatal("%s: cp9_Backward %.4f vs reference %.4f", what, ibsc, r->bsc);
 
     cp9_chk_dlogsum_exact = TRUE;
     if(chk_vs_ref(cp9, dsq, L, kmin, kmax, r, TRUE, 1e-6, 1e-6, NULL, NULL, &maxd, what, be_verbose)) nfail++;
