@@ -6023,24 +6023,418 @@ utest_ICP9PostSc(ESL_RANDOMNESS *r, int N)
   }
 }
 
+/* Exact reference for the float CP9 Forward/Backward of cp9_dp.c: the
+ * same recursions (cp9_FwdRow0() ... cp9_BckRow0()), in double with an
+ * exact log2-sum, on full matrices. Alignment or scan mode. */
+typedef struct {
+  int     L, M;
+  double *fm, *fi, *fd, *fe, *ferow;
+  double *bm, *bi, *bd, *be;
+  double  fsc, bsc;   /* summed score of all parses: Forward, Backward */
+} hbref_t;
+
+#define HR(a,r,k)  ((a)[(int64_t)(r) * (M+1) + (k)])
+
+static double
+hbref_ls(double a, double b)
+{
+  if(a == -eslINFINITY) return b;
+  if(b == -eslINFINITY) return a;
+  return (a > b) ? a + log1p(exp2(b-a)) * M_LOG2E : b + log1p(exp2(a-b)) * M_LOG2E;
+}
+static double hbref_sc(int x) { return (x <= -INFTY) ? -eslINFINITY : (double) x / INTSCALE; }
+
+static void
+hbref_Destroy(hbref_t *R)
+{
+  if(R == NULL) return;
+  free(R->fm); free(R->fi); free(R->fd); free(R->fe); free(R->ferow);
+  free(R->bm); free(R->bi); free(R->bd); free(R->be);
+  free(R);
+}
+
+static hbref_t *
+hbref_Create(CP9_t *cp9, ESL_DSQ *dsq, int L, int do_fwd_scan, int do_bck_scan)
+{
+  hbref_t *R = malloc(sizeof(hbref_t));
+  int      M = cp9->M;
+  int64_t  n = (int64_t) (L+1) * (M+1);
+  int      r, k, c, x;
+  int      has_el = (cp9->flags & CPLAN9_EL) ? TRUE : FALSE;
+  double   sc, endsc, sum;
+#define TS(s,k)  hbref_sc(cp9->otsc[(k) * cp9O_NTRANS + (s)])
+#define MS(x,k)  (((k) == 0) ? -eslINFINITY : hbref_sc(cp9->msc[(x)][(k)]))
+#define IS(x,k)  hbref_sc(cp9->isc[(x)][(k)])
+  double   els = hbref_sc(cp9->el_selfsc);
+
+  R->L = L; R->M = M;
+  R->fm = malloc(sizeof(double) * n); R->fi = malloc(sizeof(double) * n); R->fd = malloc(sizeof(double) * n); R->fe = malloc(sizeof(double) * n);
+  R->bm = malloc(sizeof(double) * n); R->bi = malloc(sizeof(double) * n); R->bd = malloc(sizeof(double) * n); R->be = malloc(sizeof(double) * n);
+  R->ferow = malloc(sizeof(double) * (L+1));
+
+  /* Forward */
+  HR(R->fm,0,0) = 0.; HR(R->fi,0,0) = HR(R->fd,0,0) = HR(R->fe,0,0) = -eslINFINITY;
+  for(k = 1; k <= M; k++) {
+    HR(R->fm,0,k) = HR(R->fi,0,k) = HR(R->fe,0,k) = -eslINFINITY;
+    HR(R->fd,0,k) = hbref_ls(hbref_ls(HR(R->fm,0,k-1) + TS(cp9O_MD,k-1), HR(R->fi,0,k-1) + TS(cp9O_ID,k-1)), HR(R->fd,0,k-1) + TS(cp9O_DD,k-1));
+  }
+  R->ferow[0] = HR(R->fd,0,M) + TS(cp9O_DM,M);
+  for(r = 1; r <= L; r++) {
+    x = dsq[r];
+    HR(R->fm,r,0) = do_fwd_scan ? 0. : -eslINFINITY;
+    HR(R->fd,r,0) = HR(R->fe,r,0) = -eslINFINITY;
+    HR(R->fi,r,0) = hbref_ls(hbref_ls(HR(R->fm,r-1,0) + TS(cp9O_MI,0), HR(R->fi,r-1,0) + TS(cp9O_II,0)), HR(R->fd,r-1,0) + TS(cp9O_DI,0)) + IS(x,0);
+    endsc = -eslINFINITY;
+    for(k = 1; k <= M; k++) {
+      sc = hbref_ls(hbref_ls(HR(R->fm,r-1,k-1) + TS(cp9O_MM,k-1), HR(R->fi,r-1,k-1) + TS(cp9O_IM,k-1)),
+                    hbref_ls(HR(R->fd,r-1,k-1) + TS(cp9O_DM,k-1), HR(R->fm,r-1,0)   + TS(cp9O_BM,k)));
+      for(c = 0; c < cp9->el_from_ct[k]; c++) sc = hbref_ls(sc, HR(R->fe,r-1,cp9->el_from_idx[k][c]));
+      HR(R->fm,r,k) = sc + MS(x,k);
+      endsc = hbref_ls(endsc, HR(R->fm,r,k) + TS(cp9O_ME,k));
+      HR(R->fi,r,k) = hbref_ls(hbref_ls(HR(R->fm,r-1,k) + TS(cp9O_MI,k), HR(R->fi,r-1,k) + TS(cp9O_II,k)), HR(R->fd,r-1,k) + TS(cp9O_DI,k)) + IS(x,k);
+      HR(R->fd,r,k) = hbref_ls(hbref_ls(HR(R->fm,r,k-1) + TS(cp9O_MD,k-1), HR(R->fi,r,k-1) + TS(cp9O_ID,k-1)), HR(R->fd,r,k-1) + TS(cp9O_DD,k-1));
+      HR(R->fe,r,k) = (has_el && cp9->has_el[k]) ? hbref_ls(HR(R->fm,r,k) + TS(cp9O_MEL,k), HR(R->fe,r-1,k) + els) : -eslINFINITY;
+    }
+    endsc = hbref_ls(hbref_ls(endsc, HR(R->fd,r,M) + TS(cp9O_DM,M)), HR(R->fi,r,M) + TS(cp9O_IM,M));
+    for(c = 0; c < cp9->el_from_ct[M+1]; c++) endsc = hbref_ls(endsc, HR(R->fe,r,cp9->el_from_idx[M+1][c]));
+    R->ferow[r] = endsc;
+  }
+
+  /* Backward */
+  for(r = L; r >= 0; r--) {
+    x = (r >= 1) ? dsq[r] : 0;
+    for(k = 0; k <= M; k++) HR(R->be,r,k) = -eslINFINITY;
+    if(r == L) {
+      if(has_el) for(c = 0; c < cp9->el_from_ct[M+1]; c++) HR(R->be,r,cp9->el_from_idx[M+1][c]) = 0.;
+      HR(R->bm,r,M) = hbref_ls(HR(R->be,r,M) + TS(cp9O_MEL,M), TS(cp9O_ME,M)) + MS(x,M);
+      HR(R->bi,r,M) = TS(cp9O_IM,M) + IS(x,M);
+      HR(R->bd,r,M) = TS(cp9O_DM,M);
+      for(k = M-1; k >= 1; k--) {
+        sc = hbref_ls(TS(cp9O_ME,k), HR(R->bd,r,k+1) + TS(cp9O_MD,k));
+        if(has_el) sc = hbref_ls(sc, HR(R->be,r,k) + TS(cp9O_MEL,k));
+        HR(R->bm,r,k) = sc + MS(x,k);
+        HR(R->bi,r,k) = HR(R->bd,r,k+1) + TS(cp9O_ID,k) + IS(x,k);
+        HR(R->bd,r,k) = HR(R->bd,r,k+1) + TS(cp9O_DD,k);
+      }
+      HR(R->bm,r,0) = HR(R->bd,r,1) + TS(cp9O_MD,0);
+      HR(R->bi,r,0) = HR(R->bd,r,1) + TS(cp9O_ID,0) + IS(x,0);
+      HR(R->bd,r,0) = -eslINFINITY;
+    }
+    else if(r >= 1) {
+      if(has_el && cp9->has_el[M]) HR(R->be,r,M) = HR(R->be,r+1,M) + els;
+      if(has_el) for(c = 0; c < cp9->el_from_ct[M]; c++) HR(R->be,r,cp9->el_from_idx[M][c]) = hbref_ls(HR(R->be,r,cp9->el_from_idx[M][c]), HR(R->bm,r+1,M));
+      if(has_el && do_bck_scan) for(c = 0; c < cp9->el_from_ct[M+1]; c++) HR(R->be,r,cp9->el_from_idx[M+1][c]) = hbref_ls(HR(R->be,r,cp9->el_from_idx[M+1][c]), 0.);
+      sc = HR(R->bi,r+1,M) + TS(cp9O_MI,M);
+      if(has_el && cp9->has_el[M]) sc = hbref_ls(sc, HR(R->be,r,M) + TS(cp9O_MEL,M));
+      if(do_bck_scan) sc = hbref_ls(sc, TS(cp9O_ME,M));
+      HR(R->bm,r,M) = sc + MS(x,M);
+      sc = HR(R->bi,r+1,M) + TS(cp9O_II,M);
+      if(do_bck_scan) sc = hbref_ls(sc, TS(cp9O_IM,M));
+      HR(R->bi,r,M) = sc + IS(x,M);
+      sc = HR(R->bi,r+1,M) + TS(cp9O_DI,M);
+      if(do_bck_scan) sc = hbref_ls(sc, TS(cp9O_DM,M));
+      HR(R->bd,r,M) = sc;
+      for(k = M-1; k >= 1; k--) {
+        if(has_el) for(c = 0; c < cp9->el_from_ct[k]; c++) HR(R->be,r,cp9->el_from_idx[k][c]) = hbref_ls(HR(R->be,r,cp9->el_from_idx[k][c]), HR(R->bm,r+1,k));
+        if(has_el && cp9->has_el[k]) HR(R->be,r,k) = hbref_ls(HR(R->be,r,k), HR(R->be,r+1,k) + els);
+        sc = hbref_ls(hbref_ls(HR(R->bm,r+1,k+1) + TS(cp9O_MM,k), HR(R->bi,r+1,k) + TS(cp9O_MI,k)), HR(R->bd,r,k+1) + TS(cp9O_MD,k));
+        if(has_el && cp9->has_el[k]) sc = hbref_ls(sc, HR(R->be,r,k) + TS(cp9O_MEL,k));
+        if(do_bck_scan) sc = hbref_ls(sc, TS(cp9O_ME,k));
+        HR(R->bm,r,k) = sc + MS(x,k);
+        HR(R->bi,r,k) = hbref_ls(hbref_ls(HR(R->bm,r+1,k+1) + TS(cp9O_IM,k), HR(R->bi,r+1,k) + TS(cp9O_II,k)), HR(R->bd,r,k+1) + TS(cp9O_ID,k)) + IS(x,k);
+        HR(R->bd,r,k) = hbref_ls(hbref_ls(HR(R->bm,r+1,k+1) + TS(cp9O_DM,k), HR(R->bi,r+1,k) + TS(cp9O_DI,k)), HR(R->bd,r,k+1) + TS(cp9O_DD,k));
+      }
+      HR(R->bi,r,0) = hbref_ls(hbref_ls(HR(R->bm,r+1,1) + TS(cp9O_IM,0), HR(R->bi,r+1,0) + TS(cp9O_II,0)), HR(R->bd,r,1) + TS(cp9O_ID,0)) + IS(x,0);
+      HR(R->bd,r,0) = -eslINFINITY;
+      sc = -eslINFINITY;
+      for(k = M; k >= 1; k--) sc = hbref_ls(sc, HR(R->bm,r+1,k) + TS(cp9O_BM,k));
+      sc = hbref_ls(sc, HR(R->bi,r+1,0) + TS(cp9O_MI,0));
+      HR(R->bm,r,0) = hbref_ls(sc, HR(R->bd,r,1) + TS(cp9O_MD,0));
+    }
+    else { /* r == 0 */
+      HR(R->bm,r,M) = HR(R->bi,r,M) = -eslINFINITY;
+      HR(R->bd,r,M) = HR(R->bi,r+1,M) + TS(cp9O_DI,M);
+      if(do_bck_scan) HR(R->bd,r,M) = hbref_ls(HR(R->bd,r,M), TS(cp9O_DM,M));
+      for(k = M-1; k >= 1; k--) {
+        HR(R->bm,r,k) = HR(R->bi,r,k) = -eslINFINITY;
+        HR(R->bd,r,k) = hbref_ls(hbref_ls(HR(R->bm,r+1,k+1) + TS(cp9O_DM,k), HR(R->bi,r+1,k) + TS(cp9O_DI,k)), HR(R->bd,r,k+1) + TS(cp9O_DD,k));
+      }
+      HR(R->bi,r,0) = HR(R->bd,r,0) = -eslINFINITY;
+      sc = -eslINFINITY;
+      for(k = M; k >= 1; k--) sc = hbref_ls(sc, HR(R->bm,r+1,k) + TS(cp9O_BM,k));
+      sc = hbref_ls(sc, HR(R->bi,r+1,0) + TS(cp9O_MI,0));
+      HR(R->bm,r,0) = hbref_ls(sc, HR(R->bd,r,1) + TS(cp9O_MD,0));
+    }
+  }
+
+  /* totals: Forward over the end positions (scan) or row L; Backward over the begin positions (scan) or row 0 */
+  if(do_bck_scan) { sc = -eslINFINITY; for(r = 0; r <= L; r++) sc = hbref_ls(sc, R->ferow[r]); R->fsc = sc; }
+  else R->fsc = R->ferow[L];
+  if(do_fwd_scan) { sum = -eslINFINITY; for(r = 0; r <= L; r++) sum = hbref_ls(sum, HR(R->fm,r,0) + HR(R->bm,r,0)); R->bsc = sum; }
+  else R->bsc = HR(R->bm,0,0);
+#undef TS
+#undef MS
+#undef IS
+  return R;
+}
+
+/* exact posteriors of one row (global normalizer R->bsc) and node occupancies */
+static void
+hbref_Occ(CP9_t *cp9, ESL_DSQ *dsq, hbref_t *R, double *occ)
+{
+  int M = R->M, L = R->L, r, k;
+  double Z = R->bsc;
+  for(k = 0; k <= M; k++) occ[k] = 0.;
+  for(r = 0; r <= L; r++)
+    for(k = 1; k <= M; k++) {
+      if(r >= 1) occ[k] += exp2(HR(R->fm,r,k) + HR(R->bm,r,k) - hbref_sc(cp9->msc[dsq[r]][k]) - Z);
+      occ[k] += exp2(HR(R->fd,r,k) + HR(R->bd,r,k) - Z);
+    }
+}
+
+/* first/last node with occupancy > t, as cp9_PredictStartAndEndPositions() */
+static void
+hbref_spep(const double *occ, int M, double t, int *sp, int *ep)
+{
+  int k;
+  *sp = M+1; *ep = 0;
+  for(k = 1; k <= M; k++) if(occ[k] > t) { *sp = k; break; }
+  for(k = M; k >= 1; k--) if(occ[k] > t) { *ep = k; break; }
+}
+
+/* a test sequence: a CM-emitted sequence, sometimes cut at either end
+ * (truncation) and sometimes with random flanks */
+static ESL_DSQ *
+hb_sample_seq(ESL_RANDOMNESS *rng, CM_t *cm, int *ret_L)
+{
+  char        errbuf[eslERRBUFSIZE];
+  ESL_SQ     *sq = NULL;
+  ESL_DSQ    *dsq;
+  int         a, b, f5, f3, L, i;
+
+  if(EmitParsetree(cm, errbuf, rng, "s", TRUE, NULL, &sq, NULL) != eslOK) esl_fatal("EmitParsetree failed: %s", errbuf);
+  a  = 1; b = sq->n;
+  if(sq->n > 10 && esl_rnd_Roll(rng, 2)) a = 1 + esl_rnd_Roll(rng, sq->n/3);
+  if(sq->n > 10 && esl_rnd_Roll(rng, 2)) b = sq->n - esl_rnd_Roll(rng, sq->n/3);
+  f5 = esl_rnd_Roll(rng, 2) ? esl_rnd_Roll(rng, 30) : 0;
+  f3 = esl_rnd_Roll(rng, 2) ? esl_rnd_Roll(rng, 30) : 0;
+  L  = f5 + (b-a+1) + f3;
+  dsq = malloc(sizeof(ESL_DSQ) * (L+2));
+  dsq[0] = dsq[L+1] = eslDSQ_SENTINEL;
+  for(i = 1; i <= f5; i++)          dsq[i] = esl_rnd_Roll(rng, cm->abc->K);
+  for(i = a; i <= b; i++)           dsq[f5 + i-a+1] = sq->dsq[i];
+  for(i = f5+b-a+2; i <= L; i++)    dsq[i] = esl_rnd_Roll(rng, cm->abc->K);
+  esl_sq_Destroy(sq);
+  *ret_L = L;
+  return dsq;
+}
+
+/* Function:  utest_cp9_float_fb()
+ * Incept:    EPN, Thu Nov 26 2026 (w/Claude)
+ *
+ * Purpose:   Test the float CP9 Forward/Backward, posterior and band
+ *            calculation (brief 26_0821-218) against the exact double
+ *            reference, on <N> sampled sequences for <cp9> (cm->cp9 or
+ *            a truncation CP9 cm->Tcp9 etc.), in alignment mode and,
+ *            if <do_scan>, in scan (search) mode:
+ *            (1) alignment mode: Forward and Backward totals within
+ *                max(0.01, 5e-5 (L+M)) bits of the exact total (which
+ *                has F == B to 1e-6, in scan mode too); FLogsum()'s
+ *                table rounds each sum by up to 5e-4 bits, which
+ *                accumulates along the sequence;
+ *            (2) every posterior within 1e-3 of the exact one, each
+ *                row's float emission posteriors plus the exact EL self
+ *                loop and scan masses summing to 1 within 1e-3, every
+ *                node occupancy <= 1 + 1e-3 and within 1e-3 of the exact
+ *                one (the int calculation's occupancies reached 1.02;
+ *                measured here, ~3e-4);
+ *            (3) sp1/ep1 and sp2/ep2 at the alignment thresholds equal to
+ *                the exact ones, except where an exact occupancy is
+ *                within 1e-3 of the threshold (counted, not failed);
+ *            (4) alignment mode: the checkpointed calculation gives the
+ *                same occupancies, total and bands for 5 taus, bit for bit.
+ */
+static void
+utest_cp9_float_fb(ESL_RANDOMNESS *rng, CM_t *cm, CP9_t *cp9, char *cp9name, int N, int do_scan, int be_verbose)
+{
+  char        errbuf[eslERRBUFSIZE], what[128];
+  int         M = cp9->M;
+  CP9_FMX    *fmx = CreateCP9FMatrix(1, M);
+  CP9_FMX    *bmx = CreateCP9FMatrix(1, M);
+  CP9Bands_t *cp9b  = AllocCP9Bands(cm->M, M);
+  CP9Bands_t *cp9b2 = AllocCP9Bands(cm->M, M);
+  double      taus[5] = { 1e-7, 2e-7, 1e-5, 1e-3, 0.1 };
+  double      thr[5];
+  double     *occx = malloc(sizeof(double) * (M+1));
+  double      maxpd = 0., maxod = 0., maxrow = 0., maxtot = 0., maxocc = 0., outside;
+  float       fsc, bsc;
+  ESL_DSQ    *dsq;
+  hbref_t    *R;
+  CP9_CKPTBANDS *cb;
+  int         n, L, r, k, t, mode, nmode = do_scan ? 2 : 1;
+  int         sp_a, ep_a, sp_b, ep_b, nnear = 0;
+  CP9_FSC    *S = cp9_FScCreate(cp9);
+  double      th[2];
+
+  th[0] = cp9_AlignThresh1(DEFAULT_CP9BANDS_THRESH1);
+  th[1] = cp9_AlignThresh2(DEFAULT_CP9BANDS_THRESH2);
+  for(t = 0; t < 5; t++) thr[t] = (1. - (1.-taus[t]))/2.;
+
+  for(n = 0; n < N; n++) {
+    dsq = hb_sample_seq(rng, cm, &L);
+    for(mode = 0; mode < nmode; mode++) {
+      int scan = (mode == 1);
+      snprintf(what, 128, "utest_cp9_float_fb %s seq %d (L %d) %s", cp9name, n, L, scan ? "scan" : "align");
+      R = hbref_Create(cp9, dsq, L, scan, scan);
+      if(! isfinite(R->bsc)) esl_fatal("%s: reference has no parse", what);
+      if(fabs(R->fsc - R->bsc) > 1e-6) esl_fatal("%s: reference F %.6f != B %.6f", what, R->fsc, R->bsc);
+
+      /* (1) totals */
+      if(cp9_Forward (cp9, errbuf, fmx, dsq, 1, L, scan, (! scan), FALSE, NULL, NULL, &fsc) != eslOK) esl_fatal("%s: %s", what, errbuf);
+      if(cp9_Backward(cp9, errbuf, bmx, dsq, 1, L, scan, (! scan), FALSE, NULL, NULL, &bsc) != eslOK) esl_fatal("%s: %s", what, errbuf);
+      if(! scan) {
+        double tol_tot = ESL_MAX(0.01, 5e-5 * (double) (L + M));
+        maxtot = ESL_MAX(maxtot, ESL_MAX(fabs(fsc - R->fsc), fabs(bsc - R->bsc)));
+        if(fabs(fsc - R->fsc) > tol_tot || fabs(bsc - R->bsc) > tol_tot)
+          esl_fatal("%s: float F %.4f B %.4f, exact %.4f (tolerance %.3g)", what, fsc, bsc, R->bsc, tol_tot);
+      }
+
+      /* (2) posteriors (overwriting bmx) and occupancies */
+      if(cp9_FB2Posteriors(cp9, errbuf, dsq, 1, L, fmx, bmx, bmx, scan, scan, cp9b) != eslOK) esl_fatal("%s: %s", what, errbuf);
+      hbref_Occ(cp9, dsq, R, occx);
+      for(r = 0; r <= L; r++) {
+        double rowsum = 0.;
+        for(k = 0; k <= M; k++) {
+          double pm = (k >= 1 && r >= 1) ? exp2(HR(R->fm,r,k) + HR(R->bm,r,k) - hbref_sc(cp9->msc[dsq[r]][k]) - R->bsc) : 0.;
+          double pi = (r >= 1)           ? exp2(HR(R->fi,r,k) + HR(R->bi,r,k) - hbref_sc(cp9->isc[dsq[r]][k]) - R->bsc) : 0.;
+          double pd = (k >= 1)           ? exp2(HR(R->fd,r,k) + HR(R->bd,r,k) - R->bsc) : 0.;
+          if(k == 0) pm = exp2(HR(R->fm,r,0) + HR(R->bm,r,0) - R->bsc);
+          maxpd = ESL_MAX(maxpd, fabs(pm - bmx->mmx[r][k]));
+          maxpd = ESL_MAX(maxpd, fabs(pi - bmx->imx[r][k]));
+          maxpd = ESL_MAX(maxpd, fabs(pd - bmx->dmx[r][k]));
+          if(r >= 1) rowsum += (double) bmx->imx[r][k] + ((k >= 1) ? (double) bmx->mmx[r][k] : 0.);
+        }
+        if(r >= 1) {
+          /* EL self loop and, in a scan, outside-the-parse mass: from the reference */
+          outside = 0.;
+          for(k = 1; k <= M; k++) if((cp9->flags & CPLAN9_EL) && cp9->has_el[k])
+            outside += exp2(HR(R->fe,r-1,k) + hbref_sc(cp9->el_selfsc) + HR(R->be,r,k) - R->bsc);
+          if(scan) {
+            int s;
+            for(s = r; s <= L; s++) outside += exp2(HR(R->fm,s,0) + HR(R->bm,s,0) - R->bsc);
+            for(s = 0; s <  r; s++) outside += exp2(R->ferow[s] - R->bsc);
+          }
+          maxrow = ESL_MAX(maxrow, fabs(rowsum + outside - 1.));
+        }
+      }
+      for(k = 1; k <= M; k++) {
+        maxocc = ESL_MAX(maxocc, cp9b->occ[k]);
+        maxod  = ESL_MAX(maxod, fabs(cp9b->occ[k] - occx[k]));
+        if(cp9b->occ[k] > 1. + 1e-3) esl_fatal("%s: node %d occupancy %.8f > 1", what, k, cp9b->occ[k]);
+      }
+      if(maxpd  > 1e-3) esl_fatal("%s: posterior differs from exact by %.3g", what, maxpd);
+      if(maxod  > 1e-3) esl_fatal("%s: occupancy differs from exact by %.3g", what, maxod);
+      if(maxrow > 1e-3) esl_fatal("%s: a row's posteriors sum to 1 +/- %.3g", what, maxrow);
+
+      /* (3) start/end at the alignment thresholds */
+      for(t = 0; t < 2; t++) {
+        int near = FALSE;
+        for(k = 1; k <= M; k++) if(fabs(occx[k] - th[t]) < 1e-3) near = TRUE;
+        hbref_spep(cp9b->occ, M, th[t], &sp_a, &ep_a);
+        hbref_spep(occx,      M, th[t], &sp_b, &ep_b);
+        if(near) { if(sp_a != sp_b || ep_a != ep_b) nnear++; }
+        else if(sp_a != sp_b || ep_a != ep_b)
+          esl_fatal("%s: threshold %.4f: start/end %d/%d, exact %d/%d", what, th[t], sp_a, ep_a, sp_b, ep_b);
+      }
+
+      /* (4) dense = checkpointed (alignment) */
+      if(! scan) {
+        int o;
+        if((cb = cp9_CheckptBandsCreate(M, thr, 5)) == NULL) esl_fatal("%s: out of memory", what);
+        if(cp9_CheckptFB2HMMBands(cp9, errbuf, dsq, 1, L, cb) != eslOK) esl_fatal("%s: %s", what, errbuf);
+        if(cb->sc != bsc) esl_fatal("%s: checkpointed total %.6f != %.6f", what, cb->sc, bsc);
+        for(k = 1; k <= M; k++) if(cb->occ[k] != cp9b->occ[k]) esl_fatal("%s: checkpointed occupancy of node %d %.10g != %.10g", what, k, cb->occ[k], cp9b->occ[k]);
+        for(t = 0; t < 5; t++) {
+          o = cp9_CheckptBandsThreshIdx(cb, thr[t]);
+          if(cp9_Post2HMMBands(cp9, errbuf, bmx, cp9b2, 1, L, M, 1.-taus[t], FALSE, FALSE, FALSE, 0) != eslOK) esl_fatal("%s: %s", what, errbuf);
+          for(k = 0; k <= M; k++) {
+            int64_t x = (int64_t) o * (M+1) + k;
+            int mn = cb->pn_min_m[x], mx = cb->pn_max_m[x];
+            if(mn == -1 || mx == -1 || mx < mn) mn = mx = -1;
+            if(mn != cp9b2->pn_min_m[k] || mx != cp9b2->pn_max_m[k])
+              esl_fatal("%s: tau %g node %d: checkpointed match band %d..%d, dense %d..%d", what, taus[t], k, mn, mx, cp9b2->pn_min_m[k], cp9b2->pn_max_m[k]);
+            mn = cb->pn_min_i[x]; mx = cb->pn_max_i[x];
+            if(mn == -1 || mx == -1 || mx < mn) mn = mx = -1;
+            if(mn != cp9b2->pn_min_i[k] || mx != cp9b2->pn_max_i[k])
+              esl_fatal("%s: tau %g node %d: checkpointed insert band %d..%d, dense %d..%d", what, taus[t], k, mn, mx, cp9b2->pn_min_i[k], cp9b2->pn_max_i[k]);
+            if(k >= 1) {
+              mn = cb->pn_min_d[x]; mx = cb->pn_max_d[x];
+              if(mn == -1 || mx == -1 || mx < mn) mn = mx = -1;
+              if(mn != cp9b2->pn_min_d[k] || mx != cp9b2->pn_max_d[k])
+                esl_fatal("%s: tau %g node %d: checkpointed delete band %d..%d, dense %d..%d", what, taus[t], k, mn, mx, cp9b2->pn_min_d[k], cp9b2->pn_max_d[k]);
+            }
+          }
+        }
+        cp9_CheckptBandsDestroy(cb);
+      }
+      hbref_Destroy(R);
+    }
+    free(dsq);
+  }
+  if(be_verbose) printf("utest_cp9_float_fb: %s: %d seqs%s; max |total - exact| %.3g bits, max |posterior - exact| %.3g, max |row sum - 1| %.3g, max |occupancy - exact| %.3g, max occupancy %.8f, %d start/end differences at near-threshold occupancies\n",
+                        cp9name, N, do_scan ? " (alignment and scan)" : "", maxtot, maxpd, maxrow, maxod, maxocc, nnear);
+  cp9_FScDestroy(S);
+  free(occx);
+  FreeCP9Bands(cp9b);
+  FreeCP9Bands(cp9b2);
+  FreeCP9FMatrix(fmx);
+  FreeCP9FMatrix(bmx);
+}
+#undef HR
+
 static ESL_OPTIONS options[] = {
   /* name     type          default  env  range toggles reqs incomp  help                                docgroup*/
   { "-h",        eslARG_NONE, FALSE, NULL, NULL,  NULL,  NULL, NULL, "show brief help and exit",          0 },
   { "--version", eslARG_NONE, FALSE, NULL, NULL,  NULL,  NULL, NULL, "show version info and exit",        0 },
   { "-s",        eslARG_INT,    "0", NULL, NULL,  NULL,  NULL, NULL, "set random number seed to <n>",     0 },
   { "-N",        eslARG_INT, "1000000", NULL, "n>0", NULL, NULL, NULL, "number of random cells to test", 0 },
+  { "-S",        eslARG_INT,   "20", NULL, "n>0", NULL,  NULL, NULL, "number of sequences for the CP9 F/B tests", 0 },
+  { "-v",        eslARG_NONE, FALSE, NULL, NULL,  NULL,  NULL, NULL, "be verbose",                        0 },
   {  0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
 };
-static char usage[]  = "[-options]";
-static char banner[] = "unit test driver for hmmband.c (int CP9 posterior exponent)";
+static char usage[]  = "[-options] [<cmfile>]";
+static char banner[] = "unit test driver for hmmband.c (CP9 posteriors and bands)";
 
 int
 main(int argc, char **argv)
 {
-  ESL_GETOPTS    *go = cm_CreateDefaultApp("hmmband_utest", options, 0, argc, argv, banner, usage);
+  ESL_GETOPTS    *go = cm_CreateDefaultApp("hmmband_utest", options, -1, argc, argv, banner, usage);
   ESL_RANDOMNESS *r  = esl_randomness_Create(esl_opt_GetInteger(go, "-s"));
+  int             S  = esl_opt_GetInteger(go, "-S");
+  int             v  = esl_opt_GetBoolean(go, "-v");
+  ESL_ALPHABET   *abc  = NULL;
+  CM_FILE        *cmfp = NULL;
+  CM_t           *cm   = NULL;
+  char            errbuf[eslERRBUFSIZE];
 
+  init_ilogsum();
+  FLogsumInit();
   utest_ICP9PostSc(r, esl_opt_GetInteger(go, "-N"));
+
+  if(esl_opt_ArgNumber(go) == 1) { /* CP9 Forward/Backward, posterior and band tests need a CM */
+    if(cm_file_Open(esl_opt_GetArg(go, 1), NULL, FALSE, &cmfp, errbuf) != eslOK) esl_fatal("failed to open CM file: %s", errbuf);
+    if(cm_file_Read(cmfp, TRUE, &abc, &cm) != eslOK) esl_fatal("failed to read CM: %s", cmfp->errbuf);
+    cm_file_Close(cmfp);
+    /* cmalign's default configuration: local, with CP9 local ends, truncated */
+    cm->config_opts |= CM_CONFIG_LOCAL | CM_CONFIG_HMMLOCAL | CM_CONFIG_HMMEL | CM_CONFIG_TRUNC;
+    if(cm_Configure(cm, errbuf, -1) != eslOK) esl_fatal("cm_Configure failed: %s", errbuf);
+    if(v) printf("%s: M %d, EL flag %s, EL_M %s\n", cm->name, cm->cp9->M, (cm->cp9->flags & CPLAN9_EL) ? "on" : "off", cm->cp9->has_el[cm->cp9->M] ? "yes" : "no");
+    utest_cp9_float_fb(r, cm, cm->cp9,  "cp9",  S, TRUE,  v);
+    utest_cp9_float_fb(r, cm, cm->Tcp9, "Tcp9", S, FALSE, v);
+    FreeCM(cm);
+    esl_alphabet_Destroy(abc);
+  }
+  else if(esl_opt_ArgNumber(go) != 0) esl_fatal("Incorrect number of command line arguments.\n%s", usage);
 
   esl_randomness_Destroy(r);
   esl_getopts_Destroy(go);
