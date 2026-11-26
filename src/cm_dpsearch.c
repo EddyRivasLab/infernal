@@ -4941,7 +4941,7 @@ main(int argc, char **argv)
     }
     if (esl_opt_GetBoolean(go, "--hbanded")) { 
       esl_stopwatch_Start(w);
-      if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_mx, cm->cp9_bmx, cm->cp9_bmx, dsq, 1, L, cm->cp9b, TRUE, NULL, 0)) != eslOK) cm_Fail(errbuf);
+      if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, dsq, 1, L, cm->cp9b, TRUE, NULL, 0)) != eslOK) cm_Fail(errbuf);
       if((status = FastCYKScanHB(cm, errbuf, cm->hbmx, size_limit, dsq, 1, L, 0., NULL, FALSE, 0., NULL, NULL, &sc)) != eslOK) cm_Fail(errbuf);
       printf("%4d %-30s %10.4f bits ", i, "FastCYKScanHB(): ", sc);
       esl_stopwatch_Stop(w);
@@ -4949,7 +4949,7 @@ main(int argc, char **argv)
     }
     if (esl_opt_GetBoolean(go, "--ihbanded")) { 
       esl_stopwatch_Start(w);
-      if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_mx, cm->cp9_bmx, cm->cp9_bmx, dsq, 1, L, cm->cp9b, TRUE, NULL, 0)) != eslOK) cm_Fail(errbuf); 
+      if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, dsq, 1, L, cm->cp9b, TRUE, NULL, 0)) != eslOK) cm_Fail(errbuf); 
       if((status = FastFInsideScanHB(cm, errbuf, cm->hbmx, size_limit, dsq, 1, L, 0., NULL, FALSE, 0., NULL, NULL, &sc)) != eslOK) cm_Fail(errbuf);
       printf("%4d %-30s %10.4f bits ", i, "FastFInsideScanHB(): ", sc);
       esl_stopwatch_Stop(w);

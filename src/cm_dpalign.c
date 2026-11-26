@@ -9353,7 +9353,7 @@ main(int argc, char **argv)
     L = sq->n;
 
     esl_stopwatch_Start(w);
-    if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_mx, cm->cp9_bmx, cm->cp9_bmx, sq->dsq, 1, L, cm->cp9b, FALSE, PLI_PASS_STD_ANY, 0)) != eslOK) cm_Fail(errbuf);
+    if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, sq->dsq, 1, L, cm->cp9b, FALSE, PLI_PASS_STD_ANY, 0)) != eslOK) cm_Fail(errbuf);
     esl_stopwatch_Stop(w);
     printf("%4d %-30s %17s", i, "Exptl Band calc:", "");
     esl_stopwatch_Display(stdout, w, "CPU time: ");

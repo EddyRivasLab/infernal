@@ -29,20 +29,20 @@
 #include "infernal.h"
 
 
-static int          cp9_FB2HMMBands        (CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, CP9Bands_t *cp9b, 
-				            int i0, int j0, int M, double p_thresh, int did_fwd_scan, int did_bck_scan, int do_old_hmm2ij, int debug_level);
-static int          cp9_FB2HMMBandsWithSums(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, CP9Bands_t *cp9b, 
-					    int i0, int j0, int M, double p_thresh, int did_fwd_scan, int did_bck_scan, int do_old_hmm2ij, int debug_level);
-static void         cp9_Posterior(ESL_DSQ *dsq, int i0, int j0, CP9_t *hmm, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *mx, int did_fwd_scan);
-static void         cp9_IFillPostSums(CP9_MX *post, CP9Bands_t *cp9, int i0, int j0);
+static int          cp9_FB2Posteriors(CP9_t *cp9, char *errbuf, ESL_DSQ *dsq, int i0, int j0, CP9_FMX *fmx, CP9_FMX *bmx, CP9_FMX *pmx,
+				      int did_fwd_scan, int did_bck_scan, CP9Bands_t *cp9b);
+static int          cp9_Post2HMMBands        (CP9_t *hmm, char *errbuf, CP9_FMX *pmx, CP9Bands_t *cp9b, 
+				              int i0, int j0, int M, double p_thresh, int did_fwd_scan, int did_bck_scan, int do_old_hmm2ij, int debug_level);
+static int          cp9_Post2HMMBandsWithSums(CP9_t *hmm, char *errbuf, CP9_FMX *pmx, CP9Bands_t *cp9b, 
+					      int i0, int j0, int M, double p_thresh, int do_old_hmm2ij, int debug_level);
+static void         cp9_FillPostSums(CP9_FMX *post, CP9Bands_t *cp9, int i0, int j0);
 static int          HMMBandsEnforceValidParse(CP9_t *cp9, CP9Bands_t *cp9b, CP9Map_t *cp9map, char *errbuf, int i0, int j0, int doing_search,  
 					      int **ret_r_mn, int **ret_r_mx, int **ret_r_in,  int **ret_r_ix, int **ret_r_dn, int **ret_r_dx,
 					      int **ret_r_nn_i, int **ret_r_nx_i, int **ret_r_nn_j, int **ret_r_nx_j);
 static int          HMMBandsFixUnreachable(CP9Bands_t *cp9b, char *errbuf, int k, int r_prv_min, int r_prv_max, int r_insert_prv_min);
 static int          HMMBandsFillGap(CP9Bands_t *cp9b, char *errbuf, int k, int min1, int max1, int min2, int max2, int prv_nd_r_mn, int prv_nd_r_dn);
-static int          hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *pmx, int *occ, CP9Bands_t *cp9b,
+static int          hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9Bands_t *cp9b,
 				     int i0, int j0, int doing_search, int pass_idx, int debug_level);
-static void         predict_start_end_positions(CP9_MX *pmx, int *occ, CP9Bands_t *cp9b, int i0, int j0);
 static int          ckpt_prepare(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int i0, int j0, int doing_search, int pass_idx,
 				 int do_iterate, double maxtau, CP9_t **ret_cp9, CP9_CKPTBANDS **ret_cb);
 static int          ckpt_bands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_CKPTBANDS *cb, CP9Bands_t *cp9b,
@@ -101,18 +101,20 @@ AllocCP9Bands(int cm_M, int hmm_M)
   ESL_ALLOC(cp9bands->pn_max_i, sizeof(int) * (cp9bands->hmm_M+1));
   ESL_ALLOC(cp9bands->pn_min_d, sizeof(int) * (cp9bands->hmm_M+1));
   ESL_ALLOC(cp9bands->pn_max_d, sizeof(int) * (cp9bands->hmm_M+1));
-  ESL_ALLOC(cp9bands->isum_pn_m,sizeof(int) * (cp9bands->hmm_M+1));
-  ESL_ALLOC(cp9bands->isum_pn_i,sizeof(int) * (cp9bands->hmm_M+1));
-  ESL_ALLOC(cp9bands->isum_pn_d,sizeof(int) * (cp9bands->hmm_M+1));
+  ESL_ALLOC(cp9bands->sum_pn_m, sizeof(double) * (cp9bands->hmm_M+1));
+  ESL_ALLOC(cp9bands->sum_pn_i, sizeof(double) * (cp9bands->hmm_M+1));
+  ESL_ALLOC(cp9bands->sum_pn_d, sizeof(double) * (cp9bands->hmm_M+1));
+  ESL_ALLOC(cp9bands->occ,      sizeof(double) * (cp9bands->hmm_M+1));
   esl_vec_ISet(cp9bands->pn_min_m, cp9bands->hmm_M+1, 0);
   esl_vec_ISet(cp9bands->pn_max_m, cp9bands->hmm_M+1, 0);
   esl_vec_ISet(cp9bands->pn_min_i, cp9bands->hmm_M+1, 0);
   esl_vec_ISet(cp9bands->pn_max_i, cp9bands->hmm_M+1, 0);
   esl_vec_ISet(cp9bands->pn_min_d, cp9bands->hmm_M+1, 0);
   esl_vec_ISet(cp9bands->pn_max_d, cp9bands->hmm_M+1, 0);
-  esl_vec_ISet(cp9bands->isum_pn_m, cp9bands->hmm_M+1, 0);
-  esl_vec_ISet(cp9bands->isum_pn_i, cp9bands->hmm_M+1, 0);
-  esl_vec_ISet(cp9bands->isum_pn_d, cp9bands->hmm_M+1, 0);
+  esl_vec_DSet(cp9bands->sum_pn_m, cp9bands->hmm_M+1, 0.);
+  esl_vec_DSet(cp9bands->sum_pn_i, cp9bands->hmm_M+1, 0.);
+  esl_vec_DSet(cp9bands->sum_pn_d, cp9bands->hmm_M+1, 0.);
+  esl_vec_DSet(cp9bands->occ,      cp9bands->hmm_M+1, 0.);
 
   ESL_ALLOC(cp9bands->imin,       sizeof(int)   * cp9bands->cm_M);
   ESL_ALLOC(cp9bands->imax,       sizeof(int)   * cp9bands->cm_M);
@@ -169,9 +171,10 @@ SizeofCP9Bands(CP9Bands_t *cp9b)
   bytes += sizeof(int) * (cp9b->hmm_M+1); /* pn_max_i */
   bytes += sizeof(int) * (cp9b->hmm_M+1); /* pn_min_d */
   bytes += sizeof(int) * (cp9b->hmm_M+1); /* pn_max_d */
-  bytes += sizeof(int) * (cp9b->hmm_M+1); /* isum_pn_m */
-  bytes += sizeof(int) * (cp9b->hmm_M+1); /* isum_pn_i */
-  bytes += sizeof(int) * (cp9b->hmm_M+1); /* isum_pn_d */
+  bytes += sizeof(double) * (cp9b->hmm_M+1); /* sum_pn_m */
+  bytes += sizeof(double) * (cp9b->hmm_M+1); /* sum_pn_i */
+  bytes += sizeof(double) * (cp9b->hmm_M+1); /* sum_pn_d */
+  bytes += sizeof(double) * (cp9b->hmm_M+1); /* occ */
 
   bytes += sizeof(int) *  cp9b->cm_M; /* imin */
   bytes += sizeof(int) *  cp9b->cm_M; /* imax */
@@ -215,9 +218,10 @@ FreeCP9Bands(CP9Bands_t *cp9bands)
   free(cp9bands->pn_max_i);
   free(cp9bands->pn_min_d);
   free(cp9bands->pn_max_d);
-  free(cp9bands->isum_pn_m);
-  free(cp9bands->isum_pn_i);
-  free(cp9bands->isum_pn_d);
+  free(cp9bands->sum_pn_m);
+  free(cp9bands->sum_pn_i);
+  free(cp9bands->sum_pn_d);
+  free(cp9bands->occ);
 
   free(cp9bands->Jvalid);
   free(cp9bands->Lvalid);
@@ -237,9 +241,9 @@ FreeCP9Bands(CP9Bands_t *cp9bands)
  *           
  * Args:     cm           - the covariance model
  *           errbuf       - char buffer for reporting errors
- *           fmx          - CP9 dp matrix for Forward()
- *           bmx          - CP9 dp matrix for Backward()
- *           pmx          - CP9 dp matrix to fill with posteriors, can == bmx
+ *           fmx          - float CP9 dp matrix for Forward()
+ *           bmx          - float CP9 dp matrix for Backward()
+ *           pmx          - float CP9 dp matrix to fill with posteriors, can == bmx
  *           dsq          - sequence in digitized form
  *           i0           - start of target subsequence (often 1, beginning of sq)
  *           j0           - end of target subsequence (often L, end of sq)
@@ -252,72 +256,79 @@ FreeCP9Bands(CP9Bands_t *cp9bands)
  * 
  */
 int
-cp9_Seq2Bands(CM_t *cm, char *errbuf, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, ESL_DSQ *dsq, int i0, int j0, CP9Bands_t *cp9b, int doing_search, int pass_idx, int debug_level)
+cp9_Seq2Bands(CM_t *cm, char *errbuf, CP9_FMX *fmx, CP9_FMX *bmx, CP9_FMX *pmx, ESL_DSQ *dsq, int i0, int j0, CP9Bands_t *cp9b, int doing_search, int pass_idx, int debug_level)
 {
   int    status;
   CP9_t *cp9 = NULL;
   int    do_fwd_scan, do_bck_scan;
 
-  if((status = cp9_Seq2FBMatrices(cm, errbuf, fmx, bmx, dsq, i0, j0, doing_search, pass_idx,
-				  &cp9, &do_fwd_scan, &do_bck_scan)) != eslOK) return status;
-  if((status = cp9_FBMatrices2Bands(cm, errbuf, cp9, fmx, bmx, pmx, dsq, cp9b, i0, j0,
+  if((status = cp9_Seq2PosteriorMatrix(cm, errbuf, fmx, bmx, pmx, dsq, i0, j0, cp9b, doing_search, pass_idx,
+				       &cp9, &do_fwd_scan, &do_bck_scan)) != eslOK) return status;
+  if((status = cp9_Posteriors2Bands(cm, errbuf, cp9, pmx, cp9b, i0, j0,
 				    doing_search, pass_idx, do_fwd_scan, do_bck_scan, debug_level)) != eslOK) return status;
   return eslOK;
 }
 
-/* Function: cp9_Seq2FBMatrices()
+/* Function: cp9_Seq2PosteriorMatrix()
  * Date:     EPN, 2026-04-22
  *
- * Purpose:  Phase 1 of the cp9 band derivation pipeline (formerly first
- *           half of cp9_Seq2Bands). Resolves the cp9 profile + scan flags
- *           from pass_idx and runs cp9_Forward + cp9_Backward to fill
- *           fmx and bmx. Does NOT touch cm->tau / cp9b->thresh1,2 — so
- *           cp9_IterateSeq2Bands can cache the output of this call across
+ * Purpose:  Phase 1 of the cp9 band derivation pipeline. Resolves the
+ *           cp9 profile + scan flags from pass_idx, runs cp9_Forward()
+ *           and cp9_Backward() to fill <fmx> and <bmx>, then the
+ *           posterior pass (cp9_FB2Posteriors()): <pmx> gets the
+ *           posterior probability of every state at every position,
+ *           each row normalized by its own total mass, and cp9b->occ the
+ *           node occupancies the start/end predictor uses. <pmx> may be
+ *           <bmx>, which is then overwritten. Does NOT touch cm->tau /
+ *           cp9b->thresh1,2, so cp9_IterateSeq2Bands() calls it once
+ *           per sequence and reuses <pmx> and cp9b->occ across its
  *           tau/thresh ratchet iterations.
  *
  * Args:     cm              - the covariance model
  *           errbuf          - for error messages
- *           fmx             - CP9 dp matrix for Forward  (filled here)
- *           bmx             - CP9 dp matrix for Backward (filled here)
- *           dsq             - digitized target subsequence
- *           i0, j0          - subsequence bounds (1..L typical)
- *           doing_search    - TRUE if bands are for a search, not an alignment
- *           pass_idx        - pipeline pass index
- *           ret_cp9         - RETURN: ptr to cp9 profile used (cm->cp9, Lcp9, Rcp9, or Tcp9)
- *           ret_do_fwd_scan - RETURN: was Forward  run in scan mode?
- *           ret_do_bck_scan - RETURN: was Backward run in scan mode?
+ *           fmx, bmx        - float CP9 matrices, grown and filled here
+ *           pmx             - float CP9 matrix for the posteriors, may be bmx
+ *           dsq             - digitized target sequence
+ *           i0, j0          - target subsequence bounds
+ *           cp9b            - CP9 bands; occ and hmm_sc are set here
+ *           doing_search    - TRUE if bands are for a search, not alignment
+ *           pass_idx        - pipeline pass index (picks cp9 profile)
+ *           ret_cp9         - RETURN: the cp9 profile used
+ *           ret_do_fwd_scan - RETURN: TRUE if Forward ran in scan mode
+ *           ret_do_bck_scan - RETURN: TRUE if Backward ran in scan mode
  *
  * Returns:  eslOK on success.
  */
 int
-cp9_Seq2FBMatrices(CM_t *cm, char *errbuf, CP9_MX *fmx, CP9_MX *bmx, ESL_DSQ *dsq,
-		   int i0, int j0, int doing_search, int pass_idx,
-		   CP9_t **ret_cp9, int *ret_do_fwd_scan, int *ret_do_bck_scan)
+cp9_Seq2PosteriorMatrix(CM_t *cm, char *errbuf, CP9_FMX *fmx, CP9_FMX *bmx, CP9_FMX *pmx, ESL_DSQ *dsq,
+			int i0, int j0, CP9Bands_t *cp9b, int doing_search, int pass_idx,
+			CP9_t **ret_cp9, int *ret_do_fwd_scan, int *ret_do_bck_scan)
 {
   int    status;
   float  sc;
-  int    do_trunc;
   int    do_fwd_scan, do_bck_scan;
   CP9_t *cp9 = NULL;
 
   /* Contract checks */
-  if(cm->cp9map == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2FBMatrices, but cm->cp9map is NULL.\n");
-  if(dsq == NULL)        ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2FBMatrices, dsq is NULL.");
-  if(i0 > j0)            ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2FBMatrices, i0: %d > j0: %d\n", i0, j0);
-  if(cm->tau > 0.5)      ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2FBMatrices, cm->tau (%f) > 0.5, we can't deal.", cm->tau);
+  if(cm->cp9map == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2PosteriorMatrix, but cm->cp9map is NULL.\n");
+  if(dsq == NULL)        ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2PosteriorMatrix, dsq is NULL.");
+  if(i0 > j0)            ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2PosteriorMatrix, i0: %d > j0: %d\n", i0, j0);
+  if(cm->tau > 0.5)      ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2PosteriorMatrix, cm->tau (%f) > 0.5, we can't deal.", cm->tau);
 
   /* Determine which cp9 HMM to use based on pass_idx */
   switch(pass_idx) {
-  case PLI_PASS_5P_ONLY_FORCE:   do_trunc = TRUE;  cp9 = cm->Rcp9; break;
-  case PLI_PASS_3P_ONLY_FORCE:   do_trunc = TRUE;  cp9 = cm->Lcp9; break;
-  case PLI_PASS_5P_AND_3P_FORCE: do_trunc = TRUE;  cp9 = cm->Tcp9; break;
-  case PLI_PASS_5P_AND_3P_ANY:   do_trunc = TRUE;  cp9 = cm->Tcp9; break;
-  default:                       do_trunc = FALSE; cp9 = cm->cp9;  break;
+  case PLI_PASS_5P_ONLY_FORCE:   cp9 = cm->Rcp9; break;
+  case PLI_PASS_3P_ONLY_FORCE:   cp9 = cm->Lcp9; break;
+  case PLI_PASS_5P_AND_3P_FORCE: cp9 = cm->Tcp9; break;
+  case PLI_PASS_5P_AND_3P_ANY:   cp9 = cm->Tcp9; break;
+  default:                       cp9 = cm->cp9;  break;
   }
-  (void) do_trunc; /* used only by caller via pass_idx; suppress unused-var warning */
-  if(cp9 == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2FBMatrices, relevant cp9 is NULL.\n");
+  if(cp9 == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2PosteriorMatrix, relevant cp9 is NULL.\n");
 
-  /* Scan-mode decision: see original comment in cp9_Seq2Bands (preserved). */
+  /* Scan-mode decision: for alignment, or for search with HMM banded
+   * alignment bands, parses must start at i0 and end at j0; otherwise a
+   * pass that does not force the first (final) residue to be emitted
+   * lets parses begin (end) anywhere. */
   if((! doing_search) || (cm->search_opts & CM_SEARCH_HMMALNBANDS)) {
     do_fwd_scan = do_bck_scan = FALSE;
   }
@@ -337,81 +348,71 @@ cp9_Seq2FBMatrices(CM_t *cm, char *errbuf, CP9_MX *fmx, CP9_MX *bmx, ESL_DSQ *ds
     printf("Forward/Backward matrices checked.\n");
   }
 
+  /* Posteriors and node occupancies, once per sequence */
+  if((status = cp9_FB2Posteriors(cp9, errbuf, dsq, i0, j0, fmx, bmx, pmx, do_fwd_scan, do_bck_scan, cp9b)) != eslOK) return status;
+
   *ret_cp9         = cp9;
   *ret_do_fwd_scan = do_fwd_scan;
   *ret_do_bck_scan = do_bck_scan;
   return eslOK;
 }
 
-/* Function: cp9_FBMatrices2Bands()
+/* Function: cp9_Posteriors2Bands()
  * Date:     EPN, 2026-04-22
  *
- * Purpose:  Phase 2 of the cp9 band derivation pipeline (formerly second
- *           half of cp9_Seq2Bands). Given filled fmx/bmx and the scan-mode
- *           flags from cp9_Seq2FBMatrices, derives HMM bands using cm->tau
- *           (via cp9_FB2HMMBands), truncation candidate arrays using
- *           cp9b->thresh1,2 (via cp9_PredictStartAndEndPositions), and CM
- *           ij/d bands.
+ * Purpose:  Phase 2 of the cp9 band derivation pipeline. Given the
+ *           posterior matrix <pmx> and node occupancies (cp9b->occ) from
+ *           cp9_Seq2PosteriorMatrix(), derives HMM bands using cm->tau
+ *           (via cp9_Post2HMMBands()), truncation candidate arrays using
+ *           cp9b->thresh1,2 and the occupancies, and CM ij/d bands.
  *
- *           This phase IS tau/thresh-dependent; cp9_IterateSeq2Bands calls
- *           it repeatedly to tighten bands without re-running F/B. pmx must
- *           be distinct from bmx if the caller intends to reuse bmx after
- *           this call (FB2HMMBands writes posteriors into pmx, clobbering
- *           bmx when they alias).
+ *           This phase IS tau/thresh-dependent; cp9_IterateSeq2Bands()
+ *           calls it repeatedly to tighten bands without recalculating
+ *           Forward, Backward or the posteriors. <pmx> is not modified.
  *
  * Args:     cm           - the covariance model
  *           errbuf       - for error messages
- *           cp9          - cp9 profile (returned by cp9_Seq2FBMatrices)
- *           fmx, bmx     - filled by cp9_Seq2FBMatrices; read-only here
- *           pmx          - CP9 dp matrix to fill with posteriors; can alias bmx
- *                          only if caller never needs bmx again
- *           dsq          - digitized target subsequence
+ *           cp9          - cp9 profile (returned by cp9_Seq2PosteriorMatrix)
+ *           pmx          - posteriors from cp9_Seq2PosteriorMatrix(); read-only here
  *           cp9b         - pre-allocated, filled here
  *           i0, j0       - subsequence bounds
  *           doing_search - TRUE if bands are for a search
  *           pass_idx     - pipeline pass index
- *           do_fwd_scan  - returned by cp9_Seq2FBMatrices
- *           do_bck_scan  - returned by cp9_Seq2FBMatrices
+ *           do_fwd_scan  - returned by cp9_Seq2PosteriorMatrix
+ *           do_bck_scan  - returned by cp9_Seq2PosteriorMatrix
  *           debug_level  - verbosity
  *
  * Returns:  eslOK on success.
  */
 int
-cp9_FBMatrices2Bands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx,
-		     ESL_DSQ *dsq, CP9Bands_t *cp9b, int i0, int j0,
-		     int doing_search, int pass_idx,
-		     int do_fwd_scan, int do_bck_scan, int debug_level)
+cp9_Posteriors2Bands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_FMX *pmx, CP9Bands_t *cp9b, int i0, int j0,
+		     int doing_search, int pass_idx, int do_fwd_scan, int do_bck_scan, int debug_level)
 {
   int status;
   int use_sums      = ((cm->align_opts & CM_ALIGN_SUMS)      || (cm->search_opts & CM_SEARCH_SUMS))      ? TRUE : FALSE;
   int do_old_hmm2ij = ((cm->align_opts & CM_ALIGN_HMM2IJOLD) || (cm->search_opts & CM_SEARCH_HMM2IJOLD)) ? TRUE : FALSE;
 
-  /* the summed score of all parses (bmx->mmx[0][0] in alignment mode), for
-   * centering CM alignment DP scores (DispatchSqAlignment()) */
-  cp9b->hmm_sc = (do_fwd_scan || do_bck_scan) ? -eslINFINITY : (double) bmx->mmx[0][0] / INTSCALE;
-
-  /* Step: F/B -> HMM bands (tau-dependent via 1-cm->tau). */
+  /* Step: posteriors -> HMM bands (tau-dependent via 1-cm->tau). */
   if(use_sums) {
-    if((status = cp9_FB2HMMBandsWithSums(cp9, errbuf, dsq, fmx, bmx, pmx, cp9b, i0, j0, cp9b->hmm_M,
-					 (1.-cm->tau), do_fwd_scan, do_bck_scan, do_old_hmm2ij, debug_level)) != eslOK) return status;
+    if((status = cp9_Post2HMMBandsWithSums(cp9, errbuf, pmx, cp9b, i0, j0, cp9b->hmm_M,
+					   (1.-cm->tau), do_old_hmm2ij, debug_level)) != eslOK) return status;
   }
   else {
-    if((status = cp9_FB2HMMBands(cp9, errbuf, dsq, fmx, bmx, pmx, cp9b, i0, j0, cp9b->hmm_M,
-				 (1.-cm->tau), do_fwd_scan, do_bck_scan, do_old_hmm2ij, debug_level)) != eslOK) return status;
+    if((status = cp9_Post2HMMBands(cp9, errbuf, pmx, cp9b, i0, j0, cp9b->hmm_M,
+				   (1.-cm->tau), do_fwd_scan, do_bck_scan, do_old_hmm2ij, debug_level)) != eslOK) return status;
   }
-  return hmmbands2cmbands(cm, errbuf, cp9, pmx, NULL, cp9b, i0, j0, doing_search, pass_idx, debug_level);
+  return hmmbands2cmbands(cm, errbuf, cp9, cp9b, i0, j0, doing_search, pass_idx, debug_level);
 }
 
 /* hmmbands2cmbands()
  *
- * The part of cp9_FBMatrices2Bands() after the HMM bands are set:
+ * The part of cp9_Posteriors2Bands() after the HMM bands are set:
  * truncation candidates, dead-node widening, and the CM bands. Node
- * occupancies for the truncation candidates come from posterior matrix
- * <pmx>, or, if <pmx> is NULL, precomputed in <occ> (see
+ * occupancies for the truncation candidates are in cp9b->occ (see
  * cp9_PredictStartAndEndPositions()).
  */
 static int
-hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *pmx, int *occ, CP9Bands_t *cp9b,
+hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9Bands_t *cp9b,
 		 int i0, int j0, int doing_search, int pass_idx, int debug_level)
 {
   int status;
@@ -422,7 +423,7 @@ hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *pmx, int *occ, CP9B
 
   /* Step: Marginal-alignment candidate states (thresh1/thresh2-dependent, only for truncation passes). */
   if(do_trunc) {
-    predict_start_end_positions(pmx, occ, cp9b, i0, j0);
+    cp9_PredictStartAndEndPositions(cp9b, i0, j0);
     if((status = cp9_MarginalCandidatesFromStartEndPositions(cm, cp9b, pass_idx, errbuf)) != eslOK) return status;
   }
   else {
@@ -462,7 +463,7 @@ hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *pmx, int *occ, CP9B
      * Both sweeps and the widening run over k = 1..hmm_M and deliberately
      * EXCLUDE node 0. That is the one place this differs from the
      * checkpointed original, and it is required here: in this deriver
-     * cp9_FB2HMMBands() sets pn_min_m[0] = pn_max_m[0] = i0-1 as a
+     * cp9_Post2HMMBands() sets pn_min_m[0] = pn_max_m[0] = i0-1 as a
      * NON-EMITTER sentinel for M_0 (and HMMBandsEnforceValidParse() requires
      * pn_min_m[0] == i0-1 for alignment). Seeding the left-to-right sweep at
      * k = 0 would therefore pick that sentinel up on the first iteration and
@@ -487,7 +488,7 @@ hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *pmx, int *occ, CP9B
       int cur;
       lb = malloc(sizeof(int) * (hmm_M+1));
       ub = malloc(sizeof(int) * (hmm_M+1));
-      if(lb == NULL || ub == NULL) { if(lb) free(lb); if(ub) free(ub); ESL_FAIL(eslEMEM, errbuf, "cp9_FBMatrices2Bands(): out of memory allocating dead-node bound arrays"); }
+      if(lb == NULL || ub == NULL) { if(lb) free(lb); if(ub) free(ub); ESL_FAIL(eslEMEM, errbuf, "cp9_Posteriors2Bands(): out of memory allocating dead-node bound arrays"); }
       /* left-to-right: lb[k] = nearest valid pn_min_m at or left of k (k >= 1), else i0 */
       cur = i0;
       for(k = 1; k <= hmm_M; k++) {
@@ -593,7 +594,6 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
   int     thresh2_at_limit = (do_trunc) ? FALSE : TRUE;
   CP9_t  *cp9 = NULL;
   int     do_fwd_scan, do_bck_scan;
-  CP9_MX *pmx = NULL;    /* local pmx distinct from cm->cp9_bmx so FB2HMMBands does not clobber bmx across iterations */
   CP9_CKPTBANDS *cb = NULL; /* if use_ckpt_cp9: HMM bands for every tau the loop below can try */
   int     niter = 0;       /* number of band derivations (1 = bands were not tightened) */
   float   hbmx_prev = 0.;  /* hbmx_Mb of the previous iteration */
@@ -603,20 +603,16 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
 
   if(use_ckpt_cp9) {
     /* Checkpointed CP9 F/B, once: HMM bands for every tau this loop can try,
-     * identical to the full-matrix ones, without the three L x M CP9 matrices
-     * (cm->cp9_mx, cm->cp9_bmx and pmx are not used). */
+     * identical to the full-matrix ones, without the two L x M CP9 matrices
+     * (cm->cp9_fmx and cm->cp9_fbmx are not used). */
     if((status = ckpt_prepare(cm, errbuf, dsq, i0, j0, doing_search, pass_idx, do_iterate, maxtau, &cp9, &cb)) != eslOK) goto ERROR;
   }
   else {
-    /* Run Forward+Backward once (tau-independent). Cache fmx/bmx across ratchet iterations below. */
-    if((status = cp9_Seq2FBMatrices(cm, errbuf, cm->cp9_mx, cm->cp9_bmx, dsq, i0, j0, doing_search, pass_idx,
-				    &cp9, &do_fwd_scan, &do_bck_scan)) != eslOK) goto ERROR;
-
-    /* Allocate a separate pmx for posterior output. Must NOT alias bmx because
-     * cp9_FB2HMMBands writes posteriors into pmx, which would clobber bmx on
-     * the second iteration. Row count is grown internally by FB2HMMBands. */
-    if((pmx = CreateCP9Matrix(1, cp9->M)) == NULL)
-      ESL_XFAIL(eslEMEM, errbuf, "cp9_IterateSeq2Bands: OOM allocating local pmx");
+    /* Forward, Backward and the posteriors once per sequence (tau-independent);
+     * the posteriors overwrite the Backward matrix and are reused by every
+     * ratchet iteration below, which only re-derives the bands from them. */
+    if((status = cp9_Seq2PosteriorMatrix(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, dsq, i0, j0, cm->cp9b, doing_search, pass_idx,
+					 &cp9, &do_fwd_scan, &do_bck_scan)) != eslOK) goto ERROR;
   }
 
   while(1) {
@@ -624,7 +620,7 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
       if((status = ckpt_bands2cmbands(cm, errbuf, cp9, cb, cm->cp9b, i0, j0, doing_search, pass_idx, 0)) != eslOK) goto ERROR;
     }
     else {
-      if((status = cp9_FBMatrices2Bands(cm, errbuf, cp9, cm->cp9_mx, cm->cp9_bmx, pmx, dsq, cm->cp9b, i0, j0,
+      if((status = cp9_Posteriors2Bands(cm, errbuf, cp9, cm->cp9_fbmx, cm->cp9b, i0, j0,
 					doing_search, pass_idx, do_fwd_scan, do_bck_scan, 0)) != eslOK) goto ERROR;
     }
     if(doing_search) {
@@ -689,7 +685,6 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
     }
   }
 
-  if(pmx != NULL) FreeCP9Matrix(pmx);
   if(cb  != NULL) cp9_CheckptBandsDestroy(cb);
 
 
@@ -731,7 +726,6 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
   return eslOK;
 
  ERROR:
-  if(pmx) FreeCP9Matrix(pmx);
   if(cb)  cp9_CheckptBandsDestroy(cb);
   if(ret_Mb != NULL) *ret_Mb = 0.;
   return status;
@@ -828,14 +822,14 @@ cp9_CheckptBandsUsable(CM_t *cm, int doing_search)
 }
 
 /* ckpt_tau2thresh()
- * The integer posterior mass threshold cp9_FB2HMMBands() uses for
- * cm->tau == <tau> (it is passed p_thresh = 1.-tau).
+ * The posterior mass threshold cp9_Post2HMMBands() uses for
+ * cm->tau == <tau> (it is passed p_thresh = 1.-tau), computed the same way.
  */
-static int
+static double
 ckpt_tau2thresh(double tau)
 {
   double p_thresh = (1.-tau);
-  return Prob2Score(((1. - p_thresh)/2.), 1.);
+  return ((1. - p_thresh)/2.);
 }
 
 /* ckpt_tau_grid()
@@ -878,7 +872,7 @@ cp9_CheckptSeq2BandsMbNeeded(CM_t *cm, int L, int do_iterate, double maxtau)
 }
 
 /* ckpt_prepare()
- * Checks, picks the CP9 HMM for <pass_idx> as cp9_Seq2FBMatrices() does,
+ * Checks, picks the CP9 HMM for <pass_idx> as cp9_Seq2PosteriorMatrix() does,
  * and runs the checkpointed CP9 band calculation for every tau
  * iterate_seq2bands_ex() can try from cm->tau. Caller frees *ret_cb.
  */
@@ -890,7 +884,7 @@ ckpt_prepare(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int i0, int j0, int doing_sea
   CP9_t         *cp9 = NULL;
   CP9_CKPTBANDS *cb  = NULL;
   double         taus[CKPT_MAXTAUS];
-  int            thr[CKPT_MAXTAUS];
+  double         thr[CKPT_MAXTAUS];
   int            ntau, t;
 
   *ret_cb = NULL;
@@ -921,12 +915,12 @@ ckpt_prepare(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int i0, int j0, int doing_sea
 }
 
 /* ckpt_bands2cmbands()
- * cp9_FBMatrices2Bands() for the current cm->tau, with the HMM bands
+ * cp9_Posteriors2Bands() for the current cm->tau, with the HMM bands
  * taken from <cb> (filled by cp9_CheckptFB2HMMBands()) instead of
- * calculated from Forward and Backward matrices. Sets the HMM bands as
- * cp9_FB2HMMBands() does after its two posterior sweeps (a state's band
+ * calculated from a posterior matrix. Sets the HMM bands as
+ * cp9_Post2HMMBands() does after its two posterior sweeps (a state's band
  * is unset if either end was never reached or they cross), then
- * continues exactly as cp9_FBMatrices2Bands().
+ * continues exactly as cp9_Posteriors2Bands().
  */
 static int
 ckpt_bands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_CKPTBANDS *cb, CP9Bands_t *cp9b,
@@ -940,7 +934,8 @@ ckpt_bands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_CKPTBANDS *cb, CP9Ban
 
   if(t == -1)    ESL_FAIL(eslEINCONCEIVABLE, errbuf, "checkpointed CP9 bands not calculated for tau %g", cm->tau);
   if(cb->M != M) ESL_FAIL(eslEINCONCEIVABLE, errbuf, "checkpointed CP9 bands for M %d, cp9b for M %d", cb->M, M);
-  cp9b->hmm_sc = (double) cb->sc / INTSCALE; /* alignment mode only; see cp9_FBMatrices2Bands() */
+  cp9b->hmm_sc = (double) cb->sc; /* alignment mode only; see cp9_FB2Posteriors() */
+  esl_vec_DCopy(cb->occ, M+1, cp9b->occ);
 
   for(k = 0; k <= M; k++) {
     x = (int64_t) t * (M+1) + k;
@@ -950,7 +945,7 @@ ckpt_bands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_CKPTBANDS *cb, CP9Ban
     cp9b->pn_max_i[k] = cb->pn_max_i[x];
     cp9b->pn_min_d[k] = cb->pn_min_d[x];
     cp9b->pn_max_d[k] = cb->pn_max_d[x];
-    /* as in cp9_FB2HMMBands(), ! do_old_hmm2ij (a -1 here is an unset min or max) */
+    /* as in cp9_Post2HMMBands(), ! do_old_hmm2ij (a -1 here is an unset min or max) */
     mset = dset = TRUE;
     if(cp9b->pn_min_m[k] == -1 || cp9b->pn_max_m[k] == -1 || (cp9b->pn_max_m[k] < cp9b->pn_min_m[k])) {
       cp9b->pn_min_m[k] = cp9b->pn_max_m[k] = -1;
@@ -968,95 +963,134 @@ ckpt_bands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_CKPTBANDS *cb, CP9Ban
   cp9b->pn_min_d[0] = -1; /* D_0 doesn't exist */
   cp9b->pn_max_d[0] = -1; /* D_0 doesn't exist */
 
-  return hmmbands2cmbands(cm, errbuf, cp9, NULL, cb->occ, cp9b, i0, j0, doing_search, pass_idx, debug_level);
+  return hmmbands2cmbands(cm, errbuf, cp9, cp9b, i0, j0, doing_search, pass_idx, debug_level);
 }
 
-/* Function: cp9_Seq2Posteriors
- * Date    : EPN, Mon Jan  8 07:27:21 2007
+/* Function: cp9_FB2Posteriors()
+ * Incept:   EPN, Thu Nov 26 2026 (w/Claude)
  *
- * Purpose:  Given a CM with precalc'ed CP9 HMM and CP9Map, and a sequence,
- *           run HMM Forward and Backward algorithms, and return a CP9 posterior
- *           matrix.
- *           
- *           Note: this function was never updated to handle 
- *           truncated alignment (b/c it's no longer hooked up
- *           to any of the Infernal applications).
+ * Purpose:  Combine the float Forward and Backward matrices <fmx> and
+ *           <bmx> of target subsequence <i0>..<j0> into the posterior
+ *           matrix <pmx>, once per sequence: pmx->{m,i,d}mx[ip][k] is
+ *           the posterior probability that match state k emitted
+ *           position ip (insert: likewise; delete and M_0: that the
+ *           state was visited when ip was the last emitted position).
+ *           <pmx> may be <bmx>, which is then overwritten. Also set the
+ *           node occupancies cp9b->occ[k] (summed match and delete
+ *           posteriors of node k over all positions) and cp9b->hmm_sc.
  *
- * Args:     cm           - the covariance model
- *           errbuf       - char buffer for error messages
- *           fmx          - CP9 dp matrix for Forward()
- *           bmx          - CP9 dp matrix for Backward()
- *           pmx          - CP9 dp matrix to fill with posteriors, can == bmx
- *           dsq          - sequence in digitized form
- *           i0           - start of target subsequence (often 1, beginning of dsq)
- *           j0           - end of target subsequence (often L, end of dsq)
- *           debug_level  - verbosity level for debugging printf()s
- *           
- * Return:  eslOK on success
+ *           Each row is normalized by its own total posterior mass
+ *           (cp9_PostRowMass(), cp9_PostRow()), not by the one total
+ *           score: in exact arithmetic every row's mass is the same, but
+ *           the float Forward and Backward cells drift slowly along the
+ *           sequence, and a single normalizer turns that drift into
+ *           posteriors that are too high at one end of the model and too
+ *           low at the other (brief 26_0821-208; brief 26_0821-209
+ *           measured the per-row normalization as removing it).
+ *
+ *           In a scan (<did_fwd_scan> or <did_bck_scan>; search only)
+ *           a parse need not emit every residue: row ip's mass also
+ *           includes the parses that begin at or after ip (M_0 at a row
+ *           >= ip) and those that end before ip (the Forward end score
+ *           of a row < ip), so a residue's posteriors sum to the
+ *           probability it is in the parse.
+ *
+ * Returns:  eslOK on success, eslEMEM on allocation failure.
  */
-int
-cp9_Seq2Posteriors(CM_t *cm, char *errbuf, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, ESL_DSQ *dsq, int i0, int j0, int debug_level)
+static int
+cp9_FB2Posteriors(CP9_t *cp9, char *errbuf, ESL_DSQ *dsq, int i0, int j0, CP9_FMX *fmx, CP9_FMX *bmx, CP9_FMX *pmx,
+		  int did_fwd_scan, int did_bck_scan, CP9Bands_t *cp9b)
 {
-  int status;
-  float sc;
-  CP9_t *cp9 = NULL;  /* ptr to cp9 HMM (this could be Lcp9, Rcp9, Tcp9 if we update this function to possibly handle truncated alignment) */
+  int       status;
+  int       L     = j0-i0+1;
+  int       M     = cp9->M;
+  int       ip, k;
+  double    Z;              /* reference total score (bits) */
+  double    norm, sum, mx;
+  double   *extra = NULL;   /* [1..L] scan only: row mass of parses that begin at or after, or end before, the row's residue */
+  CP9_FSC  *S     = NULL;
+  CP9_FROW  Fp, F, B;
+  float    *pm, *pi, *pd;
 
-  /* Contract checks */
-  if(dsq == NULL)        ESL_FAIL(eslEINCOMPAT, errbuf, "in cp9_Seq2Posteriors(), dsq is NULL.");
-  if(cm->cp9    == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "in cp9_Seq2Posteriors, but cm->cp9 is NULL.\n");
-  if(cm->cp9map == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "in cp9_Seq2Posteriors, but cm->cp9map is NULL.\n");
-  if((cm->search_opts & CM_SEARCH_HMMALNBANDS) && (! (cm->search_opts & CM_SEARCH_HBANDED))) 
-    ESL_FAIL(eslEINCOMPAT, errbuf, "in cp9_Seq2Posteriors, CM_SEARCH_HMMALNBANDS flag raised, but not CM_SEARCH_HBANDED flag, this doesn't make sense\n");
+  if(pmx != bmx) {
+    if((status = GrowCP9FMatrix(pmx, errbuf, L, M, NULL, NULL, NULL, NULL, NULL, NULL, NULL)) != eslOK) return status;
+  }
+  if((S = cp9_FScCreate(cp9)) == NULL) goto ERROR;
 
-  cp9 = cm->cp9;
-  if(cp9 == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Seq2Posteriors, relevant cp9 is NULL.\n");
+  /* the summed score of all parses */
+  if(did_fwd_scan) { /* parses can begin at any row: sum over the begin state of every row */
+    mx = -eslINFINITY;
+    for(ip = 0; ip <= L; ip++) mx = ESL_MAX(mx, (double) fmx->mmx[ip][0] + (double) bmx->mmx[ip][0]);
+    sum = 0.;
+    if(isfinite(mx)) for(ip = 0; ip <= L; ip++) sum += exp2((double) fmx->mmx[ip][0] + (double) bmx->mmx[ip][0] - mx);
+    Z = (sum > 0.) ? mx + log2(sum) : -eslINFINITY;
+  }
+  else Z = (double) bmx->mmx[0][0];
+  /* the summed score of all parses (alignment mode), for centering CM alignment DP scores (DispatchSqAlignment()) */
+  cp9b->hmm_sc = (did_fwd_scan || did_bck_scan) ? -eslINFINITY : Z;
 
-  /* Step 1: Get HMM posteriors.*/
-  if((status = cp9_Forward(cp9, errbuf, fmx, dsq, i0, j0, 
-			   FALSE,     /* don't use scanning Forward/Backward */
-			   TRUE,      /* we are going to use posteriors to align */
-			   FALSE,     /* don't be memory efficient */
-			   NULL, NULL,
-			   &sc)) != eslOK) return status;
-  if(debug_level > 0) printf("CP9 Forward  score : %.4f\n", sc);
-  if((status = cp9_Backward(cp9, errbuf, bmx, dsq, i0, j0, 
-			    FALSE, /* don't use scanning Forward/Backward */
-			    TRUE,  /* we are going to use posteriors to align */
-			    FALSE, /* don't be memory efficient */
-			    NULL, NULL,
-			    &sc)) != eslOK) return status;
-  if(debug_level > 0) printf("CP9 Backward  score : %.4f\n", sc);
-
-  if(cm->align_opts & CM_ALIGN_CHECKFB) {
-    if((status = cp9_CheckFB(fmx, bmx, cp9, errbuf, sc, i0, j0, dsq)) != eslOK) return status;
-    printf("Forward/Backward matrices checked.\n");
+  if(did_fwd_scan || did_bck_scan) {
+    ESL_ALLOC(extra, sizeof(double) * (L+1));
+    sum = 0.;
+    for(ip = L; ip >= 1; ip--) { /* parses that begin at row >= ip */
+      sum += exp2(ESL_MAX((double) fmx->mmx[ip][0] + (double) bmx->mmx[ip][0] - Z, -1100.));
+      extra[ip] = sum;
+    }
+    if(did_bck_scan) {
+      sum = 0.;
+      for(ip = 1; ip <= L; ip++) { /* parses that end at row < ip */
+	sum += exp2(ESL_MAX((double) fmx->erow[ip-1] - Z, -1100.));
+	extra[ip] += sum;
+      }
+    }
   }
 
-  /* Get posteriors */
-  cp9_Posterior(dsq, i0, j0, cp9, fmx, bmx, pmx, FALSE);
+  esl_vec_DSet(cp9b->occ, cp9b->hmm_M+1, 0.);
+  for(ip = 0; ip <= L; ip++) {
+    F.m = fmx->mmx[ip]; F.i = fmx->imx[ip]; F.d = fmx->dmx[ip]; F.el = fmx->elmx[ip];
+    B.m = bmx->mmx[ip]; B.i = bmx->imx[ip]; B.d = bmx->dmx[ip]; B.el = bmx->elmx[ip];
+    pm  = pmx->mmx[ip]; pi  = pmx->imx[ip]; pd  = pmx->dmx[ip];
+    if(ip == 0) {
+      norm = 1.;
+      cp9_PostRow(cp9, S, TRUE, 0, &F, &B, Z, norm, pm, pi, pd);
+      for(k = 1; k <= M; k++) cp9b->occ[k] += (double) pd[k];
+    }
+    else {
+      Fp.m = fmx->mmx[ip-1]; Fp.i = fmx->imx[ip-1]; Fp.d = fmx->dmx[ip-1]; Fp.el = fmx->elmx[ip-1];
+      norm = cp9_PostRowMass(cp9, S, dsq[i0+ip-1], &Fp, &F, &B, Z);
+      if(extra != NULL) norm += extra[ip];
+      cp9_PostRow(cp9, S, FALSE, dsq[i0+ip-1], &F, &B, Z, norm, pm, pi, pd); /* reads B's row ip before overwriting it if pmx == bmx */
+      for(k = 1; k <= M; k++) cp9b->occ[k] += (double) pm[k] + (double) pd[k];
+    }
+  }
+  cp9b->occ[0] = 0.; /* unused: node 0 has no occupancy */
 
+  if(extra != NULL) free(extra);
+  cp9_FScDestroy(S);
   return eslOK;
+
+ ERROR:
+  if(extra != NULL) free(extra);
+  cp9_FScDestroy(S);
+  ESL_FAIL(eslEMEM, errbuf, "cp9_FB2Posteriors(): out of memory");
 }
 
-
-/* Function: cp9_FB2HMMBands()
+/* Function: cp9_Post2HMMBands()
  * Date:     EPN, 04.03.06
  *           EPN, Mon Oct 15 18:20:42 2007 [updated/optimized]
  *
- * Purpose: Determine the band on all HMM states given a Forward and
- *          Backward matrix. Do this by calculating and summing log posterior
- *          probabilities that each state emitted/was visited at each posn,
- *          starting at the sequence ends, and creeping in, until the half the
- *          maximum allowable probability excluded is reached on each side.
+ * Purpose: Determine the band on all HMM states given a posterior
+ *          matrix (cp9_FB2Posteriors()). Do this by summing the
+ *          posterior probabilities that each state emitted/was visited
+ *          at each posn, starting at the sequence ends, and creeping in,
+ *          until the half the maximum allowable probability excluded is
+ *          reached on each side.
  *
  * Args:
  *
  * CP9_t hmm        the HMM
  * errbuf           char buffer for error messages
- * CP9_MX fmx:      forward DP matrix, already calc'ed
- * CP9_MX bmx:      backward DP matrix, already calc'ed
- * CP9_MX pmx:      DP matrix for posteriors, filled here, can == bmx
- * dsq              the digitized sequence
+ * CP9_FMX pmx:     posterior matrix, already calc'ed
  * CP9Bands_t cp9b  CP9 bands data structure
  * int i0           start of target subsequence (often 1, beginning of dsq)
  * int j0           end of target subsequence (often L, end of dsq)
@@ -1070,34 +1104,24 @@ cp9_Seq2Posteriors(CM_t *cm, char *errbuf, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx
  * 
  * Returns: eslOK on success;
  */
-int
-cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, CP9Bands_t *cp9b, 
-		int i0, int j0, int M, double p_thresh, int did_fwd_scan, int did_bck_scan, int do_old_hmm2ij, int debug_level)
+static int
+cp9_Post2HMMBands(CP9_t *hmm, char *errbuf, CP9_FMX *pmx, CP9Bands_t *cp9b, 
+		  int i0, int j0, int M, double p_thresh, int did_fwd_scan, int did_bck_scan, int do_old_hmm2ij, int debug_level)
 {
   int status;
   int k;                                  /* counter over nodes of the model */
   int L = j0-i0+1;                        /* length of sequence */
-  int thresh = Prob2Score(((1. - p_thresh)/2.), 1.); /* allowable prob mass excluded on each side */
-  int max;                                /* temporary max value */
-  int pnmax;                              /* position that gives max */
+  double thresh = ((1. - p_thresh)/2.);   /* allowable prob mass excluded on each side */
+  float  max;                             /* temporary max value */
+  int pnmax = -1;                         /* position that gives max */
 
   /* *_m = match, *_i = insert, *_d = delete */
-  int *kthresh_m, *kthresh_i, *kthresh_d; /* [0..k..hmm->M], individual thresholds for each state */
-  int *nset_m, *nset_i, *nset_d;          /* [0..k..hmm->M], has minimum been set for this state? */
-  int *xset_m, *xset_i, *xset_d;          /* [0..k..hmm->M], has maximum been set for this state? */
-  int *mass_m, *mass_i, *mass_d;          /* [0..k..hmm->M], summed log prob of pmx->mx[i][k] from 0..k or k..L */
+  int    *nset_m = NULL, *nset_i = NULL, *nset_d = NULL; /* [0..k..hmm->M], has minimum been set for this state? */
+  int    *xset_m = NULL, *xset_i = NULL, *xset_d = NULL; /* [0..k..hmm->M], has maximum been set for this state? */
+  double *mass_m = NULL, *mass_i = NULL, *mass_d = NULL; /* [0..k..hmm->M], summed posterior of pmx->mx[i][k] from 0..k or k..L */
   int i, ip;                              /* actual position and relative position in sequence, ip = i-i0+1 */
-  int sc;                                 /* summed score of all parses (derived from backward matrix) 
-					   * if(cm->search_opts & CM_SEARCH_HMMALNBANDS) Forward and Backward
-					   * were run in 'scan mode' where each residue can be begin/end of a parse,
-					   * so we have to sum up parses that end at each posn, 
-					   * if ! (cm->search_opts & CM_SEARCH_HMMALNBANDS) we know we have 
-					   * to start at residue i0 and end at residue j0, so sc is simply bmx->mmx[0][0]
-					   */
   int hmm_is_localized;                   /* TRUE if HMM has local begins, ends or ELs on */
   hmm_is_localized = ((hmm->flags & CPLAN9_LOCAL_BEGIN) || (hmm->flags & CPLAN9_LOCAL_END) || (hmm->flags & CPLAN9_EL)) ? TRUE : FALSE;
-
-  if(bmx != pmx) GrowCP9Matrix(pmx, errbuf, L, M, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
   /* allocations and initializations */
   ESL_ALLOC(nset_m, sizeof(int) * (M+1));
@@ -1106,16 +1130,13 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
   ESL_ALLOC(xset_m, sizeof(int) * (M+1));
   ESL_ALLOC(xset_i, sizeof(int) * (M+1));
   ESL_ALLOC(xset_d, sizeof(int) * (M+1));
-  ESL_ALLOC(mass_m, sizeof(int) * (M+1));
-  ESL_ALLOC(mass_i, sizeof(int) * (M+1));
-  ESL_ALLOC(mass_d, sizeof(int) * (M+1));  
-  ESL_ALLOC(kthresh_m, sizeof(int) * (M+1));
-  ESL_ALLOC(kthresh_i, sizeof(int) * (M+1));
-  ESL_ALLOC(kthresh_d, sizeof(int) * (M+1));  
+  ESL_ALLOC(mass_m, sizeof(double) * (M+1));
+  ESL_ALLOC(mass_i, sizeof(double) * (M+1));
+  ESL_ALLOC(mass_d, sizeof(double) * (M+1));  
 
-  esl_vec_ISet(mass_m, M+1, -INFTY);
-  esl_vec_ISet(mass_i, M+1, -INFTY);
-  esl_vec_ISet(mass_d, M+1, -INFTY);
+  esl_vec_DSet(mass_m, M+1, 0.);
+  esl_vec_DSet(mass_i, M+1, 0.);
+  esl_vec_DSet(mass_d, M+1, 0.);
   esl_vec_ISet(nset_m, M+1, FALSE);
   esl_vec_ISet(nset_i, M+1, FALSE);
   esl_vec_ISet(nset_d, M+1, FALSE);
@@ -1123,33 +1144,12 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
   esl_vec_ISet(xset_i, M+1, FALSE);
   esl_vec_ISet(xset_d, M+1, FALSE);
 
-  if(did_fwd_scan) { /* parses were allowed to begin anywhere */
-    sc = -INFTY;
-    for (ip = 0; ip <= L; ip++) {
-      /*printf("bmx->mmx[i:%d][0]: %d\n", ip+i0-1, bmx->mmx[ip][0]); */
-      sc = ILogsum(sc, (bmx->mmx[ip][0])); 
-    }
-  }
-  else sc = bmx->mmx[0][0]; /* Forward/Backward run in 'align mode' parses must start at i0, end at j0 */
-  /* sc is summed log prob of all possible parses of seq i0..j0 */
-
-  /* note boundary conditions, ip = 0, i = i0-1 */
-  pmx->mmx[0][0] = ICP9PostSc(fmx->mmx[0][0], bmx->mmx[0][0], 0, sc, INT_MIN); /* fmx->mmx[0][0] is 0, bmx->mmx[0][0] is overall score */
-  pmx->imx[0][0] = -INFTY; /*need seq to get here*/
-  pmx->dmx[0][0] = -INFTY; /*D_0 does not exist*/
+  /* note boundary conditions, ip = 0, i = i0-1: only M_0 and the D states can be occupied */
   if((mass_m[0] = pmx->mmx[0][0]) > thresh) { 
     cp9b->pn_min_m[0] = ESL_MAX(i0-1, 0);
     nset_m[0] = TRUE; 
   }
-  mass_i[0] = -INFTY; /* b/c pmx->imx[0][0] is -INFTY, set above */
-  mass_d[0] = -INFTY; /* b/c pmx->dmx[0][0] is -INFTY, set above */
-
   for (k = 1; k <= M; k++) {
-    pmx->mmx[0][k] = -INFTY; /*need seq to get here*/
-    pmx->imx[0][k] = -INFTY; /*need seq to get here*/
-    pmx->dmx[0][k] = ICP9PostSc(fmx->dmx[0][k], bmx->dmx[0][k], 0, sc, INT_MIN);
-    /* mass_m[k] doesn't change b/c pmx->mmx[0][k] is -INFTY */
-    /* mass_i[k] doesn't change b/c pmx->imx[0][k] is -INFTY */
     if((mass_d[k] = pmx->dmx[0][k]) > thresh) { 
       cp9b->pn_min_d[k] = ESL_MAX(i0-1, 0);
       nset_d[k] = TRUE; 
@@ -1160,58 +1160,43 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
   for (ip = 1; ip <= L; ip++) /* ip is the relative position in the seq */
     {
       i = i0+ip-1;		/* e.g. i is actual index in dsq, runs from i0 to j0 */
-      k = 0;
-      /* new block EPN, Wed Feb 13 11:58:52 2008 */
-      pmx->mmx[ip][0] = ICP9PostSc(fmx->mmx[ip][0], bmx->mmx[ip][0], 0, sc, -INFTY); /* M_0 doesn't emit */
-      if(! nset_m[0]) { 
-	if((mass_m[0] = ILogsum(mass_m[0], pmx->mmx[ip][0])) > thresh) { 
+      if(! nset_m[0]) { /* M_0 doesn't emit; in a scan a parse can begin here */
+	if((mass_m[0] += pmx->mmx[ip][0]) > thresh) { 
 	  cp9b->pn_min_m[0] = i;
 	  nset_m[0] = TRUE; 
 	}
       }
-      /* end of new block, old line used to be: pmx->mmx[ip][0] = -INFTY; */
-
-      pmx->imx[ip][0] = ICP9PostSc(fmx->imx[ip][0], bmx->imx[ip][0], hmm->isc[dsq[i]][0], sc, -INFTY);
-      /*hmm->isc[dsq[i]][k] will have been counted in both fmx->mmx and bmx->mmx*/
       if(! nset_i[0]) { 
-	if((mass_i[0] = ILogsum(mass_i[0], pmx->imx[ip][0])) > thresh) { 
+	if((mass_i[0] += pmx->imx[ip][0]) > thresh) { 
 	  cp9b->pn_min_i[0] = i;
 	  nset_i[0] = TRUE; 
 	}
       }
-      pmx->dmx[ip][0] = -INFTY; /* D_0 doesn't exist */
-      
       for(k = 1; k <= M; k++)
 	{
-	  pmx->mmx[ip][k] = ICP9PostSc(fmx->mmx[ip][k], bmx->mmx[ip][k], hmm->msc[dsq[i]][k], sc, -INFTY);
-	  /*hmm->msc[dsq[i]][k] will have been counted in both fmx->mmx and bmx->mmx*/
-	  pmx->imx[ip][k] = ICP9PostSc(fmx->imx[ip][k], bmx->imx[ip][k], hmm->isc[dsq[i]][k], sc, -INFTY);
-	  /*hmm->isc[dsq[i]][k] will have been counted in both fmx->mmx and bmx->mmx*/
-	  pmx->dmx[ip][k] = ICP9PostSc(fmx->dmx[ip][k], bmx->dmx[ip][k], 0, sc, -INFTY);
-
 	  if(! nset_m[k]) { 
-	    if((mass_m[k] = ILogsum(mass_m[k], pmx->mmx[ip][k])) > thresh) { 
+	    if((mass_m[k] += pmx->mmx[ip][k]) > thresh) { 
 	      cp9b->pn_min_m[k] = i;
 	      nset_m[k] = TRUE; 
 	    }
 	  }
 	  if(! nset_i[k]) { 
-	    if((mass_i[k] = ILogsum(mass_i[k], pmx->imx[ip][k])) > thresh) { 
+	    if((mass_i[k] += pmx->imx[ip][k]) > thresh) { 
 	      cp9b->pn_min_i[k] = i;
 	      nset_i[k] = TRUE; 
 	    }
 	  }
 	  if(! nset_d[k]) { 
-	    if((mass_d[k] = ILogsum(mass_d[k], pmx->dmx[ip][k])) > thresh) { 
+	    if((mass_d[k] += pmx->dmx[ip][k]) > thresh) { 
 	      cp9b->pn_min_d[k] = i;
 	      nset_d[k] = TRUE; 
 	    }
 	  }
 	}
     }	  
-  esl_vec_ISet(mass_m, M+1, -INFTY);
-  esl_vec_ISet(mass_i, M+1, -INFTY);
-  esl_vec_ISet(mass_d, M+1, -INFTY);
+  esl_vec_DSet(mass_m, M+1, 0.);
+  esl_vec_DSet(mass_i, M+1, 0.);
+  esl_vec_DSet(mass_d, M+1, 0.);
   /* Find maximum position in band for each state (M,I,D) of each node (0..M)
    * by moving from L down to 1 */
   for (ip = L; ip >= 1; ip--) /* ip is the relative position in the seq */
@@ -1220,41 +1205,35 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
       for(k = 0; k <= M; k++)
 	{
 	  if(! xset_m[k]) { 
-	    if((mass_m[k] = ILogsum(mass_m[k], pmx->mmx[ip][k])) > thresh) { 
+	    if((mass_m[k] += pmx->mmx[ip][k]) > thresh) { 
 	      cp9b->pn_max_m[k] = i;
 	      xset_m[k] = TRUE; 
 	    }
 	  }
 	  if(! xset_i[k]) { 
-	    if((mass_i[k] = ILogsum(mass_i[k], pmx->imx[ip][k])) > thresh) { 
+	    if((mass_i[k] += pmx->imx[ip][k]) > thresh) { 
 	      cp9b->pn_max_i[k] = i;
 	      xset_i[k] = TRUE; 
 	    }
 	  }
 	  if(! xset_d[k]) { 
-	    if((mass_d[k] = ILogsum(mass_d[k], pmx->dmx[ip][k])) > thresh) { 
+	    if((mass_d[k] += pmx->dmx[ip][k]) > thresh) { 
 	      cp9b->pn_max_d[k] = i;
 	      xset_d[k] = TRUE; 
 	    }
 	  }
 	}
     }	  
-  ip = 0;
-  i  = i0-1;
   /* note boundary conditions, ip = 0, i = i0-1 */
   if(! xset_m[0]) { 
-    if((mass_m[0] = ILogsum(mass_m[0], pmx->mmx[0][0])) > thresh) { 
+    if((mass_m[0] += pmx->mmx[0][0]) > thresh) { 
       cp9b->pn_max_m[0] = ESL_MAX(i0-1, 0);
       xset_m[0] = TRUE; 
     }
   }
-  /* mass_i[0] is unchanged because b/c pmx->imx[0][0] is -INFTY, set above */
-  /* mass_d[0] is unchanged because b/c pmx->dmx[0][0] is -INFTY, set above */
   for (k = 1; k <= M; k++) {
-    /* mass_m[k] doesn't change b/c pmx->mmx[0][k] is -INFTY */
-    /* mass_i[k] doesn't change b/c pmx->mmx[0][k] is -INFTY */
     if(!xset_d[k]) { 
-      if((mass_d[k] = ILogsum(mass_d[k], pmx->dmx[0][k])) > thresh) { 
+      if((mass_d[k] += pmx->dmx[0][k]) > thresh) { 
 	cp9b->pn_max_d[k] = ESL_MAX(i0-1, 0);
 	xset_d[k] = TRUE; 
       }
@@ -1266,7 +1245,7 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
     /* Some states may not have had their min/max set. This occurs if the entire
      * state is outside the band (i.e. the summed probablity the state is entered for ANY i
      * is less than our threshold. Current strategy in this situation is to set the
-     * pn_min_* and pn_max_* values as special flags, (-2) so the function that
+     * pn_min_* and pn_max_* values as special flags, (-1) so the function that
      * uses them to derive i and j bands knows this is the case and handles it
      * accordingly.
      */
@@ -1289,7 +1268,7 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
 	  cp9b->pn_min_d[k] = cp9b->pn_max_d[k] = -1;
 	  dset = FALSE;
 	}
-	if((!hmm_is_localized && !did_fwd_scan && !did_bck_scan) && (mset == FALSE && dset == FALSE)) ESL_FAIL(eslEINCONCEIVABLE, errbuf, "node: %d match nor delete HMM state bands were set in non-localized, non-scanning HMM, lower tau (should be << 0.5).\n", k);
+	if((!hmm_is_localized && !did_fwd_scan && !did_bck_scan) && (mset == FALSE && dset == FALSE)) ESL_XFAIL(eslEINCONCEIVABLE, errbuf, "node: %d match nor delete HMM state bands were set in non-localized, non-scanning HMM, lower tau (should be << 0.5).\n", k);
       }
   }
   else { 
@@ -1297,9 +1276,7 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
     /* Some states may not have had their min/max set. This occurs if the entire
      * state is outside the band (i.e. the summed probablity the state is entered for ANY i
      * is less than our threshold. Current strategy in this situation is to set the
-     * band to width 1 of the most likely position for that state, but to do that we
-     * need to find what the most likely posn is, we could do this in the loop above,
-     * but this is a rare situation, and so that turns out to be wasteful.
+     * band to width 1 of the most likely position for that state.
      * 
      * Note: the off-by-one issue mentioned below is dealt with differently with the 
      * new code, when we're setting i and j CM bands using the HMM bands. 
@@ -1318,9 +1295,6 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
 	  if(cp9b->pn_min_d[k] != -1) cp9b->pn_min_d[k]++;
 	  if(cp9b->pn_min_d[k] != -1) cp9b->pn_max_d[k]++;
 	}
-	/* theoretically either nset_*[k] and xset_*[k] should be either both TRUE or both
-	 * FALSE, but I'm slightly worried about rare precision issues, so we check if one 
-	 * or the other is unset, and if so, we set both to argmax position */
 	if((! nset_m[k]) || (! xset_m[k])) { 
 	  max = pmx->mmx[0][k];
 	  for(ip = 1; ip <= L; ip++)
@@ -1349,72 +1323,61 @@ cp9_FB2HMMBands(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx
 
   if(debug_level > 0) cp9_DebugPrintHMMBands(stdout, j0, cp9b, (1.-p_thresh), 1);
 
-  free(mass_m);
-  free(mass_i);
-  free(mass_d);
-  free(nset_m);
-  free(nset_i);
-  free(nset_d);
-  free(xset_m);
-  free(xset_i);
-  free(xset_d);
-  free(kthresh_m);
-  free(kthresh_i);
-  free(kthresh_d);
-
-  return eslOK;
-
+  status = eslOK;
  ERROR:
-  ESL_FAIL(status, errbuf, "Memory allocation error.\n");
+  if(mass_m) free(mass_m);
+  if(mass_i) free(mass_i);
+  if(mass_d) free(mass_d);
+  if(nset_m) free(nset_m);
+  if(nset_i) free(nset_i);
+  if(nset_d) free(nset_d);
+  if(xset_m) free(xset_m);
+  if(xset_i) free(xset_i);
+  if(xset_d) free(xset_d);
+  if(status == eslEMEM) ESL_FAIL(status, errbuf, "Memory allocation error.\n");
+  return status;
 }
 
 
-/* Function: cp9_FB2HMMBandsWithSums()
+/* Function: cp9_Post2HMMBandsWithSums()
  * Date:     EPN, Wed Oct 17 10:22:44 2007
  *
- * Purpose: Determine the band on all HMM states given a Forward and
- *          Backward matrix. Do this by calculating and summing log posterior
- *          probabilities that each state emitted/was visited at each posn,
- *          starting at the sequence ends, and creeping in, until the half the
- *          maximum allowable probability excluded is reached on each side.
+ * Purpose: Determine the band on all HMM states given a posterior
+ *          matrix (cp9_FB2Posteriors()), as cp9_Post2HMMBands() does but
+ *          with each state's threshold scaled by the state's summed
+ *          posterior probability over all positions (--sums), which
+ *          widens the bands.
  *
  * CP9_t hmm        the HMM
  * errbuf           char buffer for error messages
- * CP9_MX fmx:      forward DP matrix, already calc'ed
- * CP9_MX bmx:      backward DP matrix, already calc'ed
- * CP9_MX pmx:      DP matrix for posteriors, filled here, can == bmx
- * dsq              the digitized sequence
+ * CP9_FMX pmx:     posterior matrix, already calc'ed
  * CP9Bands_t cp9b  CP9 bands data structure
  * int i0           start of target subsequence (often 1, beginning of dsq)
  * int j0           end of target subsequence (often L, end of dsq)
  * int   M          number of nodes in HMM (num columns of post matrix)
  * double p_thresh  the probability mass we're requiring is within each band
- * int did_fwd_scan TRUE if Forward was run in 'scan mode'  (parses could start at any posn)
- * int did_bck_scan TRUE if Backward was run in 'scan mode' (parses could end  at any posn)
  * int do_old_hmm2ij TRUE if we'll use old cp9_HMM2ijBands_OLD() function downstream
  * int debug_level  [0..3] tells the function what level of debugging print
  *                  statements to print.
  *
  * Returns: eslOK on success;
  */
-int
-cp9_FB2HMMBandsWithSums(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, CP9Bands_t *cp9b, 
-			int i0, int j0, int M, double p_thresh, int did_fwd_scan, int did_bck_scan, int do_old_hmm2ij, int debug_level)
+static int
+cp9_Post2HMMBandsWithSums(CP9_t *hmm, char *errbuf, CP9_FMX *pmx, CP9Bands_t *cp9b, 
+			  int i0, int j0, int M, double p_thresh, int do_old_hmm2ij, int debug_level)
 {
   int status;
   int k;                                  /* counter over nodes of the model */
   int L = j0-i0+1;                        /* length of sequence */
-  int thresh = Prob2Score(((1. - p_thresh)/2.), 1.); /* allowable prob mass excluded on each side */
+  double thresh = ((1. - p_thresh)/2.);   /* allowable prob mass excluded on each side */
 
   /* *_m = match, *_i = insert, *_d = delete */
   int i, ip;                              /* actual position and relative position in sequence, ip = i-i0+1 */
-  int *kthresh_m, *kthresh_i, *kthresh_d; /* [0..k..hmm->M], individual thresholds for each state */
-  int *nset_m, *nset_i, *nset_d;          /* [0..k..hmm->M], has minimum been set for this state? */
-  int *xset_m, *xset_i, *xset_d;          /* [0..k..hmm->M], has maximum been set for this state? */
-  int *mass_m, *mass_i, *mass_d;          /* [0..k..hmm->M], summed log prob of pmx->mx[i][k] from 0..k or k..L */
+  double *kthresh_m = NULL, *kthresh_i = NULL, *kthresh_d = NULL; /* [0..k..hmm->M], individual thresholds for each state */
+  int    *nset_m = NULL, *nset_i = NULL, *nset_d = NULL;          /* [0..k..hmm->M], has minimum been set for this state? */
+  int    *xset_m = NULL, *xset_i = NULL, *xset_d = NULL;          /* [0..k..hmm->M], has maximum been set for this state? */
+  double *mass_m = NULL, *mass_i = NULL, *mass_d = NULL;          /* [0..k..hmm->M], summed posterior of pmx->mx[i][k] from 0..k or k..L */
   
-  if(bmx != pmx) GrowCP9Matrix(pmx, errbuf, L, M, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
-
   /* allocations and initializations */
   ESL_ALLOC(nset_m, sizeof(int) * (M+1));
   ESL_ALLOC(nset_i, sizeof(int) * (M+1));
@@ -1422,16 +1385,16 @@ cp9_FB2HMMBandsWithSums(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9
   ESL_ALLOC(xset_m, sizeof(int) * (M+1));
   ESL_ALLOC(xset_i, sizeof(int) * (M+1));
   ESL_ALLOC(xset_d, sizeof(int) * (M+1));
-  ESL_ALLOC(mass_m, sizeof(int) * (M+1));
-  ESL_ALLOC(mass_i, sizeof(int) * (M+1));
-  ESL_ALLOC(mass_d, sizeof(int) * (M+1));  
-  ESL_ALLOC(kthresh_m, sizeof(int) * (M+1));
-  ESL_ALLOC(kthresh_i, sizeof(int) * (M+1));
-  ESL_ALLOC(kthresh_d, sizeof(int) * (M+1));  
+  ESL_ALLOC(mass_m, sizeof(double) * (M+1));
+  ESL_ALLOC(mass_i, sizeof(double) * (M+1));
+  ESL_ALLOC(mass_d, sizeof(double) * (M+1));  
+  ESL_ALLOC(kthresh_m, sizeof(double) * (M+1));
+  ESL_ALLOC(kthresh_i, sizeof(double) * (M+1));
+  ESL_ALLOC(kthresh_d, sizeof(double) * (M+1));  
 
-  esl_vec_ISet(mass_m, M+1, -INFTY);
-  esl_vec_ISet(mass_i, M+1, -INFTY);
-  esl_vec_ISet(mass_d, M+1, -INFTY);
+  esl_vec_DSet(mass_m, M+1, 0.);
+  esl_vec_DSet(mass_i, M+1, 0.);
+  esl_vec_DSet(mass_d, M+1, 0.);
   esl_vec_ISet(nset_m, M+1, FALSE);
   esl_vec_ISet(nset_i, M+1, FALSE);
   esl_vec_ISet(nset_d, M+1, FALSE);
@@ -1439,18 +1402,15 @@ cp9_FB2HMMBandsWithSums(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9
   esl_vec_ISet(xset_i, M+1, FALSE);
   esl_vec_ISet(xset_d, M+1, FALSE);
 
-  /* get the posterior matrix first, we need it b/c each state will have a different log prob threshold */
-  cp9_Posterior(dsq, i0, j0, hmm, fmx, bmx, pmx, did_fwd_scan);
+  /* fill the posterior sums in the cp9bands data structure */
+  cp9_FillPostSums(pmx, cp9b, i0, j0);
 
-  /* fill ipost_sums in cp9bands data structure */
-  cp9_IFillPostSums(pmx, cp9b, i0, j0);
-
-  /* set state dependent cutoff thresholds for log prob mass we need on each side (this is unique to 
-   * WithSums() function */
+  /* state dependent thresholds for the mass we need on each side (this is unique to 
+   * the WithSums() function) */
   for(k = 0; k <= M; k++) {
-    kthresh_m[k] = thresh + cp9b->isum_pn_m[k];
-    kthresh_i[k] = thresh + cp9b->isum_pn_i[k];
-    kthresh_d[k] = thresh + cp9b->isum_pn_d[k];
+    kthresh_m[k] = thresh * cp9b->sum_pn_m[k];
+    kthresh_i[k] = thresh * cp9b->sum_pn_i[k];
+    kthresh_d[k] = thresh * cp9b->sum_pn_d[k];
   }
 
   /* Find minimum position in band for each state (M,I,D) of each node (0..M) */
@@ -1460,19 +1420,19 @@ cp9_FB2HMMBandsWithSums(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9
       for(k = 0; k <= M; k++)
 	{
 	  if(! nset_m[k]) { 
-	    if((mass_m[k] = ILogsum(mass_m[k], pmx->mmx[ip][k])) > kthresh_m[k]) { 
+	    if((mass_m[k] += pmx->mmx[ip][k]) > kthresh_m[k]) { 
 	      cp9b->pn_min_m[k] = i;
 	      nset_m[k] = TRUE; 
 	    }
 	  }
 	  if(! nset_i[k]) { 
-	    if((mass_i[k] = ILogsum(mass_i[k], pmx->imx[ip][k])) > kthresh_i[k]) { 
+	    if((mass_i[k] += pmx->imx[ip][k]) > kthresh_i[k]) { 
 	      cp9b->pn_min_i[k] = i;
 	      nset_i[k] = TRUE; 
 	    }
 	  }
 	  if(! nset_d[k]) { 
-	    if((mass_d[k] = ILogsum(mass_d[k], pmx->dmx[ip][k])) > kthresh_d[k]) { 
+	    if((mass_d[k] += pmx->dmx[ip][k]) > kthresh_d[k]) { 
 	      cp9b->pn_min_d[k] = i;
 	      nset_d[k] = TRUE; 
 	    }
@@ -1482,28 +1442,28 @@ cp9_FB2HMMBandsWithSums(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9
   /* Find maximum position in band for each state (M,I,D) of each node (0..M)
    * by moving from L down to 0 */
   /* reset mass_* arrays */
-  esl_vec_ISet(mass_m, M+1, -INFTY);
-  esl_vec_ISet(mass_i, M+1, -INFTY);
-  esl_vec_ISet(mass_d, M+1, -INFTY);
+  esl_vec_DSet(mass_m, M+1, 0.);
+  esl_vec_DSet(mass_i, M+1, 0.);
+  esl_vec_DSet(mass_d, M+1, 0.);
   for (ip = L; ip >= 0; ip--) /* ip is the relative position in the seq */
     {
       i = i0+ip-1;		/* e.g. i is actual index in dsq, runs from i0 to j0 */
       for(k = 0; k <= M; k++)
 	{
 	  if(! xset_m[k]) { 
-	    if((mass_m[k] = ILogsum(mass_m[k], pmx->mmx[ip][k])) > kthresh_m[k]) { 
+	    if((mass_m[k] += pmx->mmx[ip][k]) > kthresh_m[k]) { 
 	      cp9b->pn_max_m[k] = i;
 	      xset_m[k] = TRUE; 
 	    }
 	  }
 	  if(! xset_i[k]) { 
-	    if((mass_i[k] = ILogsum(mass_i[k], pmx->imx[ip][k])) > kthresh_i[k]) { 
+	    if((mass_i[k] += pmx->imx[ip][k]) > kthresh_i[k]) { 
 	      cp9b->pn_max_i[k] = i;
 	      xset_i[k] = TRUE; 
 	    }
 	  }
 	  if(! xset_d[k]) { 
-	    if((mass_d[k] = ILogsum(mass_d[k], pmx->dmx[ip][k])) > kthresh_d[k]) { 
+	    if((mass_d[k] += pmx->dmx[ip][k]) > kthresh_d[k]) { 
 	      cp9b->pn_max_d[k] = i;
 	      xset_d[k] = TRUE; 
 	    }
@@ -1529,229 +1489,48 @@ cp9_FB2HMMBandsWithSums(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9_MX *fmx, CP9
     cp9b->pn_max_m[0]++; /* non-emitter */
   }
 
-#if eslDEBUGLEVEL >= 1
-  /* all states should have their min/max set because we've normalized the probability
-   * of entering each state to 1.0, so we assert this to be true */
-  ESL_DASSERT1((nset_m[0]));
-  ESL_DASSERT1((nset_i[0]));
-  ESL_DASSERT1((xset_m[0]));
-  ESL_DASSERT1((xset_i[0]));
-  /* D_0 state does not exist */
-  for(k = 1; k <= M; k++)
-    {
-      ESL_DASSERT1((nset_m[k]));
-      ESL_DASSERT1((nset_i[k]));
-      ESL_DASSERT1((nset_d[k]));
-      ESL_DASSERT1((xset_m[k]));
-      ESL_DASSERT1((xset_i[k]));
-      ESL_DASSERT1((xset_d[k]));
-    }
-#endif
-
   cp9b->pn_min_d[0] = -1; /* D_0 doesn't exist */
   cp9b->pn_max_d[0] = -1; /* D_0 doesn't exist */
 
   if(debug_level > 0) cp9_DebugPrintHMMBands(stdout, j0, cp9b, (1.-p_thresh), 1);
 
-  free(mass_m);
-  free(mass_i);
-  free(mass_d);
-  free(nset_m);
-  free(nset_i);
-  free(nset_d);
-  free(xset_m);
-  free(xset_i);
-  free(xset_d);
-  free(kthresh_m);
-  free(kthresh_i);
-  free(kthresh_d);
-
-  return eslOK;
-
+  status = eslOK;
  ERROR:
-  ESL_FAIL(status, errbuf, "Memory allocation error.\n");
-}
-
-/* Function: cp9_Posterior()
- * based on Ian Holmes' hmmer/src/postprob.c::P7EmitterPosterior()
- *
- * Purpose:  Combines Forward and Backward matrices into a posterior
- *           probability matrix. For emitters (match and inserts) the 
- *           entries in row i of this matrix are the logs of the posterior 
- *           probabilities of each state emitting symbol i of the sequence. 
- *           For non-emitters the entries in row i of this matrix are the 
- *           logs of the posterior probabilities of each state being 'visited' 
- *           when the last emitted residue in the parse was symbol i of the
- *           sequence.
- *           The last point distinguishes this function from P7EmitterPosterior() 
- *           which set all posterior values for for non-emitting states to -INFTY.
- *           The caller must allocate space for the matrix, although the
- *           backward matrix can be used instead (overwriting it will not
- *           compromise the algorithm).
- *
- *           if(did_fwd_scan == TRUE) forward was run in scan mode, which allowed
- *           parses to start at any position of sequence, this changes how
- *           we calculate summed prob of all parses (calculation of 'sc', see code).
- *
- * Args:     dsq      - sequence in digitized form
- *           i0       - start of target subsequence (often 1, beginning of dsq)
- *           j0       - end of target subsequence (often L, end of dsq)
- *           hmm      - the model
- *           forward  - pre-calculated forward matrix
- *           backward - pre-calculated backward matrix
- *           mx       - pre-allocated dynamic programming matrix
- *           did_fwd_scan - TRUE if Forward was run in 'scan' mode, which means
- *                          parses can start at any position of the sequence
- *           
- * Return:   void
- */
-void
-cp9_Posterior(ESL_DSQ *dsq, int i0, int j0, CP9_t *hmm, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *mx, int did_fwd_scan)
-{
-  if(dsq == NULL) cm_Fail("in cp9_posterior(), dsq is NULL.");
-
-  int i;
-  int k;
-  int sc;
-  int L;		/* subsequence length */
-  int ip;		/* i': relative position in the subsequence  */
-  /*float temp_sc;*/
-
-  L  = j0-i0+1;		/* the length of the subsequence */
-
-  if(did_fwd_scan) { /* parses could start/stop anywhere */
-    sc = -INFTY;
-    for (ip = 0; ip <= L; ip++) {
-      /*printf("bmx->mmx[i:%d][0]: %d\n", i, bmx->mmx[ip][0]);*/
-      sc = ILogsum(sc, (bmx->mmx[ip][0])); 
-    }
-  } /* parses must start/stop at (i = i0)/(j = j0) */
-  else sc = bmx->mmx[0][0];
-
-  /* note boundary conditions, case by case by case... */
-  mx->mmx[0][0] = ICP9PostSc(fmx->mmx[0][0], bmx->mmx[0][0], 0, sc, INT_MIN); /* fmx->mmx[0][0] is 0, bmx->mmx[1][0] is overall score */
-  mx->imx[0][0] = -INFTY; /*need seq to get here*/
-  mx->dmx[0][0] = -INFTY; /*D_0 does not exist*/
-  for (k = 1; k <= hmm->M; k++) {
-      mx->mmx[0][k] = -INFTY; /*need seq to get here*/
-      mx->imx[0][k] = -INFTY; /*need seq to get here*/
-      mx->dmx[0][k] = ICP9PostSc(fmx->dmx[0][k], bmx->dmx[0][k], 0, sc, INT_MIN);
-  }
-      
-  for (ip = 1; ip <= L; ip++) /* ip is the relative position in the seq */
-    {
-      i = i0+ip-1;		/* e.g. i is actual index in dsq, runs from i0 to j0 */
-      mx->mmx[ip][0] = -INFTY; /*M_0 does not emit*/
-      mx->imx[ip][0] = ICP9PostSc(fmx->imx[ip][0], bmx->imx[ip][0], hmm->isc[dsq[i]][0], sc, INT_MIN);
-      /*hmm->isc[dsq[i]][0] will have been counted in both fmx->imx and bmx->imx*/
-      mx->dmx[ip][0] = -INFTY; /*D_0 does not exist*/
-
-      /*printf("fmx->mmx[ip:%d][0]: %d\n bmx->mmx[ip:%d][0]: %d\n", ip, fmx->mmx[ip][0], ip, bmx->mmx[ip][0]);
-	printf("fmx->imx[ip:%d][0]: %d\n bmx->imx[ip:%d][0]: %d\n", ip, fmx->imx[ip][0], ip, bmx->imx[ip][0]);
-	printf("fmx->dmx[ip:%d][0]: %d\n bmx->dmx[ip:%d][0]: %d\n", ip, fmx->dmx[ip][0], ip, bmx->dmx[ip][0]);*/
-      for (k = 1; k <= hmm->M; k++) 
-	{
-	  mx->mmx[ip][k] = ICP9PostSc(fmx->mmx[ip][k], bmx->mmx[ip][k], hmm->msc[dsq[i]][k], sc, -INFTY);
-	  /*hmm->msc[dsq[i]][k] will have been counted in both fmx->mmx and bmx->mmx*/
-	  mx->imx[ip][k] = ICP9PostSc(fmx->imx[ip][k], bmx->imx[ip][k], hmm->isc[dsq[i]][k], sc, -INFTY);
-	  /*hmm->isc[dsq[i]][k] will have been counted in both fmx->imx and bmx->imx*/
-	  mx->dmx[ip][k] = ICP9PostSc(fmx->dmx[ip][k], bmx->dmx[ip][k], 0, sc, -INFTY);
-	  /*printf("fmx->mmx[ip:%d][%d]: %d\n bmx->mmx[ip:%d][%d]: %d\n", ip, k, fmx->mmx[ip][k], ip, k, bmx->mmx[ip][k]);
-	  printf("fmx->imx[ip:%d][%d]: %d\n bmx->imx[ip:%d][%d]: %d\n", ip, k, fmx->imx[ip][k], ip, k, bmx->imx[ip][k]);
-	  printf("fmx->dmx[ip:%d][%d]: %d\n bmx->dmx[ip:%d][%d]: %d\n\n", ip, k, fmx->dmx[ip][k], ip, k, bmx->dmx[ip][k]);*/
-	}	  
-    }
-
-  /*
-    float temp_sc;
-    for(i = 0; i <= L; i++)
-    {
-    for(k = 0; k <= hmm->M; k++)
-    {
-    temp_sc = Score2Prob(mx->mmx[i][k], 1.);
-    if(temp_sc > .0001)
-    printf("mx->mmx[%3d][%3d]: %9d | %8f\n", i, k, mx->mmx[i][k], temp_sc);
-    temp_sc = Score2Prob(mx->imx[i][k], 1.);
-    if(temp_sc > .0001)
-    printf("mx->imx[%3d][%3d]: %9d | %8f\n", i, k, mx->imx[i][k], temp_sc);
-    temp_sc = Score2Prob(mx->dmx[i][k], 1.);
-    if(temp_sc > .0001)
-    printf("mx->dmx[%3d][%3d]: %9d | %8f\n", i, k, mx->dmx[i][k], temp_sc);
-    }
-    }*/
-}
-
-
-/* Function: cp9_PosteriorF()
- *
- * Float-precision mirror of cp9_Posterior(). Reads CP9_FMX Forward and
- * Backward matrices, writes float log-prob posteriors into pmx (CP9_FMX).
- * Combines: post[i][k] = fmx[i][k] + bmx[i][k] - emit_score[i][k] - sc.
- */
-void
-cp9_PosteriorF(ESL_DSQ *dsq, int i0, int j0, CP9_t *hmm, CP9_FMX *fmx, CP9_FMX *bmx, CP9_FMX *mx, int did_fwd_scan)
-{
-  if(dsq == NULL) cm_Fail("in cp9_PosteriorF(), dsq is NULL.");
-
-  int   i;
-  int   k;
-  float sc;
-  int   L;
-  int   ip;
-
-  L  = j0-i0+1;
-
-  if(did_fwd_scan) {
-    sc = -eslINFINITY;
-    for (ip = 0; ip <= L; ip++) {
-      sc = FLogsum(sc, bmx->mmx[ip][0]);
-    }
-  }
-  else sc = bmx->mmx[0][0];
-
-  mx->mmx[0][0] = fmx->mmx[0][0] + bmx->mmx[0][0] - sc;
-  mx->imx[0][0] = -eslINFINITY;
-  mx->dmx[0][0] = -eslINFINITY;
-  for (k = 1; k <= hmm->M; k++) {
-    mx->mmx[0][k] = -eslINFINITY;
-    mx->imx[0][k] = -eslINFINITY;
-    mx->dmx[0][k] = fmx->dmx[0][k] + bmx->dmx[0][k] - sc;
-  }
-
-  for (ip = 1; ip <= L; ip++) {
-    i = i0+ip-1;
-    mx->mmx[ip][0] = -eslINFINITY;
-    mx->imx[ip][0] = fmx->imx[ip][0] + bmx->imx[ip][0] - Scorify(hmm->isc[dsq[i]][0]) - sc;
-    mx->dmx[ip][0] = -eslINFINITY;
-    for (k = 1; k <= hmm->M; k++) {
-      mx->mmx[ip][k] = ESL_MAX(fmx->mmx[ip][k] + bmx->mmx[ip][k] - Scorify(hmm->msc[dsq[i]][k]) - sc, -eslINFINITY);
-      mx->imx[ip][k] = ESL_MAX(fmx->imx[ip][k] + bmx->imx[ip][k] - Scorify(hmm->isc[dsq[i]][k]) - sc, -eslINFINITY);
-      mx->dmx[ip][k] = ESL_MAX(fmx->dmx[ip][k] + bmx->dmx[ip][k] - sc, -eslINFINITY);
-    }
-  }
+  if(mass_m)    free(mass_m);
+  if(mass_i)    free(mass_i);
+  if(mass_d)    free(mass_d);
+  if(nset_m)    free(nset_m);
+  if(nset_i)    free(nset_i);
+  if(nset_d)    free(nset_d);
+  if(xset_m)    free(xset_m);
+  if(xset_i)    free(xset_i);
+  if(xset_d)    free(xset_d);
+  if(kthresh_m) free(kthresh_m);
+  if(kthresh_i) free(kthresh_i);
+  if(kthresh_d) free(kthresh_d);
+  if(status == eslEMEM) ESL_FAIL(status, errbuf, "Memory allocation error.\n");
+  return status;
 }
 
 /*****************************************************************************
  * EPN 03.23.06
- * Function: cp9_IFillPostSums()
+ * Function: cp9_FillPostSums()
  * based on: ifill_post_sums_del() (deprecated) 11.23.05
  *
  * Purpose:  Given a posterior matrix post, where post->mmx[i][k]
- *           is the log odds score of the probability that
- *           match state k emitted position i of the sequence,
- *           sum the log probabilities that each state emitted
- *           each position. Do this for inserts, matches, and
+ *           is the probability that match state k emitted position i
+ *           of the sequence, sum the probabilities that each state
+ *           emitted each position. Do this for inserts, matches, and
  *           and deletes.
  * 
  * arguments:
- * cp9_dpmatrix_s *post  dpmatrix_s posterior matrix, xmx, mmx, imx, dmx 
- *                       2D int arrays. [0.1..N][0.1..M]
+ * CP9_FMX *post    posterior matrix [0.1..N][0..M]
  * CP9Bands_t *cp9b - the cp9 bands data structure
  * int  i0          start of target subsequence (often 1, beginning of dsq)
  * int  j0          end of target subsequence (often L, end of dsq)
  *****************************************************************************/
-void
-cp9_IFillPostSums(CP9_MX *post, CP9Bands_t *cp9b, int i0, int j0)
+static void
+cp9_FillPostSums(CP9_FMX *post, CP9Bands_t *cp9b, int i0, int j0)
 {
   int i;            /* counter over positions of the sequence */
   int k;            /* counter over nodes of the model */
@@ -1763,13 +1542,13 @@ cp9_IFillPostSums(CP9_MX *post, CP9Bands_t *cp9b, int i0, int j0)
   /* step through each node, fill the post sum structures */
   for(k = 0; k <= M; k++)
     {
-      cp9b->isum_pn_m[k] = -INFTY;
-      cp9b->isum_pn_i[k] = -INFTY;
-      cp9b->isum_pn_d[k] = -INFTY;
+      cp9b->sum_pn_m[k] = 0.;
+      cp9b->sum_pn_i[k] = 0.;
+      cp9b->sum_pn_d[k] = 0.;
       for(i = 0; i <= L; i++) {
-	cp9b->isum_pn_m[k] = ILogsum(cp9b->isum_pn_m[k], post->mmx[i][k]);
-	cp9b->isum_pn_i[k] = ILogsum(cp9b->isum_pn_i[k], post->imx[i][k]);
-	cp9b->isum_pn_d[k] = ILogsum(cp9b->isum_pn_d[k], post->dmx[i][k]);
+	cp9b->sum_pn_m[k] += post->mmx[i][k];
+	cp9b->sum_pn_i[k] += post->imx[i][k];
+	cp9b->sum_pn_d[k] += post->dmx[i][k];
       }
     }
 }
@@ -5365,9 +5144,10 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
   esl_vec_ICopy(src_cp9b->pn_max_i,  src_cp9b->hmm_M+1, dest_cp9b->pn_max_i);
   esl_vec_ICopy(src_cp9b->pn_min_d,  src_cp9b->hmm_M+1, dest_cp9b->pn_min_d);
   esl_vec_ICopy(src_cp9b->pn_max_d,  src_cp9b->hmm_M+1, dest_cp9b->pn_max_d);
-  esl_vec_ICopy(src_cp9b->isum_pn_m, src_cp9b->hmm_M+1, dest_cp9b->isum_pn_m);
-  esl_vec_ICopy(src_cp9b->isum_pn_i, src_cp9b->hmm_M+1, dest_cp9b->isum_pn_i);
-  esl_vec_ICopy(src_cp9b->isum_pn_d, src_cp9b->hmm_M+1, dest_cp9b->isum_pn_d);
+  esl_vec_DCopy(src_cp9b->sum_pn_m, src_cp9b->hmm_M+1, dest_cp9b->sum_pn_m);
+  esl_vec_DCopy(src_cp9b->sum_pn_i, src_cp9b->hmm_M+1, dest_cp9b->sum_pn_i);
+  esl_vec_DCopy(src_cp9b->sum_pn_d, src_cp9b->hmm_M+1, dest_cp9b->sum_pn_d);
+  esl_vec_DCopy(src_cp9b->occ,      src_cp9b->hmm_M+1, dest_cp9b->occ);
 
   dest_cp9b->sp1 = src_cp9b->sp1;
   dest_cp9b->ep1 = src_cp9b->ep1;
@@ -5416,10 +5196,11 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
 /* Function: cp9_PredictStartAndEndPositions()
  * Date:     EPN, Tue Sep  6 11:43:18 2011
  *
- * Purpose: Given a filled HMM posterior matrix and a CP9Bands_t
- *          object with valid pn_{min,max}{m,i,d} bands, determine the
- *          first and final HMM nodes that have a probability of being
- *          occupied that exceeds <cp9b->thresh1> and <cp9b->thresh2>.
+ * Purpose: Given a CP9Bands_t object with valid pn_{min,max}{m,i,d}
+ *          bands and node occupancies (cp9b->occ, set with the
+ *          posteriors), determine the first and final HMM nodes that
+ *          have a probability of being occupied that exceeds
+ *          <cp9b->thresh1> and <cp9b->thresh2>.
  *          Store these four values in:
  *          <cp9b->sp1>: minimum position that might be used       (p > cp9b->thresh1, typically 0.01)
  *          <cp9b->sp2>: minimum position that will likely be used (p > cp9b->thresh2, typically 0.98)
@@ -5446,7 +5227,6 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
  *          will be used to allow for marginal alignments,
  *          store these in <cp9b->{L,R}marg{i,j}_{min,max}.
  *            
- * CP9_MX pmx:      DP matrix for posteriors, already calc'ed
  * CP9Bands_t cp9b: the cp9 bands
  * int i0           start of target subsequence (often 1, beginning of dsq)
  * int j0           end of target subsequence (often L, end of dsq)
@@ -5456,27 +5236,12 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
  * xref: ELN2 notebook, p.146-147; ~nawrockie/notebook/11_0816_inf_banded_trcyk/00LOG 
  */
 void
-cp9_PredictStartAndEndPositions(CP9_MX *pmx, CP9Bands_t *cp9b, int i0, int j0)
+cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0)
 {
-  predict_start_end_positions(pmx, NULL, cp9b, i0, j0);
-}
-
-/* predict_start_end_positions()
- *
- * cp9_PredictStartAndEndPositions(), with node k's occupancy (the
- * summed posterior of its match and delete states over all positions)
- * taken from <occ>[k] if <pmx> is NULL. The checkpointed band
- * calculation (cp9_CheckptFB2HMMBands()) computes <occ> with the same
- * arithmetic as the loop below.
- */
-static void
-predict_start_end_positions(CP9_MX *pmx, int *occ, CP9Bands_t *cp9b, int i0, int j0)
-{
-  int i;
-  int k;                                  /* counter over nodes of the model */
-  int L = j0-i0+1;                        /* length of sequence */
-  int   iocc;       /* occupancy probability, scaled int form */
-  float pocc;       /* occupancy probability, probability form */
+  int    k;                               /* counter over nodes of the model */
+  double pocc;                            /* occupancy probability */
+  double thresh1 = cp9b->thresh1;
+  double thresh2 = cp9b->thresh2;
 
   /* Calculate minimum start positions: */
   k = 1;
@@ -5489,17 +5254,9 @@ predict_start_end_positions(CP9_MX *pmx, int *occ, CP9Bands_t *cp9b, int i0, int
        * cm->tau probability mass), k won't be our sp1 or sp2 */
     }
     else { 
-      if(pmx != NULL) {
-	iocc = -INFTY;
-	for(i = 0; i <= L; i++) {
-	  iocc = ILogsum(iocc, ILogsum(pmx->mmx[i][k], pmx->dmx[i][k]));
-	}
-      }
-      else iocc = occ[k];
-      pocc = Score2Prob(iocc, 1.);
-      /*printf("k: %4d pocc: %.4f\n", k, pocc);*/
-      if((cp9b->sp1 == -1) && (pocc > cp9b->thresh1)) cp9b->sp1 = k;
-      if((cp9b->sp2 == -1) && (pocc > cp9b->thresh2)) cp9b->sp2 = k;
+      pocc = cp9b->occ[k];
+      if((cp9b->sp1 == -1) && (pocc > thresh1)) cp9b->sp1 = k;
+      if((cp9b->sp2 == -1) && (pocc > thresh2)) cp9b->sp2 = k;
       k++;
     }
   }
@@ -5526,17 +5283,9 @@ predict_start_end_positions(CP9_MX *pmx, int *occ, CP9Bands_t *cp9b, int i0, int
 	 * cm->tau probability mass), k won't be our ep1 or ep2 */
       }
       else { 
-	if(pmx != NULL) {
-	  iocc = -INFTY;
-	  for(i = 0; i <= L; i++) {
-	    iocc = ILogsum(iocc, ILogsum(pmx->mmx[i][k], pmx->dmx[i][k]));
-	  }
-	}
-	else iocc = occ[k];
-	pocc = Score2Prob(iocc, 1.);
-	/*printf("k: %4d pocc: %.4f\n", k, pocc);*/
-	if((cp9b->ep1 == -1) && (pocc > cp9b->thresh1)) cp9b->ep1 = k;
-	if((cp9b->ep2 == -1) && (pocc > cp9b->thresh2)) cp9b->ep2 = k;
+	pocc = cp9b->occ[k];
+	if((cp9b->ep1 == -1) && (pocc > thresh1)) cp9b->ep1 = k;
+	if((cp9b->ep2 == -1) && (pocc > thresh2)) cp9b->ep2 = k;
 	k--;
       }
     }
