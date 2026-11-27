@@ -219,7 +219,8 @@
      tightened as before, but not past tau 0.001 if the checkpointed
      alignment engine fits at that tau; that engine is then used.
    - `--hbanded` selects the previous bands. Models below CLEN 1000,
-     above CLEN 4000, and with no base pairs are unchanged. The output
+     above CLEN 4000, and with no base pairs are unchanged, and so is
+     alignment with `--notrunc`. The output
      header names the band method.
 
  * **New `cmalign` band options.** `--p7band` derives the bands for CM

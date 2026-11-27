@@ -52,7 +52,9 @@ option.
 .PP
 For models with base pairs and a consensus length (CLEN) of 1000 to
 4000, such as those of SSU and LSU rRNA, the plan 9 HMM band
-calculation is restricted to an envelope (see
+calculation is restricted to an envelope, except with
+.B --notrunc
+(see
 .BR --p7cp9env ):
 for each sequence position, the model positions through which the plan
 9 HMM's best alignment passing there scores within 20 bits of the best
@@ -480,8 +482,10 @@ with such a model.
 .TP
 .B --hbanded
 This option is turned on by default for models with a consensus length
-(CLEN) below 1000, and for models with zero basepairs aligned with the
-CM. For models with base pairs and CLEN 1000 to 4000 the default bands
+(CLEN) below 1000, for models with zero basepairs aligned with the CM,
+and with
+.B --notrunc
+for CLEN up to 4000. For models with base pairs and CLEN 1000 to 4000 the default bands
 are calculated in an envelope (see
 .B --p7cp9env),
 and for longer models they are k-mer chain bands (see DESCRIPTION);
@@ -749,7 +753,9 @@ comes from a Viterbi (best-path) Forward and Backward calculation over
 the plan 9 HMM, configured as for the band calculation (local ends,
 truncated alignment), and it always contains the plan 9 HMM's Viterbi
 alignment. This is the default for models with base pairs and CLEN
-1000 to 4000. It cannot be combined with
+1000 to 4000, except with
+.B --notrunc.
+It cannot be combined with
 .B --p7ibv
 or
 .B --p7kmerchain.
