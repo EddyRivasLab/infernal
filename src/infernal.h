@@ -3694,6 +3694,9 @@ extern int          cp9_FBMatrices2BandsP7BF_chk(CM_t *cm, char *errbuf, CP9_t *
 extern int          cp9_FB2HMMBandsP7BF_chk_multi(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9Bands_t *cp9b, int L, int M, double *p_thresh, int NS, int *kmin, int *kmax, int debug_level, int do_pnmono, int do_pnmono_print, int **pn_min_m_out, int **pn_max_m_out, int **pn_min_i_out, int **pn_max_i_out, int **pn_min_d_out, int **pn_max_d_out, double **pocc_out);
 extern int          cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *dsq, int L, int *kmin, int *kmax, int i0, int j0, int pass_idx, float size_limit, int doing_search, int do_sample, int do_post, double maxtau, int do_pnmono, int do_pnmono_print, int *ret_nbump, float *ret_Mb);
 extern double       cp9_P7BChkMbNeeded(int L, int *kmin, int *kmax);                                                            /* brief 26_0821-197 */
+/* CP9 max-sum envelope for the CP9-envelope band builder (brief 26_0821-219, cp9_env.c) */
+extern int          cp9_Seq2Envelope(CP9_t *cp9, char *errbuf, ESL_DSQ *dsq, int L, int delta, float mx_Mb, int force_ckpt, int **ret_i2k, int **ret_kmin, int **ret_kmax, int *ret_ncells, float *ret_Mb, int *ret_vsc, int *ret_dev);
+extern double       cp9_EnvelopeMbNeeded(int L, int M, int do_ckpt);
 extern int          cm_p7_Seq2Bands(CM_t *cm, char *errbuf, P7_PROFILE *gm, P7_GMX *gx, P7_BG *bg, P7_TRACE *p7_tr, ESL_DSQ *dsq, int L,
 				 double **phi, float sc7, int len7, int end7, float mprob7, float mcprob7, float iprob7, float ilprob7, int pad7,
 				 int **ret_i2k, int **ret_kmin, int **ret_kmax, int *ret_ncells);
