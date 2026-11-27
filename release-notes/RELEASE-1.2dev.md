@@ -201,6 +201,19 @@
      than 1 bit.
    - `cmalign --verbose` reports the `thresh1` and `thresh2` values
      that alignment used, with three decimals.
+   - When the alignment matrices do not fit `--mxsize`, the bands are
+     tightened step by step, and in truncated alignment the "likely
+     used" threshold is lowered with them, now only to 0.9875. On long
+     targets this could leave the bands far too wide: of 100 rRNA genes
+     embedded in 2 to 5 kb of genomic sequence on each side (5.6 to
+     12.7 kb), 43 were refused at the default `--mxsize` and one ran
+     for over 30 minutes (48 refused with `--hbanded`). If the
+     tightest bands still do not fit, `cmalign` now tightens them once
+     more, lowering the threshold from 0.98 to 0.75 as before, and if
+     the matrices still do not fit, uses the checkpointed alignment
+     engine when it fits instead of stopping with an error. 92 of the
+     100 targets now align, each newly aligned one in under a minute;
+     other alignments are unchanged.
 
  * **`cmalign` is about twice as fast for SSU and LSU rRNA and other
    models with base pairs and consensus length (CLEN) 1000 to 4000.**

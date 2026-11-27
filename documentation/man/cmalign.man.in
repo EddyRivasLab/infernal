@@ -565,7 +565,17 @@ megabytes or the maximum allowable tau value (0.05 by default, but
 changeable with 
 .B --maxtau)
 is reached. At each iteration of band tightening, tau is multiplied by
-2.0. The band tightening strategy can be turned off with the 
+2.0. In truncated alignment (the default) the thresholds that decide
+which truncated alignment modes each part of the model may use are
+relaxed at the same time. If the matrices do not fit even at the
+maximum tau, then in truncated alignment the tightening is repeated
+once from the start with those thresholds relaxed further. If the
+matrices still do not fit, the checkpointed version of the optimal accuracy algorithm
+(below) is used when it fits; otherwise
+.B cmalign
+stops with an error. The divide and conquer algorithm is not used on
+bands tightened this far, because for a long sequence it can take many
+minutes. The band tightening strategy can be turned off with the 
 .B --fixedtau
 option. Bands derived from the profile HMM
 .RB ( --p7band ,
@@ -580,7 +590,7 @@ are tightened in the same way, but not past tau 0.001 when the
 checkpointed alignment engine fits
 .I <x>
 megabytes at that tau; that engine is then used instead.
-If the matrices still exceed
+Otherwise, if the matrices exceed
 .I <x>
 megabytes,
 .B cmalign
