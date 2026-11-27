@@ -439,6 +439,48 @@ plain_cp9_engine(CM_t *cm, char *errbuf, ESL_SQ *sq, float mxsize, int nmx, int 
   return eslOK;
 }
 
+/* ratchet_cp9_bands()
+ * Incept: EPN, Fri Nov 27 2026 (w/Claude)
+ *
+ * The default (not p7-banded) path's HMM band calculation with tau
+ * tightening, from cm->tau and cm->cp9b's thresholds as they are: the
+ * full-matrix or checkpointed CP9 F/B (plain_cp9_engine()), then the
+ * ratchet sized with the banded EL estimate, including its second grid
+ * (cp9_[Checkpt]IterateSeq2BandsELBanded()). If the matrix is still too
+ * big at the tightest bands and <do_mxesc> is TRUE, keep those bands if
+ * the checkpointed engine fits them (the tier selector's tier (b) test,
+ * cm_mxesc_TierBFits()) instead of refusing; never for the D&C CYK
+ * engine, which on such targets runs for many minutes (brief
+ * 26_0821-220). Also the CP9-envelope builder's last resort when its own
+ * ratchet is exhausted.
+ *
+ * Returns eslOK (bands in cm->cp9b), eslERANGE (errbuf filled) if no
+ * bands fit, or another error.
+ */
+static int
+ratchet_cp9_bands(CM_t *cm, char *errbuf, ESL_SQ *sq, int pass_idx, float mxsize, int doing_search, int do_sample, int do_post,
+                  int do_trunc, int ckpt_will_run, char ckpt_est_mode, int do_mxesc)
+{
+  int  status;
+  int  use_ckpt_cp9 = FALSE;
+  int  tb_fits      = FALSE;
+  char tberr[eslERRBUFSIZE];
+
+  if((status = plain_cp9_engine(cm, errbuf, sq, mxsize, 2, TRUE, &use_ckpt_cp9)) != eslOK) return status;
+  if(use_ckpt_cp9) status = cp9_CheckptIterateSeq2BandsELBanded(cm, errbuf, sq->dsq, 1, sq->L, pass_idx, mxsize, doing_search, do_sample, do_post, 1 /*do_iterate*/,
+                                                                ckpt_will_run, ckpt_est_mode, cm->maxtau, NULL);
+  else             status = cp9_IterateSeq2BandsELBanded       (cm, errbuf, sq->dsq, 1, sq->L, pass_idx, mxsize, doing_search, do_sample, do_post, 1 /*do_iterate*/,
+                                                                ckpt_will_run, ckpt_est_mode, cm->maxtau, NULL);
+  if(status == eslERANGE && do_mxesc && (! ckpt_will_run)) {
+    tberr[0] = '\0';
+    if((status = cm_mxesc_TierBFits(cm, tberr, sq->L, do_trunc, ckpt_est_mode, mxsize, NULL, NULL, &tb_fits)) != eslOK)
+      ESL_FAIL(status, errbuf, "%s", tberr);
+    if(tb_fits) errbuf[0] = '\0';
+    status = (tb_fits) ? eslOK : eslERANGE; /* errbuf still holds the refusal if not */
+  }
+  return status;
+}
+
 /* shrink_cp9_matrices()
  * Incept: EPN, Mon Oct 12 2026 (w/Claude)
  *
@@ -1489,6 +1531,44 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	      if(do_mxesc && p7b_iterate_ran) {
 	        errbuf[0] = '\0';
 	        status = eslOK; /* keep the wide p7-banded bands; skip the standard fallback */
+	        if(p7b_rp != NULL && do_xtau) {
+	          /* brief 26_0821-220: the CP9-envelope ratchet was exhausted. If neither
+	           * tier (a) nor tier (b) fits its tightest bands, the tier selector would
+	           * run the D&C CYK engine on them (> 20 minutes on some 10-12 Kb targets) or
+	           * refuse. Try the default path's bands first, from the starting tau and
+	           * thresholds, with the checkpointed CP9 F/B (ratchet_cp9_bands()), in a
+	           * new CP9Bands_t; if they do not fit either, go back to the p7 bands. */
+	          float tA_cm = 0., tA_tot = 0.;
+	          int   tA_status, tb_fits = FALSE;
+	          if(do_trunc) tA_status = cm_TrAlignSizeNeededHBELBanded(cm, errbuf, sq->L, mxsize, do_sample, do_post, NULL, NULL, NULL, NULL, &tA_cm, &tA_tot);
+	          else         tA_status = cm_AlignSizeNeededHBELBanded  (cm, errbuf, sq->L, mxsize, do_sample, do_post, NULL, NULL, NULL, NULL, &tA_cm, &tA_tot);
+	          if(tA_status != eslOK && tA_status != eslERANGE) { status = tA_status; goto ERROR; }
+	          errbuf[0] = '\0';
+	          if(tA_status == eslERANGE) {
+	            if((status = cm_mxesc_TierBFits(cm, errbuf, sq->L, do_trunc, ckpt_est_mode, mxsize, NULL, NULL, &tb_fits)) != eslOK) goto ERROR;
+	          }
+	          if(tA_status == eslERANGE && ! tb_fits) {
+	            CP9Bands_t *p7_cp9b = cm->cp9b;
+	            double      p7_tau  = cm->tau;
+	            if((cm->cp9b = AllocCP9Bands(cm->M, cm->cp9->M)) == NULL) { cm->cp9b = p7_cp9b; ESL_XFAIL(eslEMEM, errbuf, "out of memory"); }
+	            cm->tau           = save_tau;
+	            cm->cp9b->thresh1 = save_thresh1;
+	            cm->cp9b->thresh2 = save_thresh2;
+	            status = ratchet_cp9_bands(cm, errbuf, sq, pass_idx, mxsize, doing_search, do_sample, do_post,
+	                                       do_trunc, ckpt_will_run, ckpt_est_mode, do_mxesc);
+	            if(cm_StageVerbose()) fprintf(stderr, "#CP9ENV_EXHAUSTED seq=%s L=%d from=p7keep status=%d tau=%g th2used=%g\n",
+	                                          sq->name, (int) sq->L, status, cm->tau, cp9_AlignThresh2Used(cm->cp9b));
+	            if(status == eslOK) FreeCP9Bands(p7_cp9b);
+	            else {
+	              FreeCP9Bands(cm->cp9b);
+	              cm->cp9b = p7_cp9b;
+	              cm->tau  = p7_tau;
+	              if(status != eslERANGE) goto ERROR;
+	              errbuf[0] = '\0';
+	              status = eslOK; /* the p7 bands, as before */
+	            }
+	          }
+	        }
 	      }
 	      else if(status == eslERANGE)
 	        ESL_XFAIL(eslERANGE, errbuf,
@@ -1504,8 +1584,24 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	    }
 	    if(status != eslOK) { /* fallback re-derivation (only when cp9fb_Mb <= mxsize, or !do_mxesc kept status=eslERANGE) */
 	      if(do_xtau) {
-	        if((status = cp9_IterateSeq2Bands(cm, errbuf, sq->dsq, 1, sq->L, pass_idx, mxsize, doing_search, do_sample, do_post, 1,
-						ckpt_will_run, ckpt_est_mode, cm->maxtau, NULL)) != eslOK) goto ERROR;
+	        status = cp9_IterateSeq2Bands(cm, errbuf, sq->dsq, 1, sq->L, pass_idx, mxsize, doing_search, do_sample, do_post, 1,
+					      ckpt_will_run, ckpt_est_mode, cm->maxtau, NULL);
+	        if(status == eslERANGE && p7b_rp != NULL) {
+	          /* brief 26_0821-220: the CP9-envelope ratchet was exhausted and this
+	           * re-derivation, which starts from the ratchet's tightest tau and
+	           * thresholds and sizes the EL deck as a full L x L triangle, did not
+	           * fit either. Calculate the default path's bands instead, from the
+	           * starting tau and thresholds (ratchet_cp9_bands()). */
+	          errbuf[0]         = '\0';
+	          cm->tau           = save_tau;
+	          cm->cp9b->thresh1 = save_thresh1;
+	          cm->cp9b->thresh2 = save_thresh2;
+	          status = ratchet_cp9_bands(cm, errbuf, sq, pass_idx, mxsize, doing_search, do_sample, do_post,
+					     do_trunc, ckpt_will_run, ckpt_est_mode, do_mxesc);
+	          if(cm_StageVerbose()) fprintf(stderr, "#CP9ENV_EXHAUSTED seq=%s L=%d from=handoff status=%d tau=%g th2used=%g\n",
+	                                        sq->name, (int) sq->L, status, cm->tau, cp9_AlignThresh2Used(cm->cp9b));
+	        }
+	        if(status != eslOK) goto ERROR;
 	      }
 	      else {
 	        if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, sq->dsq,
@@ -1521,16 +1617,9 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	   * matrices (forward, backward; the posteriors overwrite backward, once
 	   * per sequence, brief 26_0821-218); over --mxsize, calculate the same
 	   * bands checkpointed. */
-	  int use_ckpt_cp9 = FALSE;
-	  if((status = plain_cp9_engine(cm, errbuf, sq, mxsize, 2, TRUE, &use_ckpt_cp9)) != eslOK) goto ERROR;
-	  if(use_ckpt_cp9) {
-	    if((status = cp9_CheckptIterateSeq2BandsELBanded(cm, errbuf, sq->dsq, 1, sq->L, pass_idx, mxsize, doing_search, do_sample, do_post, 1 /*do_iterate*/,
-							     ckpt_will_run, ckpt_est_mode, cm->maxtau, NULL)) != eslOK) goto ERROR;
-	  }
-	  else {
-	    if((status = cp9_IterateSeq2BandsELBanded(cm, errbuf, sq->dsq, 1, sq->L, pass_idx, mxsize, doing_search, do_sample, do_post, 1 /*do_iterate*/,
-						      ckpt_will_run, ckpt_est_mode, cm->maxtau, NULL)) != eslOK) goto ERROR;
-	  }
+	  /* brief 26_0821-220: plus a second grid and, at --mxsize escalation, tier (b) on exhausted bands */
+	  if((status = ratchet_cp9_bands(cm, errbuf, sq, pass_idx, mxsize, doing_search, do_sample, do_post,
+					 do_trunc, ckpt_will_run, ckpt_est_mode, do_mxesc)) != eslOK) goto ERROR;
 	}
 	else {
 	  /* brief 26_0821-116: two (L+1) x (M+1) matrices here (posteriors overwrite backward) */
@@ -1548,7 +1637,7 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	secs_bands = (w == NULL) ? 0. : w->elapsed;
 	tau     = cm->tau;
 	thresh1 = cp9_AlignThresh1(cm->cp9b->thresh1); /* the values the start/end predictor used (brief 26_0821-218) */
-	thresh2 = cp9_AlignThresh2(cm->cp9b->thresh2);
+	thresh2 = cp9_AlignThresh2Used(cm->cp9b); /* brief 26_0821-220 */
 	/* note: we don't set these three if cp9b_valid is TRUE */
 
 	/* brief 26_0821-116: band calculation is done; free its CP9 matrices before
@@ -2157,6 +2246,7 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
   if(cm->cp9b != NULL) { 
     cm->cp9b->thresh1 = save_thresh1;
     cm->cp9b->thresh2 = save_thresh2;
+    cm->cp9b->aln_unscaled = FALSE;
   }
   return eslOK;
 
@@ -2166,6 +2256,7 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
   if(cm->cp9b != NULL) { 
     cm->cp9b->thresh1 = save_thresh1;
     cm->cp9b->thresh2 = save_thresh2;
+    cm->cp9b->aln_unscaled = FALSE;
   }
   if(data != NULL) cm_alndata_Destroy(data, FALSE);
   *ret_data = NULL;
