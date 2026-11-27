@@ -1510,8 +1510,11 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * 26_0823-031): --eforce at an unreachable --ere target (eff seq #
       * pegged at its maximum; glocal E-values can be off by thousands
       * of bits, brief 26_0823-007), and models the ere predictor has
-      * no cells for (0-bp CMs with clen > 300 today), which would
-      * silently get the default-build predictor. Like the
+      * no cells for in any mode (0-bp CMs with clen > 300 today),
+      * which would get the default-build predictor in every mode. A
+      * class with cells for only some modes (e.g. huge structured CMs,
+      * no glocal cells) still falls back to it per mode, by design
+      * (brief 26_0422-107). Like the
       * non-default construction above, they get NO E-value statistics
       * (all or nothing: a CM file can't omit some modes' ECM lines),
       * and output_no_evalue_note() says why. */
