@@ -50,6 +50,18 @@ option. HMM banding can be turned off with the
 .B --nonbanded
 option.
 .PP
+For models with base pairs and a consensus length (CLEN) of 1000 to
+4000, such as those of SSU and LSU rRNA, the plan 9 HMM band
+calculation is restricted to an envelope (see
+.BR --p7cp9env ):
+for each sequence position, the model positions through which the plan
+9 HMM's best alignment passing there scores within 20 bits of the best
+alignment overall. This is about twice as fast as the
+.B --hbanded
+calculation on such models and gives nearly the same alignments. Use
+.B --hbanded
+to get the full plan 9 HMM bands.
+.PP
 For models with a consensus length (CLEN) greater than 4000, such as
 those of whole viral genomes, the default bands are derived
 differently: exact k-mer matches between the sequence and the model's
@@ -468,9 +480,12 @@ with such a model.
 .TP
 .B --hbanded
 This option is turned on by default for models with a consensus length
-of 4000 or less. For longer models the default bands are k-mer chain
-bands (see DESCRIPTION), and this option must be given to use the bands
-described here. Accelerate alignment by pruning
+(CLEN) below 1000, and for models with zero basepairs aligned with the
+CM. For models with base pairs and CLEN 1000 to 4000 the default bands
+are calculated in an envelope (see
+.B --p7cp9env),
+and for longer models they are k-mer chain bands (see DESCRIPTION);
+this option must be given to use the bands described here. Accelerate alignment by pruning
 away regions of the CM DP matrix that are deemed negligible by an HMM.
 First, each sequence is scored with a CM plan 9 HMM derived from the
 CM using the Forward and Backward HMM algorithms to calculate
@@ -555,6 +570,12 @@ and the default k-mer chain bands for models with CLEN greater than
 .B --cyk
 or
 .B --sample.
+The default bands for models with CLEN 1000 to 4000
+.RB ( --p7cp9env )
+are tightened in the same way, but not past tau 0.001 when the
+checkpointed alignment engine fits
+.I <x>
+megabytes at that tau; that engine is then used instead.
 If the matrices still exceed
 .I <x>
 megabytes,
@@ -664,16 +685,21 @@ used by
 .B --hbanded.
 By default the bands are drawn around the profile HMM's Viterbi
 alignment of the sequence, widened by a fixed number of positions;
-.B --p7ibv
-and
+.B --p7ibv,
 .B --p7kmerchain
+and
+.B --p7cp9env
 select other ways of deriving them. For models with CLEN greater than
 4000,
 .B --p7band --p7kmerchain
-is the default (see DESCRIPTION). These bands are not tightened to fit
+is the default, and for models with base pairs and CLEN 1000 to 4000,
+.B --p7band --p7cp9env
+(see DESCRIPTION). These bands are not tightened to fit
 the
 .B --mxsize
-limit (see
+limit, except those of
+.B --p7cp9env
+(see
 .B --mxsize).
 
 .TP
@@ -709,6 +735,24 @@ sequence length, instead of to the model length times the sequence
 length. For a 30 kb viral genome it took about 1.5 times as long and a
 thirtieth of the memory (0.7 Gb instead of 21 Gb). It is always used with
 .B --hmm.
+
+.TP
+.B --p7cp9env
+With
+.B --p7band,
+restrict the plan 9 HMM band calculation of
+.B --hbanded
+to an envelope: for each sequence position, the model positions
+through which the best plan 9 HMM alignment passing there scores
+within 20 bits of the best alignment of the sequence. The envelope
+comes from a Viterbi (best-path) Forward and Backward calculation over
+the plan 9 HMM, configured as for the band calculation (local ends,
+truncated alignment), and it always contains the plan 9 HMM's Viterbi
+alignment. This is the default for models with base pairs and CLEN
+1000 to 4000. It cannot be combined with
+.B --p7ibv
+or
+.B --p7kmerchain.
 
 .TP
 .B --p7kmerchain
