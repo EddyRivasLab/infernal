@@ -218,9 +218,16 @@
    - When the alignment matrices do not fit `--mxsize`, the bands are
      tightened as before, but not past tau 0.001 if the checkpointed
      alignment engine fits at that tau; that engine is then used.
-   - `--hbanded` selects the previous bands. Models below CLEN 1000,
-     above CLEN 4000, and with no base pairs are unchanged, and so is
-     alignment with `--notrunc`. The output
+   - The p7-banded plan 9 HMM Forward/Backward used by this method and
+     by the k-mer chain bands (CLEN > 4000) rounded each log-sum table
+     lookup down, which biased its probabilities slightly low; at the
+     new 0.999 threshold this widened the bands of about 1 sequence in
+     150 up to 45-fold. Lookups are now rounded to nearest. Above CLEN
+     4000, 22 of 420 genome alignments changed, by at most 0.33 bit.
+   - `--hbanded` selects the previous bands. Models below CLEN 1000
+     and with no base pairs are unchanged, and so is alignment with
+     `--notrunc`; above CLEN 4000 only the rounding change above
+     applies. The output
      header names the band method.
 
  * **New `cmalign` band options.** `--p7band` derives the bands for CM

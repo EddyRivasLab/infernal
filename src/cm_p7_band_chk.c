@@ -156,8 +156,14 @@ cp9_chk_dlogsum(double a, double b)
 #ifdef CM_P7_BAND_CHK_TESTDRIVE
   if(cp9_chk_dlogsum_exact) return max + log2(1. + exp2(min - max));
 #endif
+  /* Rounded table index (brief 26_0821-219). Truncating it, as before, read
+   * the table at or below (max - min), so every sum came out low, by up to
+   * ~0.5e-3 bit; summed over a sequence this biased the posteriors low, and
+   * at the alignment start/end threshold 0.999 (brief 26_0821-218) the end
+   * nodes' occupancy fell under it, widening the CM bands up to 45x on some
+   * CP9-envelope alignments. Rounded, the error is unbiased and half as large. */
   return ((max - min) >= CP9_DLOGSUM_CUTOFF) ? max
-         : max + cp9_dlogsum_tbl[(int)((max - min) * CP9_DLOGSUM_SCALE)];
+         : max + cp9_dlogsum_tbl[(int)((max - min) * CP9_DLOGSUM_SCALE + 0.5)];
 }
 
 /* Forward row 0 (init). Verbatim from cp9_ForwardP7BF i=0 block.
