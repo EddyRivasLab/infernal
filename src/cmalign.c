@@ -177,7 +177,7 @@ static ESL_OPTIONS options[] = {
   { "--hmmnoband",   eslARG_NONE,       FALSE, NULL,        NULL,       NULL,   "--hmm",   "--hmmvit", "w/--hmm, do not use p7 bands for OA alignment",                  2 },
   { "--nohmm",       eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,        "--hmm", "align 0-basepair CMs with the CM, not the HMM (for CM-only opts)",  2 },
   /* options affecting speed and memory */
-  { "--hbanded",     eslARG_NONE, "default: CLEN<=4000", NULL, NULL, ACCOPTS,        NULL,                     NULL, "accelerate using CM plan 9 HMM derived bands", 3 },
+  { "--hbanded",     eslARG_NONE, "default: CLEN<1000", NULL, NULL, ACCOPTS,        NULL,                     NULL, "accelerate using CM plan 9 HMM derived bands", 3 },
   { "--tau",         eslARG_REAL,      "1e-7", NULL, "1e-18<x<1",       NULL,        NULL,            "--nonbanded", "set tail loss prob for HMM bands to <x>",                    3 },
   { "--mxsize",      eslARG_REAL,    "1024.0", NULL,      "x>0.",       NULL,        NULL,                     NULL, "set maximum allowable DP matrix size to <x> Mb",             3 },
   { "--fixedtau",    eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,            "--nonbanded", "do not adjust tau (tighten bands) until mx < limit", 3 },
@@ -192,6 +192,9 @@ static ESL_OPTIONS options[] = {
   { "--p7ibv-mem",   eslARG_NONE,       FALSE, NULL,        NULL,       NULL,     "--p7ibv",              NULL, "w/--p7ibv, O(M log L)-memory D&C band deriver (always w/--hmm)",                 3 },
   { "--p7ibv-base-slab", eslARG_INT,      "0", NULL,      "n>=0",       NULL, "--p7ibv-mem",              NULL, "D&C base-case slab size; 0=auto (mem-capped)",               7 },
   { "--p7kmerchain", eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL, "--p7ibv", "k-mer seed+chain bands, w/--p7band or --hmm [default: CLEN>4000]", 3 },
+  { "--p7cp9env",    eslARG_NONE,       FALSE, NULL,        NULL,       NULL,  "--p7band", "--p7ibv,--p7kmerchain", "CP9 max-sum envelope bands, w/--p7band [default: CLEN 1000-4000]", 3 },
+  { "--p7cp9env-delta",  eslARG_INT,  "20000", NULL,      "n>=0",       NULL, "--p7cp9env",                    NULL, "CP9 envelope score margin, in milli-bits",                   7 },
+  { "--p7cp9env-taucap", eslARG_REAL, "0.001", NULL,  "0<=x<0.5",       NULL, "--p7cp9env",                    NULL, "w/--p7cp9env, soft cap on tau tightening [0: none]",         7 },
   { "--p7kmerchain-ramp",  eslARG_NONE,  FALSE, NULL,        NULL,       NULL, "--p7kmerchain",                   NULL, "kmerchain: interpolated ramp between anchors, not flat band", 7 },
   { "--p7kmerchain-alpha", eslARG_REAL, "0.75", NULL,      "x>=0",       NULL, "--p7kmerchain-ramp",              NULL, "kmerchain ramp-slack alpha [default 0.75]",       7 },
   { "--p7kmerchain-mink", eslARG_INT,      "0", NULL,      "n>=0",       NULL,        NULL,                     NULL, "gate kmerchain if no exact match is >= <n> nt [default 0=off]", 7 },
@@ -922,7 +925,7 @@ maybe_kmerchain_default(ESL_GETOPTS *go, CM_t *cm)
   }
   else {
     /* --hbanded is on by default and its default value is the string
-     * "default: CLEN<=4000" (shown by -h), which is also what typing it
+     * "default: CLEN<1000" (shown by -h), which is also what typing it
      * stores, so esl_opt_IsUsed() and esl_opt_IsDefault() can't tell typed
      * from default; the setter can. */
     if ((esl_opt_GetSetter(go, "--hbanded") != eslARG_SETBY_DEFAULT && esl_opt_GetBoolean(go, "--hbanded")) ||
@@ -934,6 +937,41 @@ maybe_kmerchain_default(ESL_GETOPTS *go, CM_t *cm)
     autoswitch_force_opt(go, "--p7kmerchain", NULL);
   }
   kmerchain_autoselected = TRUE;
+}
+
+/* maybe_cp9env_default()
+ * Incept: EPN, Thu Nov 26 2026 (w/Claude)
+ *
+ * For structured CMs (at least one base pair) with CM_CP9ENV_DEFAULT_MINM
+ * <= CLEN <= CM_KMERCHAIN_DEFAULT_MINM (1000-4000 consensus columns), the
+ * default band builder is the CP9 envelope (--p7band --p7cp9env): a
+ * max-sum Forward/Backward over the CP9 HMM restricts its banded
+ * Forward/Backward to the cells within 20 bits of the best parse at each
+ * residue, and the CM bands come from that (brief 26_0821-219; designed
+ * and measured in briefs 26_0821-206/26_0821-211/26_0821-215). Must be
+ * called after maybe_hmm_autoswitch(). Forces the options as if given on
+ * the command line, in CM mode only, when the user chose no band, engine
+ * or algorithm mode: the same list maybe_kmerchain_default() leaves alone,
+ * so --hbanded (typed) is the opt-out. 0-basepair CMs (HMM alignment, or
+ * --nohmm) keep CP9 HMM bands.
+ */
+/* TRUE once maybe_cp9env_default() has chosen the CP9 envelope; output_header() reads it */
+static int cp9env_autoselected = FALSE;
+static void
+maybe_cp9env_default(ESL_GETOPTS *go, CM_t *cm)
+{
+  if (cm->clen < CM_CP9ENV_DEFAULT_MINM || cm->clen > CM_KMERCHAIN_DEFAULT_MINM) return;
+  if (CMCountNodetype(cm, MATP_nd) == 0) return;
+  if (esl_opt_GetBoolean(go, "--hmm")) return;
+  /* as in maybe_kmerchain_default(): the setter tells a typed --hbanded from its default */
+  if ((esl_opt_GetSetter(go, "--hbanded") != eslARG_SETBY_DEFAULT && esl_opt_GetBoolean(go, "--hbanded")) ||
+      esl_opt_GetBoolean(go, "--nonbanded") ||
+      esl_opt_GetBoolean(go, "--p7band")  || esl_opt_GetBoolean(go, "--small")     ||
+      esl_opt_GetBoolean(go, "--cyk")     || esl_opt_GetBoolean(go, "--sample")    ||
+      esl_opt_GetBoolean(go, "--ckpt")) return;
+  autoswitch_force_opt(go, "--p7band", NULL); /* turns --hbanded off */
+  autoswitch_force_opt(go, "--p7cp9env", NULL);
+  cp9env_autoselected = TRUE;
 }
 
 /* use_glocal_config()
@@ -1119,6 +1157,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   maybe_hmm_autoswitch(go, cm);
   if(hmm_autoswitched && hmm_cm_only_option(go) != NULL) cm_Fail(HMM_AUTOSWITCH_OPT_FMT, hmm_cm_only_option(go), cm->name);
   maybe_kmerchain_default(go, cm);
+  maybe_cp9env_default(go, cm);
   if(p7padplus_errmsg(go) != NULL) cm_Fail("%s", p7padplus_errmsg(go));
 
   if(cfg->ofp != stdout) output_header(stdout, go, cfg->cmfile, cfg->sqfile, cm, ncpus);
@@ -2507,10 +2546,12 @@ trunc_noparse_msg(const CM_t *cm, const char *errbuf, const char *sqname, char *
 
   if (! (cm->align_opts & CM_ALIGN_P7BANDED))
     snprintf(msg, n, "sequence %s has no valid truncated alignment within the HMM bands; try a larger --mxsize or a smaller --tau, or %s", sqname, notrunc);
-  else if (cm->p7_use_ibv && (p = strstr(errbuf, "use --mxsize ")) != NULL && sscanf(p, "use --mxsize %d", &mx) == 1)
+  else if ((cm->p7_use_ibv || cm->p7_use_cp9env) && (p = strstr(errbuf, "use --mxsize ")) != NULL && sscanf(p, "use --mxsize %d", &mx) == 1)
     snprintf(msg, n, "sequence %s has no valid truncated alignment within the HMM bands; try --mxsize %d, or %s", sqname, mx, notrunc);
   else if (cm->p7_use_ibv)
     snprintf(msg, n, "sequence %s has no valid truncated alignment within the HMM bands; try a larger --p7ibv-delta, or %s", sqname, notrunc);
+  else if (cm->p7_use_cp9env) /* brief 26_0821-219 */
+    snprintf(msg, n, "sequence %s has no valid truncated alignment within the HMM bands; try --hbanded (CP9 HMM bands), or %s", sqname, notrunc);
   else
     snprintf(msg, n, "sequence %s has no valid truncated alignment within the HMM bands; try a larger --p7padplus, or %s", sqname, notrunc);
   return msg;
@@ -3230,6 +3271,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   maybe_hmm_autoswitch(go, cm);
   if(hmm_autoswitched && hmm_cm_only_option(go) != NULL) mpi_failure(HMM_AUTOSWITCH_OPT_FMT, hmm_cm_only_option(go), cm->name);
   maybe_kmerchain_default(go, cm);
+  maybe_cp9env_default(go, cm);
   if(p7padplus_errmsg(go) != NULL) mpi_failure("%s", p7padplus_errmsg(go));
 
   nworkers  = cfg->nproc - 1;
@@ -3421,6 +3463,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
    * match the master's switch so master/worker agree on the dispatch path. */
   maybe_hmm_autoswitch(go, cm);
   maybe_kmerchain_default(go, cm);
+  maybe_cp9env_default(go, cm);
 
   if((status = initialize_cm(go, cfg, errbuf, cm)) != eslOK) mpi_failure(errbuf);
 
@@ -3851,6 +3894,9 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *sqfile, CM_t
                                                                 (! kmerchain_autoselected) ? "" :
                                                                 (in_hmm ? " [auto-selected for CLEN > 4000; --hmm --p7ibv for IBV bands]" :
                                                                           " [auto-selected for CLEN > 4000; --hbanded for CP9 HMM bands]"));
+    else if (esl_opt_GetBoolean(go, "--p7cp9env"))     snprintf(bdesc, sizeof(bdesc), "CP9 envelope, delta %d milli-bits%s",
+                                                                esl_opt_GetInteger(go, "--p7cp9env-delta"),
+                                                                cp9env_autoselected ? " [auto-selected for CLEN 1000-4000; --hbanded for CP9 HMM bands]" : "");
     else                                               snprintf(bdesc, sizeof(bdesc), "p7 Viterbi trace (default)");
     fprintf(ofp, "# p7 band method:                              %s\n", bdesc);
   }
@@ -3912,6 +3958,8 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *sqfile, CM_t
   if (esl_opt_IsUsed(go, "--small"))     {  fprintf(ofp, "# small memory D&C alignment algorithm:        on\n"); }
   if (esl_opt_IsUsed(go, "--no-mxesc"))  {  fprintf(ofp, "# --mxsize engine auto-escalation:             off\n"); }
   if (esl_opt_IsUsed(go, "--no-mxesc-fixedtau")) { fprintf(ofp, "# mxesc fixed-tau (no p7-band ratchet):        off (ratchet restored)\n"); }
+  if (esl_opt_IsUsed(go, "--p7cp9env-taucap"))   { fprintf(ofp, "# soft cap on tau tightening:                  %g%s\n", esl_opt_GetReal(go, "--p7cp9env-taucap"),
+                                                           esl_opt_GetReal(go, "--p7cp9env-taucap") > 0. ? "" : " (none)"); }
   if (esl_opt_IsUsed(go, "--ckpt-cykbands"))  { fprintf(ofp, "# mxesc Phase2 item2 --ckpt-tier CYK-band tightening: on\n"); }
 
   if (esl_opt_IsUsed(go, "--sfile"))     {  fprintf(ofp, "# saving alignment score info to file:         %s\n", esl_opt_GetString(go, "--sfile")); }
@@ -4136,6 +4184,11 @@ initialize_cm(const ESL_GETOPTS *go, struct cfg_s *cfg, char *errbuf, CM_t *cm)
       cm->p7_ibv_mem       = TRUE;
       cm->p7_ibv_base_slab = esl_opt_GetInteger(go, "--p7ibv-base-slab");
     }
+  }
+  if(esl_opt_GetBoolean(go, "--p7cp9env")) {   /* brief 26_0821-219 */
+    cm->p7_use_cp9env    = TRUE;
+    cm->p7_cp9env_delta  = esl_opt_GetInteger(go, "--p7cp9env-delta");
+    cm->p7_cp9env_taucap = esl_opt_GetReal(go, "--p7cp9env-taucap");
   }
   if(esl_opt_GetBoolean(go, "--p7kmerchain"))  cm->p7_use_kmerchain  = TRUE;  /* brief 26_0628-027 */
   cm->p7_kmerchain_ramp = esl_opt_GetBoolean(go, "--p7kmerchain-ramp");     /* brief 26_0821-096; default FALSE (flat inter-anchor band) */
