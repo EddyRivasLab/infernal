@@ -44,6 +44,11 @@
 #include <string.h>
 #include <math.h>
 
+#ifdef eslENABLE_SSE
+#include <xmmintrin.h>
+#include <emmintrin.h>
+#endif
+
 #include "easel.h"
 #include "esl_alphabet.h"
 #include "esl_random.h"
@@ -64,8 +69,15 @@ typedef struct {
   int *tMI, *tII, *tDI;         /* into I_k                    */
   int *tMD, *tID, *tDD;         /* into D_k+1                  */
   int *tME, *tMEL;              /* M_k -> E, M_k -> EL_k       */
+  int *elmask;                  /* -1 if node k has an EL state (and the CP9 has ELs), else 0 */
+  int *elinto;                  /* the nodes k with EL_k' -> M_k transitions, and how many */
+  int  nelinto;
   int *mem;
 } CP9ENV_TSC;
+
+/* Use the SSE implementation when compiled (the unit test compares the
+ * two). Both give the same envelope: integer max-sum is exact. */
+static int env_simd = TRUE;
 
 typedef struct {
   int *m, *i, *d, *el;
@@ -95,12 +107,15 @@ envtsc_create(CP9_t *cp9)
   ESL_ALLOC(T, sizeof(CP9ENV_TSC));
   T->M   = M;
   T->mem = NULL;
-  ESL_ALLOC(T->mem, sizeof(int) * 12 * (M+1));
+  ESL_ALLOC(T->mem, sizeof(int) * 14 * (M+1));
   T->tMM = T->mem;            T->tIM = T->mem +  1*(M+1); T->tDM  = T->mem +  2*(M+1); T->tBM = T->mem +  3*(M+1);
   T->tMI = T->mem + 4*(M+1);  T->tII = T->mem +  5*(M+1); T->tDI  = T->mem +  6*(M+1);
   T->tMD = T->mem + 7*(M+1);  T->tID = T->mem +  8*(M+1); T->tDD  = T->mem +  9*(M+1);
   T->tME = T->mem + 10*(M+1); T->tMEL= T->mem + 11*(M+1);
+  T->elmask = T->mem + 12*(M+1); T->elinto = T->mem + 13*(M+1); T->nelinto = 0;
   for(k = 0; k <= M; k++) {
+    T->elmask[k] = (k > 0 && (cp9->flags & CPLAN9_EL) && cp9->has_el[k]) ? -1 : 0;
+    if(k > 0 && cp9->el_from_ct[k] > 0) T->elinto[T->nelinto++] = k;
     T->tMM[k] = CP9TSC(cp9O_MM, k); T->tIM[k] = CP9TSC(cp9O_IM, k); T->tDM[k]  = CP9TSC(cp9O_DM, k); T->tBM[k] = CP9TSC(cp9O_BM, k);
     T->tMI[k] = CP9TSC(cp9O_MI, k); T->tII[k] = CP9TSC(cp9O_II, k); T->tDI[k]  = CP9TSC(cp9O_DI, k);
     T->tMD[k] = CP9TSC(cp9O_MD, k); T->tID[k] = CP9TSC(cp9O_ID, k); T->tDD[k]  = CP9TSC(cp9O_DD, k);
@@ -147,18 +162,17 @@ env_fwd_row0(CP9_t *cp9, const CP9ENV_TSC *T, CP9ENV_ROW *cur)
   }
 }
 
-/* Forward row for residue <x> from <prv>. Returns the row's end score
- * (parses ending with this residue). As cp9_FwdRow(), with the delete
- * and EL states filled after the whole match/insert row, which reads
- * the same cells. */
-static int
+/* Forward row for residue <x> from <prv>. As cp9_FwdRow(), with the
+ * delete and EL states filled after the whole match/insert row, which
+ * reads the same cells. The end score is env_end_score()'s. */
+static void
 env_fwd_row(CP9_t *cp9, const CP9ENV_TSC *T, ESL_DSQ x, const CP9ENV_ROW *prv, CP9ENV_ROW *cur)
 {
   int const *msc = cp9->msc[x];
   int const *isc = cp9->isc[x];
   int  M  = cp9->M;
   int  el = (cp9->flags & CPLAN9_EL) ? TRUE : FALSE;
-  int  k, c, sc, endsc;
+  int  k, c, sc;
 
   cur->m[0] = cur->d[0] = cur->el[0] = CP9ENV_NEG;
   cur->i[0] = cl(cl(max3(prv->m[0] + T->tMI[0], prv->i[0] + T->tII[0], prv->d[0] + T->tDI[0])) + isc[0]);
@@ -173,6 +187,14 @@ env_fwd_row(CP9_t *cp9, const CP9ENV_TSC *T, ESL_DSQ x, const CP9ENV_ROW *prv, C
     cur->d[k] = cl(max3(cur->m[k-1] + T->tMD[k-1], cur->i[k-1] + T->tID[k-1], cur->d[k-1] + T->tDD[k-1]));
   for(k = 1; k <= M; k++)
     cur->el[k] = (el && cp9->has_el[k]) ? cl(max2(cur->m[k] + T->tMEL[k], prv->el[k] + cp9->el_selfsc)) : CP9ENV_NEG;
+}
+
+/* The end score of Forward row <cur>: parses that end with its residue. */
+static int
+env_end_score(CP9_t *cp9, const CP9ENV_TSC *T, const CP9ENV_ROW *cur)
+{
+  int M = cp9->M;
+  int k, c, endsc;
 
   endsc = CP9ENV_NEG;
   for(k = 1; k <= M; k++) endsc = max2(endsc, cur->m[k] + T->tME[k]);
@@ -308,6 +330,231 @@ env_through_row(CP9_t *cp9, ESL_DSQ *dsq, int i, int delta, const CP9ENV_ROW *F,
   return eslOK;
 }
 
+#ifdef eslENABLE_SSE
+/* SSE2 (4 x int32) versions of env_fwd_row(), env_bck_row() and
+ * env_through_row(), for rows 1..L-1 (Forward 1..L). The match, insert
+ * and EL cells of a row are vector loops; the delete cells are a scalar
+ * chain over vector-precomputed terms; EL_k' -> M_k links are a sparse
+ * scalar pass; loop tails are scalar. SSE2 has no 32-bit max, so max is
+ * a compare and select. Every sum is of two cells >= -INFTY and so
+ * cannot overflow; every result is clamped at -INFTY, as in the scalar
+ * code, and the results are the same cell for cell. */
+static inline __m128i vmax(__m128i a, __m128i b)
+{
+  __m128i gt = _mm_cmpgt_epi32(a, b);
+  return _mm_or_si128(_mm_and_si128(gt, a), _mm_andnot_si128(gt, b));
+}
+static inline __m128i vsel(__m128i mask, __m128i a, __m128i b) /* mask ? a : b */
+{
+  return _mm_or_si128(_mm_and_si128(mask, a), _mm_andnot_si128(mask, b));
+}
+#define LD(p)     _mm_loadu_si128((const __m128i *) (p))
+#define ST(p, v)  _mm_storeu_si128((__m128i *) (p), (v))
+#define ADD(a, b) _mm_add_epi32((a), (b))
+
+static void
+env_fwd_row_sse(CP9_t *cp9, const CP9ENV_TSC *T, ESL_DSQ x, const CP9ENV_ROW *prv, CP9ENV_ROW *cur)
+{
+  int const *msc = cp9->msc[x];
+  int const *isc = cp9->isc[x];
+  int  M = cp9->M;
+  int  k, c, j, sc;
+  __m128i neg  = _mm_set1_epi32(CP9ENV_NEG);
+  __m128i pm0  = _mm_set1_epi32(prv->m[0]);
+  __m128i self = _mm_set1_epi32(cp9->el_selfsc);
+  __m128i v, w;
+
+  cur->m[0] = cur->d[0] = cur->el[0] = CP9ENV_NEG;
+  cur->i[0] = cl(cl(max3(prv->m[0] + T->tMI[0], prv->i[0] + T->tII[0], prv->d[0] + T->tDI[0])) + isc[0]);
+  /* match and insert, k = 1..M */
+  for(k = 1; k + 3 <= M; k += 4) {
+    v = vmax(vmax(ADD(LD(prv->m + k-1), LD(T->tMM + k-1)), ADD(LD(prv->i + k-1), LD(T->tIM + k-1))),
+             vmax(ADD(LD(prv->d + k-1), LD(T->tDM + k-1)), ADD(pm0,              LD(T->tBM + k))));
+    ST(cur->m + k, vmax(ADD(vmax(v, neg), LD(msc + k)), neg));
+    w = vmax(vmax(ADD(LD(prv->m + k), LD(T->tMI + k)), ADD(LD(prv->i + k), LD(T->tII + k))), ADD(LD(prv->d + k), LD(T->tDI + k)));
+    ST(cur->i + k, vmax(ADD(vmax(w, neg), LD(isc + k)), neg));
+  }
+  for(; k <= M; k++) {
+    cur->m[k] = cl(cl(max2(max3(prv->m[k-1] + T->tMM[k-1], prv->i[k-1] + T->tIM[k-1], prv->d[k-1] + T->tDM[k-1]),
+                           prv->m[0] + T->tBM[k])) + msc[k]);
+    cur->i[k] = cl(cl(max3(prv->m[k] + T->tMI[k], prv->i[k] + T->tII[k], prv->d[k] + T->tDI[k])) + isc[k]);
+  }
+  /* EL_k' -> M_k (sparse): cl(cl(max(a,b))+e) = max(cl(cl(a)+e), cl(cl(b)+e)) */
+  for(j = 0; j < T->nelinto; j++) {
+    k  = T->elinto[j];
+    sc = CP9ENV_NEG;
+    for(c = 0; c < cp9->el_from_ct[k]; c++) sc = max2(sc, prv->el[cp9->el_from_idx[k][c]]);
+    cur->m[k] = max2(cur->m[k], cl(cl(sc) + msc[k]));
+  }
+  /* delete, k = 1..M: the M/I terms vectorized into d[], then the D->D chain */
+  for(k = 1; k + 3 <= M; k += 4)
+    ST(cur->d + k, vmax(ADD(LD(cur->m + k-1), LD(T->tMD + k-1)), ADD(LD(cur->i + k-1), LD(T->tID + k-1))));
+  for(; k <= M; k++) cur->d[k] = max2(cur->m[k-1] + T->tMD[k-1], cur->i[k-1] + T->tID[k-1]);
+  for(k = 1; k <= M; k++) cur->d[k] = cl(max2(cur->d[k], cur->d[k-1] + T->tDD[k-1]));
+  /* EL, k = 1..M */
+  for(k = 1; k + 3 <= M; k += 4)
+    ST(cur->el + k, vsel(LD(T->elmask + k), vmax(vmax(ADD(LD(cur->m + k), LD(T->tMEL + k)), ADD(LD(prv->el + k), self)), neg), neg));
+  for(; k <= M; k++)
+    cur->el[k] = T->elmask[k] ? cl(max2(cur->m[k] + T->tMEL[k], prv->el[k] + cp9->el_selfsc)) : CP9ENV_NEG;
+}
+
+static void
+env_bck_row_sse(CP9_t *cp9, const CP9ENV_TSC *T, ESL_DSQ x, const CP9ENV_ROW *prv, CP9ENV_ROW *cur)
+{
+  int const *msc = cp9->msc[x];
+  int const *isc = cp9->isc[x];
+  int  M  = cp9->M;
+  int  el = (cp9->flags & CPLAN9_EL) ? TRUE : FALSE;
+  int  k, c, sc;
+  __m128i neg  = _mm_set1_epi32(CP9ENV_NEG);
+  __m128i self = _mm_set1_epi32(cp9->el_selfsc);
+  __m128i v, w, bm;
+
+  /* EL: own self loop (vector, masked), then EL_k -> M_k' links (sparse) */
+  cur->el[0] = CP9ENV_NEG;
+  for(k = 1; k + 3 <= M; k += 4)
+    ST(cur->el + k, vsel(LD(T->elmask + k), vmax(ADD(LD(prv->el + k), self), neg), neg));
+  for(; k <= M; k++) cur->el[k] = T->elmask[k] ? cl(prv->el[k] + cp9->el_selfsc) : CP9ENV_NEG;
+  if(el) {
+    for(k = M; k >= 1; k--)
+      for(c = 0; c < cp9->el_from_ct[k]; c++)
+        cur->el[cp9->el_from_idx[k][c]] = max2(cur->el[cp9->el_from_idx[k][c]], prv->m[k]);
+  }
+  /* delete, k = M..1: the M/I terms vectorized into d[], then the D->D chain right to left */
+  cur->d[M] = cl(prv->i[M] + T->tDI[M]);
+  for(k = 1; k + 3 <= M-1; k += 4)
+    ST(cur->d + k, vmax(ADD(LD(prv->m + k+1), LD(T->tDM + k)), ADD(LD(prv->i + k), LD(T->tDI + k))));
+  for(; k <= M-1; k++) cur->d[k] = max2(prv->m[k+1] + T->tDM[k], prv->i[k] + T->tDI[k]);
+  for(k = M-1; k >= 1; k--) cur->d[k] = cl(max2(cur->d[k], cur->d[k+1] + T->tDD[k]));
+  cur->d[0] = CP9ENV_NEG;
+
+  /* match and insert of node M */
+  sc = prv->i[M] + T->tMI[M];
+  if(T->elmask[M]) sc = max2(sc, cur->el[M] + T->tMEL[M]);
+  cur->m[M] = cl(cl(sc) + msc[M]);
+  cur->i[M] = cl(cl(prv->i[M] + T->tII[M]) + isc[M]);
+  /* match, k = 1..M-1 */
+  for(k = 1; k + 3 <= M-1; k += 4) {
+    v  = vmax(vmax(ADD(LD(prv->m + k+1), LD(T->tMM + k)), ADD(LD(prv->i + k), LD(T->tMI + k))), ADD(LD(cur->d + k+1), LD(T->tMD + k)));
+    bm = LD(T->elmask + k);
+    v  = vmax(v, vsel(bm, ADD(LD(cur->el + k), LD(T->tMEL + k)), neg));
+    ST(cur->m + k, vmax(ADD(vmax(v, neg), LD(msc + k)), neg));
+  }
+  for(; k <= M-1; k++) {
+    sc = max3(prv->m[k+1] + T->tMM[k], prv->i[k] + T->tMI[k], cur->d[k+1] + T->tMD[k]);
+    if(T->elmask[k]) sc = max2(sc, cur->el[k] + T->tMEL[k]);
+    cur->m[k] = cl(cl(sc) + msc[k]);
+  }
+  /* insert, k = 0..M-1 */
+  for(k = 0; k + 3 <= M-1; k += 4) {
+    w = vmax(vmax(ADD(LD(prv->m + k+1), LD(T->tIM + k)), ADD(LD(prv->i + k), LD(T->tII + k))), ADD(LD(cur->d + k+1), LD(T->tID + k)));
+    ST(cur->i + k, vmax(ADD(vmax(w, neg), LD(isc + k)), neg));
+  }
+  for(; k <= M-1; k++)
+    cur->i[k] = cl(cl(max3(prv->m[k+1] + T->tIM[k], prv->i[k] + T->tII[k], cur->d[k+1] + T->tID[k])) + isc[k]);
+  /* B: max over k of M_k (begin), I_0, D_1 */
+  v = neg;
+  for(k = 1; k + 3 <= M; k += 4) v = vmax(v, ADD(LD(prv->m + k), LD(T->tBM + k)));
+  {
+    int t[4];
+    ST(t, v);
+    sc = max2(max2(t[0], t[1]), max2(t[2], t[3]));
+  }
+  for(; k <= M; k++) sc = max2(sc, prv->m[k] + T->tBM[k]);
+  sc = max3(sc, prv->i[0] + T->tMI[0], cur->d[1] + T->tMD[0]);
+  cur->m[0] = cl(sc);
+}
+
+/* env_through_row() for rows i >= 1. */
+static int
+env_through_row_sse(CP9_t *cp9, ESL_DSQ *dsq, int i, int delta, const CP9ENV_ROW *F, const CP9ENV_ROW *B,
+                    int *thr, int *ret_lo, int *ret_hi, int *ret_best, int *ret_rmax)
+{
+  const int IMP = CP9ENV_NEG / 2;
+  int  M = cp9->M;
+  int  x = dsq[i];
+  int const *msc = cp9->msc[x];
+  int const *isc = cp9->isc[x];
+  int  rmax, lo = -1, hi = -1, best = -1;
+  int  k, k0, t, tt[4];
+  __m128i imp = _mm_set1_epi32(IMP);
+  __m128i neg = _mm_set1_epi32(CP9ENV_NEG);
+  __m128i vm  = neg, f, b, ok, v;
+
+  /* k = 0: I_0 only */
+  t = CP9ENV_NEG;
+  if(F->i[0] > IMP && B->i[0] > IMP) t = F->i[0] + B->i[0] - isc[0];
+  thr[0] = t;
+  for(k = 1; k + 3 <= M; k += 4) {
+    f  = LD(F->m + k); b = LD(B->m + k);
+    ok = _mm_and_si128(_mm_cmpgt_epi32(f, imp), _mm_cmpgt_epi32(b, imp));
+    v  = vsel(ok, _mm_sub_epi32(ADD(f, b), LD(msc + k)), neg);
+    f  = LD(F->i + k); b = LD(B->i + k);
+    ok = _mm_and_si128(_mm_cmpgt_epi32(f, imp), _mm_cmpgt_epi32(b, imp));
+    v  = vmax(v, vsel(ok, _mm_sub_epi32(ADD(f, b), LD(isc + k)), neg));
+    f  = LD(F->d + k); b = LD(B->d + k);
+    ok = _mm_and_si128(_mm_cmpgt_epi32(f, imp), _mm_cmpgt_epi32(b, imp));
+    v  = vmax(v, vsel(ok, ADD(f, b), neg));
+    f  = LD(F->el + k); b = LD(B->el + k);
+    ok = _mm_and_si128(_mm_cmpgt_epi32(f, imp), _mm_cmpgt_epi32(b, imp));
+    v  = vmax(v, vsel(ok, ADD(f, b), neg));
+    ST(thr + k, v);
+    vm = vmax(vm, v);
+  }
+  k0 = k;
+  for(; k <= M; k++) {
+    t = CP9ENV_NEG;
+    if(F->m[k]  > IMP && B->m[k]  > IMP) t = F->m[k] + B->m[k] - msc[k];
+    if(F->i[k]  > IMP && B->i[k]  > IMP) t = max2(t, F->i[k] + B->i[k] - isc[k]);
+    if(F->d[k]  > IMP && B->d[k]  > IMP) t = max2(t, F->d[k]  + B->d[k]);
+    if(F->el[k] > IMP && B->el[k] > IMP) t = max2(t, F->el[k] + B->el[k]);
+    thr[k] = t;
+  }
+  ST(tt, vm);
+  rmax = max2(max2(tt[0], tt[1]), max2(tt[2], tt[3]));
+  rmax = max2(rmax, thr[0]);
+  for(k = k0; k <= M; k++) rmax = max2(rmax, thr[k]);
+  if(rmax <= IMP) return eslEINCONCEIVABLE;
+  /* thr[k] >= rmax - delta implies thr[k] > IMP, since rmax - delta > IMP for any real score */
+  t = (rmax - delta > IMP) ? rmax - delta : IMP + 1;
+  for(k = 0;  k <= M; k++) if(thr[k] >= t) { lo = k; break; }
+  for(k = M;  k >= 0; k--) if(thr[k] >= t) { hi = k; break; }
+  for(k = lo; k <= hi; k++) if(thr[k] == rmax) { best = k; break; }
+  *ret_lo = lo; *ret_hi = hi; *ret_best = best; *ret_rmax = rmax;
+  return eslOK;
+}
+#undef LD
+#undef ST
+#undef ADD
+#endif /*eslENABLE_SSE*/
+
+/* Row functions as compiled and selected (env_simd). */
+static void
+env_fwd(CP9_t *cp9, const CP9ENV_TSC *T, ESL_DSQ x, const CP9ENV_ROW *prv, CP9ENV_ROW *cur)
+{
+#ifdef eslENABLE_SSE
+  if(env_simd) { env_fwd_row_sse(cp9, T, x, prv, cur); return; }
+#endif
+  env_fwd_row(cp9, T, x, prv, cur);
+}
+static void
+env_bck(CP9_t *cp9, const CP9ENV_TSC *T, ESL_DSQ x, const CP9ENV_ROW *prv, CP9ENV_ROW *cur)
+{
+#ifdef eslENABLE_SSE
+  if(env_simd) { env_bck_row_sse(cp9, T, x, prv, cur); return; }
+#endif
+  env_bck_row(cp9, T, x, prv, cur);
+}
+static int
+env_through(CP9_t *cp9, ESL_DSQ *dsq, int i, int delta, const CP9ENV_ROW *F, const CP9ENV_ROW *B,
+            int *thr, int *ret_lo, int *ret_hi, int *ret_best, int *ret_rmax)
+{
+#ifdef eslENABLE_SSE
+  if(env_simd && i > 0) return env_through_row_sse(cp9, dsq, i, delta, F, B, thr, ret_lo, ret_hi, ret_best, ret_rmax);
+#endif
+  return env_through_row(cp9, dsq, i, delta, F, B, thr, ret_lo, ret_hi, ret_best, ret_rmax);
+}
+
 /* Function:  cp9_EnvelopeMbNeeded()
  * Incept:    EPN, Thu Nov 26 2026 (w/Claude)
  *
@@ -392,15 +639,16 @@ cp9_Seq2Envelope(CP9_t *cp9, char *errbuf, ESL_DSQ *dsq, int L, int delta, float
     for(r = 1; r <= L; r++) {
       env_row_set(&f0, fmem + (int64_t) (r-1) * 4 * W, W);
       env_row_set(&f1, fmem + (int64_t) r     * 4 * W, W);
-      vsc = env_fwd_row(cp9, T, dsq[r], &f0, &f1);
+      env_fwd(cp9, T, dsq[r], &f0, &f1);
     }
+    vsc = env_end_score(cp9, T, &f1);
     bp = &b0; bc = &b1;
     for(r = L; r >= 0; r--) {
       if     (r == L) env_bck_rowL(cp9, T, dsq[L], bc);
-      else if(r > 0)  env_bck_row (cp9, T, dsq[r], bp, bc);
+      else if(r > 0)  env_bck     (cp9, T, dsq[r], bp, bc);
       else            env_bck_row0(cp9, T, bp, bc);
       env_row_set(&frow, fmem + (int64_t) r * 4 * W, W);
-      if((status = env_through_row(cp9, dsq, r, delta, &frow, bc, thr, &lo, &hi, &best, &rmax)) != eslOK)
+      if((status = env_through(cp9, dsq, r, delta, &frow, bc, thr, &lo, &hi, &best, &rmax)) != eslOK)
         ESL_XFAIL(status, errbuf, "cp9_Seq2Envelope(): no possible cell in row %d", r);
       kmin[r] = lo; kmax[r] = hi; i2k[r] = best; ncells += hi - lo + 1;
       if(r > 0 && abs(rmax - vsc) > dev) dev = abs(rmax - vsc);
@@ -417,7 +665,8 @@ cp9_Seq2Envelope(CP9_t *cp9, char *errbuf, ESL_DSQ *dsq, int L, int delta, float
     env_fwd_row0(cp9, T, fp);
     env_row_set(&frow, cpmem, W); env_row_copy(&frow, fp, M);
     for(r = 1; r <= L; r++) {
-      vsc = env_fwd_row(cp9, T, dsq[r], fp, fc);
+      env_fwd(cp9, T, dsq[r], fp, fc);
+      if(r == L) vsc = env_end_score(cp9, T, fc);
       if(r % R == 0) { env_row_set(&frow, cpmem + (int64_t) (r/R) * 4 * W, W); env_row_copy(&frow, fc, M); }
       tmp = fp; fp = fc; fc = tmp;
     }
@@ -432,14 +681,14 @@ cp9_Seq2Envelope(CP9_t *cp9, char *errbuf, ESL_DSQ *dsq, int L, int delta, float
       for(r = s+1; r <= e; r++) {
         env_row_set(&f0, fmem + (int64_t) (r-1-s) * 4 * W, W);
         env_row_set(&f1, fmem + (int64_t) (r-s)   * 4 * W, W);
-        env_fwd_row(cp9, T, dsq[r], &f0, &f1);
+        env_fwd(cp9, T, dsq[r], &f0, &f1);
       }
       for(r = e; r >= s; r--) {
         if     (r == L) env_bck_rowL(cp9, T, dsq[L], bc);
-        else if(r > 0)  env_bck_row (cp9, T, dsq[r], bp, bc);
+        else if(r > 0)  env_bck     (cp9, T, dsq[r], bp, bc);
         else            env_bck_row0(cp9, T, bp, bc);
         env_row_set(&frow, fmem + (int64_t) (r-s) * 4 * W, W);
-        if((status = env_through_row(cp9, dsq, r, delta, &frow, bc, thr, &lo, &hi, &best, &rmax)) != eslOK)
+        if((status = env_through(cp9, dsq, r, delta, &frow, bc, thr, &lo, &hi, &best, &rmax)) != eslOK)
           ESL_XFAIL(status, errbuf, "cp9_Seq2Envelope(): no possible cell in row %d", r);
         kmin[r] = lo; kmax[r] = hi; i2k[r] = best; ncells += hi - lo + 1;
         if(r > 0 && abs(rmax - vsc) > dev) dev = abs(rmax - vsc);
@@ -639,6 +888,37 @@ utest_reference(ESL_RANDOMNESS *rng, CM_t *cm, CP9_t *cp9, char *cp9name, int do
   if(be_verbose) printf("utest_reference %-5s frag=%d: %d targets identical to the full-matrix reference\n", cp9name, do_frag, N);
 }
 
+/* SSE vs scalar: the same envelope, row for row, stored and checkpointed. */
+static void
+utest_simd(ESL_RANDOMNESS *rng, CM_t *cm, CP9_t *cp9, char *cp9name, int do_frag, int N, int be_verbose)
+{
+#ifdef eslENABLE_SSE
+  char     errbuf[eslERRBUFSIZE];
+  int      n, L, i, ck, nc, nc2, vsc, vsc2, dev, dev2, nrows = 0;
+  int     *i2k, *kmin, *kmax, *i2k2, *kmin2, *kmax2;
+  ESL_DSQ *dsq;
+
+  for(n = 0; n < N; n++) {
+    dsq = sample_target(rng, cm, do_frag, &L);
+    for(ck = 0; ck <= 1; ck++) {
+      env_simd = FALSE;
+      if(cp9_Seq2Envelope(cp9, errbuf, dsq, L, 20000, 0., ck, &i2k,  &kmin,  &kmax,  &nc,  NULL, &vsc,  &dev)  != eslOK) esl_fatal("%s: %s", cp9name, errbuf);
+      env_simd = TRUE;
+      if(cp9_Seq2Envelope(cp9, errbuf, dsq, L, 20000, 0., ck, &i2k2, &kmin2, &kmax2, &nc2, NULL, &vsc2, &dev2) != eslOK) esl_fatal("%s: %s", cp9name, errbuf);
+      if(vsc != vsc2 || dev != dev2 || nc != nc2) esl_fatal("%s: SSE vs scalar differ (L=%d, ckpt %d): vsc %d %d, cells %d %d", cp9name, L, ck, vsc, vsc2, nc, nc2);
+      for(i = 0; i <= L; i++)
+        if(kmin[i] != kmin2[i] || kmax[i] != kmax2[i] || i2k[i] != i2k2[i]) esl_fatal("%s: SSE vs scalar envelope differ at row %d (L=%d)", cp9name, i, L);
+      free(i2k); free(kmin); free(kmax); free(i2k2); free(kmin2); free(kmax2);
+    }
+    nrows += L+1;
+    free(dsq);
+  }
+  if(be_verbose) printf("utest_simd %-5s frag=%d: %d targets, %d rows, SSE = scalar\n", cp9name, do_frag, N, nrows);
+#else
+  if(be_verbose) printf("utest_simd %-5s: skipped (no SSE)\n", cp9name);
+#endif
+}
+
 static ESL_OPTIONS options[] = {
   /* name           type      default  env  range toggles reqs incomp  help                       docgroup*/
   { "-h",        eslARG_NONE,    FALSE, NULL, NULL,  NULL,  NULL, NULL, "show brief help and exit",             0 },
@@ -676,6 +956,14 @@ main(int argc, char **argv)
   utest_viterbi  (rng, cm, cm->Tcp9, "Tcp9", TRUE,  N, v);
   utest_viterbi  (rng, cm, cm->Lcp9, "Lcp9", TRUE,  N, v);
   utest_viterbi  (rng, cm, cm->Rcp9, "Rcp9", TRUE,  N, v);
+  utest_simd     (rng, cm, cm->cp9,  "cp9",  FALSE, N, v);
+  utest_simd     (rng, cm, cm->Tcp9, "Tcp9", TRUE,  N, v);
+  utest_simd     (rng, cm, cm->Lcp9, "Lcp9", TRUE,  N, v);
+  utest_simd     (rng, cm, cm->Rcp9, "Rcp9", TRUE,  N, v);
+  env_simd = FALSE; /* the tests above and below run the scalar code; utest_simd() compares */
+  utest_viterbi  (rng, cm, cm->cp9,  "cp9",  FALSE, N, v);
+  utest_viterbi  (rng, cm, cm->Tcp9, "Tcp9", TRUE,  N, v);
+  env_simd = TRUE;
   utest_reference(rng, cm, cm->cp9,  "cp9",  FALSE, N, v);
   utest_reference(rng, cm, cm->Tcp9, "Tcp9", TRUE,  N, v);
 
