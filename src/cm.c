@@ -135,6 +135,9 @@ CreateCMShell(void)
   cm->p7_kmerchain_fallback_ibv = FALSE; /* default: use native CP9 banding as the kmer-gate chain=NONE fallback (set by --p7kmerchain-fbibv, brief 26_0430-260) */
   cm->p7_use_ibv       = FALSE;          /* default: no F+B direct-band (set by --p7ibv, brief 26_0430-120) */
   cm->p7_ibv_delta     = 3000;           /* default IBV Delta = 3000 milli-bits = 3 bits */
+  cm->p7_use_cp9env    = FALSE;          /* default: no CP9 envelope (set by --p7cp9env, brief 26_0821-219) */
+  cm->p7_cp9env_delta  = CM_CP9ENV_DELTA;  /* CP9 envelope margin, milli-bits */
+  cm->p7_cp9env_taucap = CM_CP9ENV_TAUCAP; /* CP9 envelope path: soft cap on the tau ratchet */
   cm->p7_ibv_mem       = FALSE;          /* default: flat IBV; D&C deriver enabled by --p7ibv-mem (brief 26_0430-124) */
   cm->p7_ibv_base_slab = 0;              /* 0 = auto: D&C picks slab to cap base-case memory (brief 26_0430-124) */
   cm->p7_ibv_mode      = P7IBV_MODE_DELTA;/* default: posterior-mass Delta cloud (brief 26_0430-140, --p7ibv-mode) */
@@ -3318,6 +3321,9 @@ cm_Clone(CM_t *cm, char *errbuf, CM_t **ret_cm)
   new->p7_kmerchain_fallback_ibv = cm->p7_kmerchain_fallback_ibv;
   new->p7_use_ibv       = cm->p7_use_ibv;
   new->p7_ibv_delta     = cm->p7_ibv_delta;
+  new->p7_use_cp9env    = cm->p7_use_cp9env;
+  new->p7_cp9env_delta  = cm->p7_cp9env_delta;
+  new->p7_cp9env_taucap = cm->p7_cp9env_taucap;
   new->p7_ibv_mem       = cm->p7_ibv_mem;
   new->p7_ibv_base_slab = cm->p7_ibv_base_slab;
   new->p7_ibv_mode      = cm->p7_ibv_mode;

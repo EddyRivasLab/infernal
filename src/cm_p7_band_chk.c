@@ -1160,6 +1160,7 @@ cp9_chk_noparse_check(char *errbuf, const char *where, int L, int M,
 static const char *
 cp9_chk_band_deriver_name(CM_t *cm)
 {
+  if(cm->p7_use_cp9env)    return "--p7cp9env";    /* brief 26_0821-219 */
   if(cm->p7_use_kmerchain) return "--p7kmerchain";
   if(cm->p7_use_ibv)       return "--p7ibv";
   return "default p7 Viterbi-trace";
@@ -1931,13 +1932,22 @@ cp9_FBMatrices2BandsP7BF_chk(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *dsq, C
  * Returns eslOK with bands fitting size_limit, or eslERANGE if even the
  * all-capped final step still exceeds it (byte-identical terminal behavior to
  * the old loop). *ret_nbump = selected step index (0 = no bump).
+ *
+ * <rp> (brief 26_0821-219): the CP9-envelope band builder's ratchet policy
+ * (see P7B_RATCHET), or NULL. With a policy the ratchet runs even under
+ * CM_ALIGN_MXESC_FIXEDTAU, sizes the EL deck banded
+ * (cm_[Tr]AlignSizeNeededHBELBanded(), the --mxsize tier selector's
+ * estimate), and with rp->taucap > 0 stops at the cap step when tier (b)
+ * fits its bands: eslERANGE with rp->capkept TRUE and cp9b holding the cap
+ * step. Otherwise it continues past the cap, as without a cap. Search
+ * (doing_search) never uses a policy.
  */
 int
 cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *dsq, int L,
                                    int *kmin, int *kmax, int i0, int j0, int pass_idx,
                                    float size_limit, int doing_search, int do_sample, int do_post,
                                    double maxtau, int do_pnmono, int do_pnmono_print,
-                                   int *ret_nbump, float *ret_Mb)
+                                   P7B_RATCHET *rp, int *ret_nbump, float *ret_Mb)
 {
   int status;
   CP9Bands_t *cp9b = cm->cp9b;
@@ -1949,6 +1959,12 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
   double *tau_grid = NULL, *t1_grid = NULL, *t2_grid = NULL, *p_thresh = NULL;
   int **pnmm = NULL, **pnxm = NULL, **pnmi = NULL, **pnxi = NULL, **pnmd = NULL, **pnxd = NULL;
   double **pocc = NULL;
+  int    elb   = (rp != NULL && ! doing_search) ? TRUE : FALSE;          /* brief 26_0821-219: EL deck sized banded */
+  double cap   = (elb && rp->taucap > 0.) ? rp->taucap : -1.;          /* brief 26_0821-219: soft cap on tau, or none */
+  int    s_cap = -1;                                                    /* last grid slot with tau <= cap */
+  int    tb_fits;
+
+  if(rp != NULL) { rp->capkept = FALSE; rp->nbump = 0; }
 
   /* ---- Phase 1: step 0 (current tau/thresh1/thresh2). ---- */
   if((status = cp9_FBMatrices2BandsP7BF_chk(cm, errbuf, cp9, dsq, cp9b, kmin, kmax, L, i0, j0,
@@ -1964,6 +1980,11 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
     if(do_trunc) { if((status = cm_tr_hb_mx_SizeNeeded(cm, errbuf, cp9b, j0-i0+1, NULL, NULL, NULL, NULL, &hbmx_Mb)) != eslOK) return status; }
     else         { if((status = cm_hb_mx_SizeNeeded   (cm, errbuf, cp9b, j0-i0+1, NULL, &hbmx_Mb)) != eslOK) return status; }
   }
+  else if(elb) { /* brief 26_0821-219: the EL deck banded, as the tier selector sizes it */
+    if(do_trunc) status = cm_TrAlignSizeNeededHBELBanded(cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
+    else         status = cm_AlignSizeNeededHBELBanded  (cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
+    if(status != eslOK && status != eslERANGE) return status;
+  }
   else {
     if(do_trunc) status = cm_TrAlignSizeNeededHB(cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
     else         status = cm_AlignSizeNeededHB  (cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
@@ -1978,7 +1999,7 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
    * keeps valid-but-wide bands and lets mxesc per-seq engine escalation (tier b/c)
    * carry the memory instead of band-tightening. Byte-identical to the pre-271
    * ratchet when the flag is unset (the default). */
-  if(cm->align_opts & CM_ALIGN_MXESC_FIXEDTAU) {
+  if(rp == NULL && (cm->align_opts & CM_ALIGN_MXESC_FIXEDTAU)) { /* a ratchet policy always ratchets (brief 26_0821-219) */
     if(ret_Mb != NULL) *ret_Mb = hbmx_Mb;
     return eslERANGE;
   }
@@ -2002,6 +2023,20 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
       if(NS >= cap) ESL_XFAIL(eslEINCONCEIVABLE, errbuf, "cp9_IterateSeq2BandsP7BF_chk_multi: ratchet grid overflow (NS=%d).", NS);
       tau_grid[NS] = tau; t1_grid[NS] = th1; t2_grid[NS] = th2;
       NS++;
+    }
+  }
+  /* brief 26_0821-219 soft cap: find the cap step. If no grid slot is under
+   * the cap but step 0 is, step 0 is the cap step; cp9b still holds it (the
+   * grid build above does not touch cp9b), so its tier (b) test is here. */
+  if(cap > 0.) {
+    for(s = 0; s < NS; s++) if(tau_grid[s] <= cap) s_cap = s;
+    if(s_cap < 0 && cm->tau <= cap) {
+      if((status = cm_mxesc_TierBFits(cm, errbuf, j0-i0+1, rp->do_trunc, rp->est_trmode, size_limit, NULL, NULL, &tb_fits)) != eslOK) goto DONE;
+      if(tb_fits) {
+        rp->capkept = TRUE;
+        if(ret_Mb != NULL) *ret_Mb = hbmx_Mb;
+        status = eslERANGE; goto DONE;
+      }
     }
   }
   if(NS == 0) { /* step 0 was already all-capped: old loop would break -> eslERANGE */
@@ -2061,18 +2096,28 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
       if(do_trunc) { if((status = cm_tr_hb_mx_SizeNeeded(cm, errbuf, cp9b, j0-i0+1, NULL, NULL, NULL, NULL, &hbmx_Mb)) != eslOK) goto DONE; }
       else         { if((status = cm_hb_mx_SizeNeeded   (cm, errbuf, cp9b, j0-i0+1, NULL, &hbmx_Mb)) != eslOK) goto DONE; }
     }
+    else if(elb) { /* brief 26_0821-219, as at step 0 */
+      if(do_trunc) status = cm_TrAlignSizeNeededHBELBanded(cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
+      else         status = cm_AlignSizeNeededHBELBanded  (cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
+      if(status != eslOK && status != eslERANGE) goto DONE;
+    }
     else {
       if(do_trunc) status = cm_TrAlignSizeNeededHB(cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
       else         status = cm_AlignSizeNeededHB  (cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
       if(status != eslOK && status != eslERANGE) goto DONE;
     }
     if(ret_nbump != NULL) *ret_nbump = s + 1; /* grid slot s == ratchet step s+1 */
+    if(rp != NULL) rp->nbump = s + 1;
     if(hbmx_Mb < size_limit) break; /* first fit; cp9b now holds this step */
+    if(s == s_cap) { /* brief 26_0821-219 soft cap: nothing up to the cap fits tier (a) */
+      if((status = cm_mxesc_TierBFits(cm, errbuf, j0-i0+1, rp->do_trunc, rp->est_trmode, size_limit, NULL, NULL, &tb_fits)) != eslOK) goto DONE;
+      if(tb_fits) { rp->capkept = TRUE; break; } /* cp9b holds the cap step */
+    }
   }
   /* If no step fit, cp9b holds the final all-capped step (s == NS-1). */
 
   if(ret_Mb != NULL) *ret_Mb = hbmx_Mb;
-  status = (hbmx_Mb > size_limit) ? eslERANGE : eslOK;
+  status = (hbmx_Mb > size_limit || (rp != NULL && rp->capkept)) ? eslERANGE : eslOK;
 
  ERROR:  /* ESL_ALLOC failures land here; fall through to the same guarded cleanup. */
  DONE:
