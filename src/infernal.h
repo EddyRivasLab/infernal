@@ -835,6 +835,8 @@ typedef struct cp9bands_s {
 
   float thresh1;              /* probability threshold for sp1, ep1 (typically 0.01), 'maybe used' */
   float thresh2;              /* probability threshold for sp2, ep2 (typically 0.98), 'likely used' */
+  int   aln_unscaled;         /* TRUE: alignment compares with thresh1, thresh2 as they are, not rescaled
+                               * (cp9_AlignThresh2()); set by the band tightening's second grid */
 
   int Rmarg_imin;             /* for Right marginal alignments, minimum target sequence position that can align to CM as i */
   int Rmarg_imax;             /* for Right marginal alignments, maximum target sequence position that can align to CM as i */ 
@@ -3998,6 +4000,7 @@ extern CP9Bands_t  *cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf);
 extern void         cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0, int doing_search);
 extern double       cp9_AlignThresh1(double t1);
 extern double       cp9_AlignThresh2(double t2);
+extern double       cp9_AlignThresh2Used(const CP9Bands_t *cp9b);
 extern void         cp9_PredictStartAndEndPositionsP7B(CP9_MX *pmx, CP9Bands_t *cp9b, int *kmin, int *kmax, int i0, int j0);
 extern int          cp9_MarginalCandidatesFromStartEndPositions(CM_t *cm, CP9Bands_t *cp9b, int pass_idx, char *errbuf);
 extern void         ij2d_bands(CM_t *cm, CP9Bands_t *cp9b, int do_trunc, int debug_level);

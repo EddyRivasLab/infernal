@@ -79,6 +79,7 @@ AllocCP9Bands(int cm_M, int hmm_M)
   cp9bands->sp1 = cp9bands->sp2 = cp9bands->ep1 = cp9bands->ep2 = -1;
   cp9bands->thresh1          = DEFAULT_CP9BANDS_THRESH1;    /* 0.01 */
   cp9bands->thresh2          = DEFAULT_CP9BANDS_THRESH2;    /* 0.98 */
+  cp9bands->aln_unscaled     = FALSE;
   cp9bands->Rmarg_imin = cp9bands->Lmarg_jmin = -1;
   cp9bands->Rmarg_imax = cp9bands->Lmarg_jmax = -2;
   cp9bands->hmm_sc     = -eslINFINITY;
@@ -560,6 +561,14 @@ hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9Bands_t *cp9b,
  *            Upon returning cm->tau, cm->cp9b->tau, cm->cp9b->thresh1
  *            and cm->cp9b->thresh2 may have been changed.
  *
+ *            For a truncated alignment sized with the banded EL estimate
+ *            (cp9_[Checkpt]IterateSeq2BandsELBanded()), if the matrix
+ *            is still too big when tau, thresh1 and thresh2 have all
+ *            reached their limits, the tightening is repeated once from
+ *            the starting values with cm->cp9b->aln_unscaled set, so the
+ *            start/end predictor uses thresh2 as it is rather than
+ *            rescaled (cp9_AlignThresh2Used()).
+ *
  * Args       cm           - the CM
  *            errbuf       - for error messages
  *            dsq          - sequence we're aligning
@@ -600,6 +609,13 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
   double  tau_prev  = cm->tau; /* cm->tau of the previous iteration */
   float   need_tau_before = 0.; /* hbmx_Mb just before the last increase of tau (0. if none) */
   float   need_tau_after  = 0.; /* hbmx_Mb just after  the last increase of tau */
+  /* brief 26_0821-220: a second grid when the first is exhausted (see below) */
+  int     do_grid2 = (el_banded && do_trunc && do_iterate && (! doing_search) && (! do_checkpt)) ? TRUE : FALSE;
+  double  tau0     = cm->tau;
+  float   thresh1_0 = cm->cp9b->thresh1;
+  float   thresh2_0 = cm->cp9b->thresh2;
+
+  cm->cp9b->aln_unscaled = FALSE;
 
   if(use_ckpt_cp9) {
     /* Checkpointed CP9 F/B, once: HMM bands for every tau this loop can try,
@@ -670,7 +686,28 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
      */
     if(hbmx_Mb <  size_limit)                                 break;
     if(! do_iterate)                                          break;
-    if(tau_at_limit && thresh1_at_limit && thresh2_at_limit)  break;
+    if(tau_at_limit && thresh1_at_limit && thresh2_at_limit) {
+      /* brief 26_0821-220: the grid is exhausted. For alignment, the start/end
+       * predictor rescales thresh2 (cp9_AlignThresh2(), brief 26_0821-218), so
+       * the grid above moves the threshold it uses only from 0.999 to 0.9875,
+       * where it once went to MIN_CP9BANDS_THRESH2 (0.75). On long targets
+       * (rRNA genes in 2-5 Kb of genomic flank on each side) the truncated
+       * start/end windows that threshold allows then keep the bands far over
+       * the limit at maxtau: 48/100 such targets were refused at the default
+       * --mxsize. Run the grid once more from the starting tau and
+       * thresholds, with thresh2 used as it is (cp9b->aln_unscaled), i.e. the
+       * pre-1.2 range 0.98 to 0.75. Only a sequence this function would
+       * otherwise refuse reaches it. */
+      if(do_grid2 && ! cm->cp9b->aln_unscaled) {
+        cm->cp9b->aln_unscaled = TRUE;
+        cm->tau           = tau0;
+        cm->cp9b->thresh1 = thresh1_0;
+        cm->cp9b->thresh2 = thresh2_0;
+        tau_at_limit = thresh1_at_limit = thresh2_at_limit = FALSE;
+        continue;
+      }
+      break;
+    }
     if(! tau_at_limit) {
       cm->tau *= TAU_MULTIPLIER;
       if(cm->tau >= maxtau) { cm->tau = maxtau; tau_at_limit = TRUE; }
@@ -5156,6 +5193,7 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
 
   dest_cp9b->thresh1 = src_cp9b->thresh1;
   dest_cp9b->thresh2 = src_cp9b->thresh2;
+  dest_cp9b->aln_unscaled = src_cp9b->aln_unscaled;
   dest_cp9b->hmm_sc  = src_cp9b->hmm_sc;
 
   dest_cp9b->Rmarg_imin = src_cp9b->Rmarg_imin;
@@ -5230,6 +5268,21 @@ cp9_AlignThresh2(double t2)
   return 1. - (1. - t2) * ((1. - CP9BANDS_ALN_THRESH2) / (1. - DEFAULT_CP9BANDS_THRESH2));
 }
 
+/* Function:  cp9_AlignThresh2Used()
+ * Incept:    EPN, Fri Nov 27 2026 (w/Claude)
+ *
+ * Purpose:   Return the thresh2 the start/end predictor compares node
+ *            occupancies with when aligning with the bands in <cp9b>:
+ *            cp9_AlignThresh2(cp9b->thresh2), or cp9b->thresh2 itself if
+ *            the band tightening's second grid set cp9b->aln_unscaled
+ *            (see iterate_seq2bands_ex()).
+ */
+double
+cp9_AlignThresh2Used(const CP9Bands_t *cp9b)
+{
+  return (cp9b->aln_unscaled) ? cp9b->thresh2 : cp9_AlignThresh2(cp9b->thresh2);
+}
+
 /* Function: cp9_PredictStartAndEndPositions()
  * Date:     EPN, Tue Sep  6 11:43:18 2011
  *
@@ -5280,7 +5333,7 @@ cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0, int doing_sear
   int    k;                               /* counter over nodes of the model */
   double pocc;                            /* occupancy probability */
   double thresh1 = (doing_search) ? cp9b->thresh1 : cp9_AlignThresh1(cp9b->thresh1);
-  double thresh2 = (doing_search) ? cp9b->thresh2 : cp9_AlignThresh2(cp9b->thresh2);
+  double thresh2 = (doing_search) ? cp9b->thresh2 : cp9_AlignThresh2Used(cp9b);
 
   /* Calculate minimum start positions: */
   k = 1;
