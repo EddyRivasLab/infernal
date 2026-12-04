@@ -226,6 +226,33 @@ main(int argc, char **argv)
     cm = NULL;
   }
 
+  int ncov_fail = 0;
+  /* ere predictor coverage. cmbuild writes no E-value parameters for an
+   * entropy-modified CM whose class has no ere cells (brief 26_0823-031),
+   * so embedding new cells lifts that gate. If this check fails, new
+   * cells were embedded: confirm they meet the accuracy criteria for
+   * cmbuild's E-values, then update expect_ere[] below. One clen per
+   * bucket, plus each side of the bucket boundaries. */
+  {
+    static const int clens[]        = { 50, 100, 101, 200, 300, 301, 500, 699, 700, 1000, 1499, 1500, 3000 };
+    static const int expect_ere[2][13] = {
+      /* structured */ { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+      /* 0-bp       */ { 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0 },
+    };
+    int is_noss, k, has;
+    for (is_noss = 0; is_noss <= 1; is_noss++)
+      for (k = 0; k < 13; k++) {
+        if (cm_FastCalibrate_HasEreCells(is_noss, clens[k], &has) != eslOK) { fprintf(stderr, "Error: fastcal models failed to load\n"); return 1; }
+        if (has != expect_ere[is_noss][k]) {
+          printf("FAIL ere coverage: %s clen %d: ere cells %s, expected %s\n",
+                 is_noss ? "0-bp" : "structured", clens[k], has ? "present" : "absent", expect_ere[is_noss][k] ? "present" : "absent");
+          ncov_fail++;
+        }
+      }
+    if (ncov_fail == 0) printf("PASS ere predictor coverage (26 classes)\n");
+    else { printf("ere predictor coverage changed: if the new cells meet the accuracy criteria, update expect_ere[] in %s\n", __FILE__); }
+  }
+
   cm_FastCalibrateCleanup();
   esl_alphabet_Destroy(abc);
   free(rows);
@@ -236,5 +263,5 @@ main(int argc, char **argv)
     fprintf(stderr, "To regenerate expected values after model changes:\n");
     fprintf(stderr, "  python3 <proj>/scripts/gen_expected_tsv.py %s/cm_fast_calibrate_expected.tsv\n", testdir);
   }
-  return nfail > 0 ? 1 : 0;
+  return (nfail > 0 || ncov_fail > 0) ? 1 : 0;
 }

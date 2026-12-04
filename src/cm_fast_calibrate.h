@@ -25,6 +25,19 @@ extern int  cm_FastCalibrate(CM_t *cm);
  */
 extern int  cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int use_onset_tailp);
 
+/* cm_FastCalibrate_HasErePredictor()
+ *   Set *ret_has TRUE if the ere predictor has a lambda cell for any ECM
+ *   mode for cm's topology and clen bucket (today: FALSE only for 0-bp CMs
+ *   with clen > 300). Returns eslOK, or eslFAIL if the models fail to load.
+ */
+extern int  cm_FastCalibrate_HasErePredictor(const CM_t *cm, int *ret_has);
+
+/* cm_FastCalibrate_HasEreCells()
+ *   The same, for a model class: 0-bp (is_noss TRUE) or structured, with
+ *   consensus length clen. Checked by the regression test.
+ */
+extern int  cm_FastCalibrate_HasEreCells(int is_noss, int clen, int *ret_has);
+
 /* cm_LocalMu()
  *   Fixed-lambda mini-simulation for local mu_extrap estimation.
  *   Overwrites cm->expA[EXP_CM_LC/LI]->mu_extrap and ->mu_orig.
@@ -57,8 +70,9 @@ extern int    g_localmu_smallonly;   /* if 1, run cm_LocalMu only for clen < g_s
 extern int    g_localmu_fitlambda;   /* if 1, refit lambda in cm_LocalMu (default); 0 = hold ridge lambda */
 
 /* brief 074: ere-path dispatch flag. 0 = shipped C0 --eent path (default,
- * byte-identical to pre-074); 1 = route cm_FastCalibrate to the ere predictor
- * (set by cmbuild for --ere/--enone builds). */
+ * byte-identical to pre-074); 1 = route cm_FastCalibrate to the ere predictor.
+ * cmbuild sets it per model from cm_IsEntropyModified() of the CM as written,
+ * not from the command line (brief 26_0823-031). */
 extern int    g_fastcal_ere_mode;
 
 /* cm_FastCalibrateCleanup()
