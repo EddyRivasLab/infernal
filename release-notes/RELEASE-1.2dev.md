@@ -166,6 +166,42 @@
    versions keep their parameters. `cmbuild --noh3pri`, which used to
    give this behavior, is still accepted and has no effect.
 
+ * **The plan 9 HMM bands are calculated in floating point, which
+   changes `cmalign` output, mostly toward better alignments.** For
+   models with consensus length (CLEN) up to 4000, the bands that
+   constrain CM alignment (and the final stage of `cmsearch` and
+   `cmscan`) come from posterior probabilities computed by the plan 9
+   HMM's Forward and Backward algorithms. These were computed in scaled
+   integers, whose rounding made the Forward and Backward totals
+   disagree by up to a few hundredths of a bit, so the posterior
+   probabilities drifted along the model, and the estimated
+   probability that a consensus position is used could exceed 1. They
+   are now computed in floating point, and each sequence position's
+   posterior probabilities are normalized to sum to 1. Three places
+   where the Backward algorithm did not sum the same parses as the
+   Forward algorithm are also fixed (two of them only in search).
+   - In truncated alignment (the default), these probabilities decide
+     which consensus positions are "likely used" by the alignment, and
+     so which truncated alignment modes each part of the model may
+     use. A position now counts as likely used if its probability
+     exceeds 0.999 (it was 0.98), a value tuned on held-out rRNA
+     sequences with the more accurate probabilities.
+   - On a benchmark of 718 Rfam families (6,642 sequence and mode
+     combinations, local and glocal), the fraction of sequences aligned
+     at the score of the unbanded optimal alignment rose from 86.2% to
+     92.5%; 37 scores rose by more than 1 bit and none fell by more
+     than 0.01 bit. On 2,190 held-out rRNA and other sequences of CLEN
+     1000 to 4000, 600 scores changed, 42 rose by more than 1 bit and
+     one fell by 1.07 bits. For models with CLEN above 4000, whose bands
+     come from k-mer matches, only the 0.999 threshold applies, and few
+     alignments change, by small amounts.
+   - `cmsearch` and `cmscan` keep their thresholds. On a benchmark of
+     723 families searched against about 100 Mb, they found the same
+     true and false hits; some hit scores changed, almost all by less
+     than 1 bit.
+   - `cmalign --verbose` reports the `thresh1` and `thresh2` values
+     that alignment used, with three decimals.
+
  * **New `cmalign` band options.** `--p7band` derives the bands for CM
    alignment from the model's profile HMM instead of its plan 9 HMM;
    `--p7ibv` (bands from Forward/Backward, with `--p7ibv-mem` for a

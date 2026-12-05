@@ -170,6 +170,8 @@ CreateCMShell(void)
   cm->trnb_shmx    = NULL;
   cm->cp9_mx       = NULL;
   cm->cp9_bmx      = NULL;
+  cm->cp9_fmx      = NULL;
+  cm->cp9_fbmx     = NULL;
   cm->pbegin       = DEFAULT_PBEGIN; /* summed probability of internal local begin */
   cm->pend         = DEFAULT_PEND;   /* summed probability of internal local end */
   cm->mlp7         = NULL;
@@ -525,6 +527,8 @@ FreeCM(CM_t *cm)
   if(cm->trnb_shmx  != NULL) cm_tr_shadow_mx_Destroy(cm->trnb_shmx);
   if(cm->cp9_mx     != NULL) FreeCP9Matrix(cm->cp9_mx);
   if(cm->cp9_bmx    != NULL) FreeCP9Matrix(cm->cp9_bmx);
+  if(cm->cp9_fmx    != NULL) FreeCP9FMatrix(cm->cp9_fmx);
+  if(cm->cp9_fbmx   != NULL) FreeCP9FMatrix(cm->cp9_fbmx);
   if(cm->oesc != NULL || cm->ioesc != NULL) FreeOptimizedEmitScores(cm->oesc, cm->ioesc, cm->M);
   
   if(cm->expA != NULL) {
@@ -3227,6 +3231,8 @@ cm_nonconfigured_Verify(CM_t *cm, char *errbuf)
   if(cm->trsmx      != NULL) ESL_FAIL(eslFAIL, errbuf, "cm_nonconfigured_Verify(): trsmx is non-NULL (it should be NULL in a non-configured CM)");
   if(cm->cp9_mx     != NULL) ESL_FAIL(eslFAIL, errbuf, "cm_nonconfigured_Verify(): cp9_mx is non-NULL (it should be NULL in a non-configured CM)");
   if(cm->cp9_bmx    != NULL) ESL_FAIL(eslFAIL, errbuf, "cm_nonconfigured_Verify(): cp9_bmx is non-NULL (it should be NULL in a non-configured CM)");
+  if(cm->cp9_fmx    != NULL) ESL_FAIL(eslFAIL, errbuf, "cm_nonconfigured_Verify(): cp9_fmx is non-NULL (it should be NULL in a non-configured CM)");
+  if(cm->cp9_fbmx   != NULL) ESL_FAIL(eslFAIL, errbuf, "cm_nonconfigured_Verify(): cp9_fbmx is non-NULL (it should be NULL in a non-configured CM)");
   /* other variables */
   if(cm->mlp7       != NULL) ESL_FAIL(eslFAIL, errbuf, "cm_nonconfigured_Verify(): mlp7 is non-NULL (it should be NULL in a non-configured CM)");
   if(cm->root_trans != NULL) ESL_FAIL(eslFAIL, errbuf, "cm_nonconfigured_Verify(): root_trans is non-NULL (it should be NULL in a non-configured CM)");
@@ -3392,6 +3398,8 @@ cm_Clone(CM_t *cm, char *errbuf, CM_t **ret_cm)
   if(cm->cp9b    != NULL) new->cp9b    = AllocCP9Bands(new->M, new->cp9->M);
   if(cm->cp9_mx  != NULL) new->cp9_mx  = CreateCP9Matrix(1, new->cp9->M);
   if(cm->cp9_bmx != NULL) new->cp9_bmx = CreateCP9Matrix(1, new->cp9->M);
+  if(cm->cp9_fmx  != NULL) new->cp9_fmx  = CreateCP9FMatrix(1, new->cp9->M);
+  if(cm->cp9_fbmx != NULL) new->cp9_fbmx = CreateCP9FMatrix(1, new->cp9->M);
 
   /* p7 HMMs */
   if(cm->mlp7 != NULL) { 
@@ -3579,6 +3587,8 @@ cm_Sizeof(CM_t *cm)
   if(cm->cp9b    != NULL) bytes += (1000000. * SizeofCP9Bands(cm->cp9b));
   if(cm->cp9_mx  != NULL) bytes += cm->cp9_mx->size_Mb;
   if(cm->cp9_bmx != NULL) bytes += cm->cp9_bmx->size_Mb;
+  if(cm->cp9_fmx  != NULL) bytes += cm->cp9_fmx->size_Mb;
+  if(cm->cp9_fbmx != NULL) bytes += cm->cp9_fbmx->size_Mb;
 
   /* p7 HMMs */
   if(cm->mlp7 != NULL) bytes += (1000000. * cm_p7_hmm_Sizeof(cm->mlp7));

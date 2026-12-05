@@ -218,6 +218,9 @@ cm_Configure(CM_t *cm, char *errbuf, int W_from_cmdline)
    */
   cm->cp9_mx  = CreateCP9Matrix(1, cm->cp9->M);
   cm->cp9_bmx = CreateCP9Matrix(1, cm->cp9->M);
+  /* the float matrices the HMM bands are derived from (cp9_Seq2Bands()) */
+  cm->cp9_fmx  = CreateCP9FMatrix(1, cm->cp9->M);
+  cm->cp9_fbmx = CreateCP9FMatrix(1, cm->cp9->M);
   cm->flags |= CMH_CP9; /* raise the CP9 flag */
 
   /* Configure for truncated search/alignment. */

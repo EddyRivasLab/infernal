@@ -1587,6 +1587,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
 {
   int   k;
   double pocc;
+  double thresh1 = cp9_AlignThresh1(cp9b->thresh1); /* this path is alignment only */
+  double thresh2 = cp9_AlignThresh2(cp9b->thresh2);
 
   /* Part 1: sp1/sp2 — leftmost nodes with significant occupancy. */
   k = 1;
@@ -1595,8 +1597,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
     if(pocc_arr[k] < 0.0) { k++; }
     else {
       pocc = pocc_arr[k];
-      if((cp9b->sp1 == -1) && (pocc > cp9b->thresh1)) cp9b->sp1 = k;
-      if((cp9b->sp2 == -1) && (pocc > cp9b->thresh2)) cp9b->sp2 = k;
+      if((cp9b->sp1 == -1) && (pocc > thresh1)) cp9b->sp1 = k;
+      if((cp9b->sp2 == -1) && (pocc > thresh2)) cp9b->sp2 = k;
       k++;
     }
   }
@@ -1618,8 +1620,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
       if(pocc_arr[k] < 0.0) { k--; }
       else {
         pocc = pocc_arr[k];
-        if((cp9b->ep1 == -1) && (pocc > cp9b->thresh1)) cp9b->ep1 = k;
-        if((cp9b->ep2 == -1) && (pocc > cp9b->thresh2)) cp9b->ep2 = k;
+        if((cp9b->ep1 == -1) && (pocc > thresh1)) cp9b->ep1 = k;
+        if((cp9b->ep2 == -1) && (pocc > thresh2)) cp9b->ep2 = k;
         k--;
       }
     }
@@ -2106,10 +2108,10 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
  * double with an exact log-sum, with every cell outside kmin[i]..kmax[i] set
  * to -inf as soon as it is computed. Its in-band cells therefore sum exactly
  * the parses that stay inside the band, which is what the banded kernels must
- * compute. With a full band it is the unbanded F/B. One deliberate departure
- * from cp9_Backward(): EL_M keeps its self-loop there too (cp9_Backward()
- * adds el_selfsc to a cell it has just set to -INFTY), so that Forward and
- * Backward use the same transitions. */
+ * compute. With a full band it is the unbanded F/B. EL_M keeps its self-loop
+ * in Backward too, as cp9_Backward() does since brief 26_0821-218 (up to
+ * 1.1.5 it added el_selfsc to a cell it had just set to -INFTY), so that
+ * Forward and Backward use the same transitions. */
 typedef struct {
   int     L, M;
   double *fm, *fi, *fd, *fe;
@@ -2413,15 +2415,15 @@ utest_narrow_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int 
  * must equal the unbanded F/B: cell by cell and in both totals to 1e-6 bits
  * against the exact reference (exact log-sum), and in both totals to 0.01
  * bits with the production log-sum table. The reference itself is checked
- * against the production unbanded int cp9_Forward()/cp9_Backward() totals,
- * to 2e-4 bits per row and column (those accumulate integer log-sum error,
- * ~5e-5 bits per row and column observed). */
+ * against the production unbanded float cp9_Forward()/cp9_Backward() totals,
+ * to 2e-4 bits per row and column (those accumulate FLogsum() table error;
+ * the int versions they replaced, ~5e-5 bits per row and column observed). */
 static void
 utest_full_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int N, int be_verbose)
 {
   char     errbuf[eslERRBUFSIZE], what[128];
   int      M = cp9->M;
-  CP9_MX  *mx = CreateCP9Matrix(1, M);
+  CP9_FMX *mx = CreateCP9FMatrix(1, M);
   ESL_DSQ *dsq;
   int     *kmin, *kmax;
   refFB_t *r;
@@ -2445,8 +2447,8 @@ utest_full_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int N,
     if(cp9_Forward (cp9, errbuf, mx, dsq, 1, L, FALSE, TRUE, FALSE, NULL, NULL, &ifsc) != eslOK) esl_fatal("%s: cp9_Forward failed", what);
     if(cp9_Backward(cp9, errbuf, mx, dsq, 1, L, FALSE, TRUE, FALSE, NULL, NULL, &ibsc) != eslOK) esl_fatal("%s: cp9_Backward failed", what);
     worst_int = ESL_MAX(worst_int, ESL_MAX(fabs(ifsc - r->fsc), fabs(ibsc - r->bsc)));
-    if(fabs(ifsc - r->fsc) > 2e-4 * (L+M)) esl_fatal("%s: int cp9_Forward %.4f vs reference %.4f", what, ifsc, r->fsc);
-    if(! cp9->has_el[M] && fabs(ibsc - r->bsc) > 2e-4 * (L+M)) esl_fatal("%s: int cp9_Backward %.4f vs reference %.4f", what, ibsc, r->bsc);
+    if(fabs(ifsc - r->fsc) > 2e-4 * (L+M)) esl_fatal("%s: cp9_Forward %.4f vs reference %.4f", what, ifsc, r->fsc);
+    if(fabs(ibsc - r->bsc) > 2e-4 * (L+M)) esl_fatal("%s: cp9_Backward %.4f vs reference %.4f", what, ibsc, r->bsc);
 
     cp9_chk_dlogsum_exact = TRUE;
     if(chk_vs_ref(cp9, dsq, L, kmin, kmax, r, TRUE, 1e-6, 1e-6, NULL, NULL, &maxd, what, be_verbose)) nfail++;
@@ -2459,8 +2461,8 @@ utest_full_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int N,
     }
     ref_Destroy(r); free(dsq); free(kmin); free(kmax);
   }
-  FreeCP9Matrix(mx);
-  if(be_verbose) printf("utest_full_band: %s: %d trials, %d failed; max exact cell/total diff %.3g bits; reference vs int unbanded totals %.3g bits\n",
+  FreeCP9FMatrix(mx);
+  if(be_verbose) printf("utest_full_band: %s: %d trials, %d failed; max exact cell/total diff %.3g bits; reference vs unbanded cp9_Forward/Backward totals %.3g bits\n",
                         cp9name, N, nfail, worst, worst_int);
   if(nfail) esl_fatal("utest_full_band: %s: %d of %d trials failed (run with -v)", cp9name, nfail, N);
 }
@@ -2639,7 +2641,8 @@ main(int argc, char **argv)
   CM_t           *cm   = NULL;
   char            errbuf[eslERRBUFSIZE];
 
-  init_ilogsum();   /* the int unbanded cp9_Forward()/cp9_Backward() need it */
+  init_ilogsum();   /* the int banded kernels need it */
+  FLogsumInit();    /* the float unbanded cp9_Forward()/cp9_Backward() need it */
   if(cm_file_Open(esl_opt_GetArg(go, 1), NULL, FALSE, &cmfp, errbuf) != eslOK) esl_fatal("failed to open CM file: %s", errbuf);
   if(cm_file_Read(cmfp, TRUE, &abc, &cm) != eslOK) esl_fatal("failed to read CM: %s", cmfp->errbuf);
   cm_file_Close(cmfp);

@@ -359,8 +359,8 @@ ckpt_cykbands_tighten(CM_t *cm, char *errbuf, Parsetree_t *tr, int L, int pass_i
  * (not p7-banded) path, which is independent of the CM DP's: the two
  * stages do not hold their matrices at the same time (see
  * shrink_cp9_matrices()). The full-matrix calculation holds <nmx> CP9
- * matrices of (L+1) x (M+1) cells (Forward, Backward and, if bands are
- * tightened, a posterior matrix). If they exceed <mxsize>, use the
+ * matrices of (L+1) x (M+1) cells (Forward and Backward; the posteriors
+ * overwrite Backward). If they exceed <mxsize>, use the
  * checkpointed calculation, which gives the same bands in O(sqrt(L) * M)
  * memory. If that exceeds <mxsize> too, fail with eslERANGE and a
  * message giving the --mxsize that would fit: --mxsize is a limit the
@@ -407,6 +407,14 @@ shrink_cp9_matrices(CM_t *cm)
   if(cm->cp9_bmx != NULL && (cm->cp9_bmx->rows > 1 || cm->cp9_bmx->ncells_allocated > 2 * (int64_t) (cm->cp9->M+1))) {
     FreeCP9Matrix(cm->cp9_bmx);
     cm->cp9_bmx = CreateCP9Matrix(1, cm->cp9->M);
+  }
+  if(cm->cp9_fmx  != NULL && (cm->cp9_fmx->rows  > 1 || cm->cp9_fmx->ncells_allocated  > 2 * (int64_t) (cm->cp9->M+1))) {
+    FreeCP9FMatrix(cm->cp9_fmx);
+    cm->cp9_fmx  = CreateCP9FMatrix(1, cm->cp9->M);
+  }
+  if(cm->cp9_fbmx != NULL && (cm->cp9_fbmx->rows > 1 || cm->cp9_fbmx->ncells_allocated > 2 * (int64_t) (cm->cp9->M+1))) {
+    FreeCP9FMatrix(cm->cp9_fbmx);
+    cm->cp9_fbmx = CreateCP9FMatrix(1, cm->cp9->M);
   }
 }
 
@@ -1411,7 +1419,7 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 						ckpt_will_run, ckpt_est_mode, cm->maxtau, NULL)) != eslOK) goto ERROR;
 	      }
 	      else {
-	        if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_mx, cm->cp9_bmx, cm->cp9_bmx, sq->dsq,
+	        if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, sq->dsq,
 					 1, sq->L, cm->cp9b, doing_search, pass_idx, 0)) != eslOK) goto ERROR;
 	      }
 	    }
@@ -1420,11 +1428,12 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	else if(do_xtau) { /* multiply tau (if nec) until required mx is below Mb limit (mxsize) */
 	  /* brief 26_0821-114: size the EL deck as it is allocated (banded), not as the
 	   * full L x L triangle that refused every local alignment above ~9.2 Kb. */
-	  /* brief 26_0821-116: the full-matrix CP9 F/B holds three (L+1) x (M+1)
-	   * matrices (forward, backward, posterior); over --mxsize, calculate the
-	   * same bands checkpointed. */
+	  /* brief 26_0821-116: the full-matrix CP9 F/B holds two (L+1) x (M+1)
+	   * matrices (forward, backward; the posteriors overwrite backward, once
+	   * per sequence, brief 26_0821-218); over --mxsize, calculate the same
+	   * bands checkpointed. */
 	  int use_ckpt_cp9 = FALSE;
-	  if((status = plain_cp9_engine(cm, errbuf, sq, mxsize, 3, TRUE, &use_ckpt_cp9)) != eslOK) goto ERROR;
+	  if((status = plain_cp9_engine(cm, errbuf, sq, mxsize, 2, TRUE, &use_ckpt_cp9)) != eslOK) goto ERROR;
 	  if(use_ckpt_cp9) {
 	    if((status = cp9_CheckptIterateSeq2BandsELBanded(cm, errbuf, sq->dsq, 1, sq->L, pass_idx, mxsize, doing_search, do_sample, do_post, 1 /*do_iterate*/,
 							     ckpt_will_run, ckpt_est_mode, cm->maxtau, NULL)) != eslOK) goto ERROR;
@@ -1442,20 +1451,20 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	    if((status = cp9_CheckptSeq2Bands(cm, errbuf, sq->dsq, 1, sq->L, cm->cp9b, doing_search, pass_idx, 0)) != eslOK) goto ERROR;
 	  }
 	  else {
-	    if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_mx, cm->cp9_bmx, cm->cp9_bmx, sq->dsq, 
+	    if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, sq->dsq, 
 				       1, sq->L, cm->cp9b, doing_search, pass_idx, 0)) != eslOK) goto ERROR;
 	  }
 	}
 	if(w != NULL) esl_stopwatch_Stop(w);
 	secs_bands = (w == NULL) ? 0. : w->elapsed;
 	tau     = cm->tau;
-	thresh1 = cm->cp9b->thresh1;
-	thresh2 = cm->cp9b->thresh2;
+	thresh1 = cp9_AlignThresh1(cm->cp9b->thresh1); /* the values the start/end predictor used (brief 26_0821-218) */
+	thresh2 = cp9_AlignThresh2(cm->cp9b->thresh2);
 	/* note: we don't set these three if cp9b_valid is TRUE */
 
 	/* brief 26_0821-116: band calculation is done; free its CP9 matrices before
 	 * the CM DP, so peak memory is the larger of the two stages, not their sum. */
-	if(cm->cp9_mx != NULL && cm->cp9_bmx != NULL) cm_dp_NoteMb(cm, cm->cp9_mx->size_Mb + cm->cp9_bmx->size_Mb);
+	if(cm->cp9_fmx != NULL && cm->cp9_fbmx != NULL) cm_dp_NoteMb(cm, cm->cp9_fmx->size_Mb + cm->cp9_fbmx->size_Mb);
 	shrink_cp9_matrices(cm);
       }
 
