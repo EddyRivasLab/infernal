@@ -1405,7 +1405,11 @@ cm_pli_NewModel(CM_PIPELINE *pli, int modmode, CM_t *cm, int cm_clen, int cm_W, 
  *            E-value statistics because a CM has no --nonull3 stats
  *            (see cm_pli_NewModel()), and that hasn't been reported yet
  *            in this run, print one '#' line saying so to <ofp> and
- *            mark it reported. Otherwise print nothing.
+ *            mark it reported. Otherwise print nothing. The fallback
+ *            E-values are too low (too lenient) for low-GC/AT-rich
+ *            models, not too high: measured against cmcalibrate
+ *            --nonull3, only 2 of 2,892 family x mode cells were more
+ *            than 2x too high (brief 26_0823-032).
  *
  *            cmsearch and cmscan call this after a query's search and
  *            before its hit list, so the line lands in the stdout
@@ -1419,7 +1423,7 @@ int
 cm_pli_ReportNoNull3Fallback(FILE *ofp)
 {
   if(nonull3_fb_state == 1) {
-    fprintf(ofp, "# WARNING: --nonull3, but CM %s has no --nonull3 E-value stats; using default (null3-on) stats (E-values may be inflated for low-GC/AT-rich models; to fix, rebuild with cmbuild or run cmcalibrate --nonull3; reported once per run)\n",
+    fprintf(ofp, "# WARNING: --nonull3, but CM %s has no --nonull3 E-value stats; using default (null3-on) stats (for low-GC/AT-rich models, E-values may be too low, making hits look more significant than they are; to fix, rebuild with cmbuild or run cmcalibrate --nonull3; reported once per run)\n",
             nonull3_fb_cmname);
     nonull3_fb_state = 2;
   }
