@@ -497,15 +497,20 @@ etarget_rule_of_format(int format)
  *              long CMs are often built with small --EmN etc.)
  *            The CM's own E-value parameters (ECM lines, from
  *            cmcalibrate) belong to the CM and are kept.
- *            If the CM has E-value parameters but no null3-off set
- *            (NONULL3 lines, for cmsearch/cmscan --nonull3), as in any
- *            calibrated INFERNAL1/a file, the null3-off set is computed
- *            from them with fastcal's corrector,
- *            cm_FastCalibrate_Null3OffFromOn() using their stored tailp
- *            (brief 26_0823-032; the tailp choice is brief 26_0823-006's).
- *            A 0-bp CM gets the corrector's 0-bp form, which was fit on
- *            Infernal 1.1.5 cmbuild --noss CMs (brief 26_0422-070). A
- *            null3-off set already in the file is kept.
+ *            If the CM is from an INFERNAL1/a (Infernal 1.1) file,
+ *            text or binary, and has E-value parameters but no
+ *            null3-off set (NONULL3 lines, for cmsearch/cmscan
+ *            --nonull3), as in any calibrated INFERNAL1/a file, the
+ *            null3-off set is computed from them with fastcal's
+ *            corrector, cm_FastCalibrate_Null3OffFromOn() using their
+ *            stored tailp (brief 26_0823-032; the tailp choice is brief
+ *            26_0823-006's). A 0-bp CM gets the corrector's 0-bp form,
+ *            which was fit on Infernal 1.1.5 cmbuild --noss CMs (brief
+ *            26_0422-070). A null3-off set already in the file is kept.
+ *            A calibrated v1.0 file gets no null3-off set (brief
+ *            26_0823-035): the corrector was fit on Infernal 1.1
+ *            calibrations only, so cmsearch --nonull3 on such a CM
+ *            uses its E-value parameters, with a warning.
  *
  * Returns:   eslOK on success, errbuf filled on failure.
  */
@@ -570,11 +575,13 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
     fprintf(stderr, "# NOTE: %s: relative entropy %.3f bits is below the default target %.3f bits; glocal Fwd filter stats simulated (as cmbuild --Esim).\n",
             cm->name, relent, target);
 
-  /* null3-off set from a cmcalibrate on-set (brief 26_0823-032). The
-   * binary reader, like Infernal 1.1's, doesn't raise is_valid on the
-   * E-value parameters it reads, which the corrector requires;
-   * CMH_EXPTAIL_STATS says they are all there. */
-  if ((cm->flags & CMH_EXPTAIL_STATS) && ! (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) {
+  /* null3-off set from an Infernal 1.1 cmcalibrate on-set (briefs
+   * 26_0823-032/26_0823-035; INFERNAL1/a only). The binary reader, like
+   * Infernal 1.1's, doesn't raise is_valid on the E-value parameters it
+   * reads, which the corrector requires; CMH_EXPTAIL_STATS says they
+   * are all there. The is_valid loop can go once the binary reader in
+   * cm_file.c sets the flag itself. */
+  if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && ! (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) {
     int m;
     for (m = 0; m < EXP_NMODES; m++) cm->expA[m]->is_valid = TRUE;
     if ((status = cm_FastCalibrate_Null3OffFromOn(cm, TRUE)) != eslOK)

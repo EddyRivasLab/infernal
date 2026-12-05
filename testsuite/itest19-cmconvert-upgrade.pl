@@ -24,7 +24,10 @@
 #    rejected: formats that were never released aren't supported.
 # 5. A v1.0 file converts to INFERNAL1/e without --upgrade, as with it;
 #    --cp9ascm writes INFERNAL1/e (no stored filter HMM), with no
-#    cmcalibrate E-value parameters. (brief 26_0821-171)
+#    cmcalibrate E-value parameters. (brief 26_0821-171) A calibrated
+#    v1.0 file upgrades with its E-value parameters but no null3-off
+#    set, so cmsearch --nonull3 on it warns that it falls back to the
+#    null3-on set (brief 26_0823-035).
 # 6. A CM built with cmbuild --prior <f> upgrades only with --prior <f>
 #    (HP7 h3pri, as cmbuild wrote it) or --noprior (HP7 ml); with
 #    neither, cmconvert fails with an error naming both, and writes
@@ -55,12 +58,14 @@ my $ali   = "$srcdir/testsuite/tRNA.sto";
 my $old0bp = "$srcdir/testsuite/snR75.1p1.c.cm"; # INFERNAL1/a, as Infernal 1.1 wrote it
 my $oldcm = "$srcdir/testsuite/4.1p1.c.cm";      # INFERNAL1/a, as Infernal 1.1 wrote it
 my $v1p0cm = "$srcdir/testsuite/4.1p0.cm";
+my $v1p0ccm = "$srcdir/testsuite/4.1p0.c.cm";   # calibrated v1.0 file
 my $seqs  = "$srcdir/testsuite/1k-4.fa";
 my $prifile = "$srcdir/testsuite/plus1.prior";
 if (! -e $ali)   { die "FAIL: didn't find $ali\n"; }
 if (! -e $oldcm) { die "FAIL: didn't find $oldcm\n"; }
 if (! -e $old0bp) { die "FAIL: didn't find $old0bp\n"; }
 if (! -e $v1p0cm) { die "FAIL: didn't find $v1p0cm\n"; }
+if (! -e $v1p0ccm) { die "FAIL: didn't find $v1p0ccm\n"; }
 if (first_line($oldcm)  !~ /^INFERNAL1\/a/) { die "FAIL: $oldcm is not an INFERNAL1/a file\n"; }
 if (first_line($old0bp) !~ /^INFERNAL1\/a/) { die "FAIL: $old0bp is not an INFERNAL1/a file\n"; }
 if (! -e $seqs)  { die "FAIL: didn't find $seqs\n"; }
@@ -151,6 +156,14 @@ if ($? != 0) { die "FAIL: subtest 5: cmconvert of a v1.0 file failed\n"; }
 if ($? != 0) { die "FAIL: subtest 5: cmconvert --upgrade of a v1.0 file failed\n"; }
 if (grep { /^INFERNAL1/ && ! /^INFERNAL1\/e/ } read_lines($v1)) { die "FAIL: subtest 5: v1.0 file not converted to INFERNAL1/e\n"; }
 if (stripped($v1) ne stripped($v1up)) { die "FAIL: subtest 5: v1.0 conversion differs from --upgrade\n"; }
+my $v1cup = tmp("v1p0.c.up.cm");
+`$builddir/src/cmconvert --cpu 1 --upgrade $v1p0ccm > $v1cup 2> /dev/null`;
+if ($? != 0) { die "FAIL: subtest 5: cmconvert --upgrade of a calibrated v1.0 file failed\n"; }
+if (scalar(grep { /^ECM(LC|GC|LI|GI) / } read_lines($v1cup)) != 16) { die "FAIL: subtest 5: calibrated v1.0 file lost its E-value parameters\n"; }
+if (grep { /^NONULL3_/ } read_lines($v1cup)) { die "FAIL: subtest 5: calibrated v1.0 file got a null3-off set\n"; }
+my $v1out = `$builddir/src/cmsearch --cpu 0 --nonull3 $v1cup $seqs 2>&1`;
+if ($? != 0) { die "FAIL: subtest 5: cmsearch --nonull3 on the upgraded v1.0 CM failed\n"; }
+if ($v1out !~ /WARNING: --nonull3.*E-values may be too low/) { die "FAIL: subtest 5: cmsearch --nonull3 on the upgraded v1.0 CM didn't warn of its fallback\n"; }
 `$builddir/src/cmconvert --cp9ascm $oldcm > $cp9 2> /dev/null`;
 if ($? != 0) { die "FAIL: subtest 5: cmconvert --cp9ascm failed\n"; }
 if (grep { /^INFERNAL1/ && ! /^INFERNAL1\/e/ } read_lines($cp9)) { die "FAIL: subtest 5: --cp9ascm didn't write INFERNAL1/e\n"; }
