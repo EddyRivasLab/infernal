@@ -79,6 +79,7 @@ AllocCP9Bands(int cm_M, int hmm_M)
   cp9bands->sp1 = cp9bands->sp2 = cp9bands->ep1 = cp9bands->ep2 = -1;
   cp9bands->thresh1          = DEFAULT_CP9BANDS_THRESH1;    /* 0.01 */
   cp9bands->thresh2          = DEFAULT_CP9BANDS_THRESH2;    /* 0.98 */
+  cp9bands->aln_unscaled     = FALSE;
   cp9bands->Rmarg_imin = cp9bands->Lmarg_jmin = -1;
   cp9bands->Rmarg_imax = cp9bands->Lmarg_jmax = -2;
   cp9bands->hmm_sc     = -eslINFINITY;
@@ -560,6 +561,14 @@ hmmbands2cmbands(CM_t *cm, char *errbuf, CP9_t *cp9, CP9Bands_t *cp9b,
  *            Upon returning cm->tau, cm->cp9b->tau, cm->cp9b->thresh1
  *            and cm->cp9b->thresh2 may have been changed.
  *
+ *            For a truncated alignment sized with the banded EL estimate
+ *            (cp9_[Checkpt]IterateSeq2BandsELBanded()), if the matrix
+ *            is still too big when tau, thresh1 and thresh2 have all
+ *            reached their limits, the tightening is repeated once from
+ *            the starting values with cm->cp9b->aln_unscaled set, so the
+ *            start/end predictor uses thresh2 as it is rather than
+ *            rescaled (cp9_AlignThresh2Used()).
+ *
  * Args       cm           - the CM
  *            errbuf       - for error messages
  *            dsq          - sequence we're aligning
@@ -600,6 +609,13 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
   double  tau_prev  = cm->tau; /* cm->tau of the previous iteration */
   float   need_tau_before = 0.; /* hbmx_Mb just before the last increase of tau (0. if none) */
   float   need_tau_after  = 0.; /* hbmx_Mb just after  the last increase of tau */
+  /* brief 26_0821-220: a second grid when the first is exhausted (see below) */
+  int     do_grid2 = (el_banded && do_trunc && do_iterate && (! doing_search) && (! do_checkpt)) ? TRUE : FALSE;
+  double  tau0     = cm->tau;
+  float   thresh1_0 = cm->cp9b->thresh1;
+  float   thresh2_0 = cm->cp9b->thresh2;
+
+  cm->cp9b->aln_unscaled = FALSE;
 
   if(use_ckpt_cp9) {
     /* Checkpointed CP9 F/B, once: HMM bands for every tau this loop can try,
@@ -670,7 +686,28 @@ iterate_seq2bands_ex(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int64_t i0, int64_t j
      */
     if(hbmx_Mb <  size_limit)                                 break;
     if(! do_iterate)                                          break;
-    if(tau_at_limit && thresh1_at_limit && thresh2_at_limit)  break;
+    if(tau_at_limit && thresh1_at_limit && thresh2_at_limit) {
+      /* brief 26_0821-220: the grid is exhausted. For alignment, the start/end
+       * predictor rescales thresh2 (cp9_AlignThresh2(), brief 26_0821-218), so
+       * the grid above moves the threshold it uses only from 0.999 to 0.9875,
+       * where it once went to MIN_CP9BANDS_THRESH2 (0.75). On long targets
+       * (rRNA genes in 2-5 Kb of genomic flank on each side) the truncated
+       * start/end windows that threshold allows then keep the bands far over
+       * the limit at maxtau: 48/100 such targets were refused at the default
+       * --mxsize. Run the grid once more from the starting tau and
+       * thresholds, with thresh2 used as it is (cp9b->aln_unscaled), i.e. the
+       * pre-1.2 range 0.98 to 0.75. Only a sequence this function would
+       * otherwise refuse reaches it. */
+      if(do_grid2 && ! cm->cp9b->aln_unscaled) {
+        cm->cp9b->aln_unscaled = TRUE;
+        cm->tau           = tau0;
+        cm->cp9b->thresh1 = thresh1_0;
+        cm->cp9b->thresh2 = thresh2_0;
+        tau_at_limit = thresh1_at_limit = thresh2_at_limit = FALSE;
+        continue;
+      }
+      break;
+    }
     if(! tau_at_limit) {
       cm->tau *= TAU_MULTIPLIER;
       if(cm->tau >= maxtau) { cm->tau = maxtau; tau_at_limit = TRUE; }
@@ -5156,6 +5193,7 @@ cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf)
 
   dest_cp9b->thresh1 = src_cp9b->thresh1;
   dest_cp9b->thresh2 = src_cp9b->thresh2;
+  dest_cp9b->aln_unscaled = src_cp9b->aln_unscaled;
   dest_cp9b->hmm_sc  = src_cp9b->hmm_sc;
 
   dest_cp9b->Rmarg_imin = src_cp9b->Rmarg_imin;
@@ -5230,6 +5268,21 @@ cp9_AlignThresh2(double t2)
   return 1. - (1. - t2) * ((1. - CP9BANDS_ALN_THRESH2) / (1. - DEFAULT_CP9BANDS_THRESH2));
 }
 
+/* Function:  cp9_AlignThresh2Used()
+ * Incept:    EPN, Fri Nov 27 2026 (w/Claude)
+ *
+ * Purpose:   Return the thresh2 the start/end predictor compares node
+ *            occupancies with when aligning with the bands in <cp9b>:
+ *            cp9_AlignThresh2(cp9b->thresh2), or cp9b->thresh2 itself if
+ *            the band tightening's second grid set cp9b->aln_unscaled
+ *            (see iterate_seq2bands_ex()).
+ */
+double
+cp9_AlignThresh2Used(const CP9Bands_t *cp9b)
+{
+  return (cp9b->aln_unscaled) ? cp9b->thresh2 : cp9_AlignThresh2(cp9b->thresh2);
+}
+
 /* Function: cp9_PredictStartAndEndPositions()
  * Date:     EPN, Tue Sep  6 11:43:18 2011
  *
@@ -5280,7 +5333,7 @@ cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0, int doing_sear
   int    k;                               /* counter over nodes of the model */
   double pocc;                            /* occupancy probability */
   double thresh1 = (doing_search) ? cp9b->thresh1 : cp9_AlignThresh1(cp9b->thresh1);
-  double thresh2 = (doing_search) ? cp9b->thresh2 : cp9_AlignThresh2(cp9b->thresh2);
+  double thresh2 = (doing_search) ? cp9b->thresh2 : cp9_AlignThresh2Used(cp9b);
 
   /* Calculate minimum start positions: */
   k = 1;
@@ -6405,6 +6458,113 @@ static ESL_OPTIONS options[] = {
 static char usage[]  = "[-options] [<cmfile>]";
 static char banner[] = "unit test driver for hmmband.c (CP9 posteriors and bands)";
 
+/* grid_min_need(): walk the band tightening grid from tau0 and the default
+ * thresholds, with cp9b->aln_unscaled = <unscaled>, on posteriors <pmx>
+ * already calculated; return the smallest banded-EL truncated alignment
+ * size over its steps. */
+static float
+grid_min_need(CM_t *cm, CP9_t *cp9, CP9_FMX *pmx, int L, int pass_idx, int do_fwd_scan, int do_bck_scan, double tau0, int unscaled)
+{
+  char  errbuf[eslERRBUFSIZE];
+  float cp9mb, hbmb, totmb, minmb = eslINFINITY;
+  int   t_lim = FALSE, t1_lim = FALSE, t2_lim = FALSE;
+
+  cm->tau = tau0; cm->cp9b->thresh1 = DEFAULT_CP9BANDS_THRESH1; cm->cp9b->thresh2 = DEFAULT_CP9BANDS_THRESH2;
+  cm->cp9b->aln_unscaled = unscaled;
+  while(1) {
+    if(cp9_Posteriors2Bands(cm, errbuf, cp9, pmx, cm->cp9b, 1, L, FALSE, pass_idx, do_fwd_scan, do_bck_scan, 0) != eslOK) esl_fatal("grid_min_need: %s", errbuf);
+    cm_TrAlignSizeNeededHBELBanded(cm, errbuf, L, 1e9, FALSE, TRUE, NULL, NULL, NULL, &cp9mb, &hbmb, &totmb);
+    minmb = ESL_MIN(minmb, hbmb);
+    if(t_lim && t1_lim && t2_lim) break;
+    if(! t_lim)  { cm->tau *= TAU_MULTIPLIER; if(cm->tau >= cm->maxtau) { cm->tau = cm->maxtau; t_lim = TRUE; } }
+    if(! t1_lim) { cm->cp9b->thresh1 += DELTA_CP9BANDS_THRESH1; if(cm->cp9b->thresh1 >= MAX_CP9BANDS_THRESH1) { cm->cp9b->thresh1 = MAX_CP9BANDS_THRESH1; t1_lim = TRUE; } }
+    if(! t2_lim) { cm->cp9b->thresh2 -= DELTA_CP9BANDS_THRESH2; if(cm->cp9b->thresh2 <= MIN_CP9BANDS_THRESH2) { cm->cp9b->thresh2 = MIN_CP9BANDS_THRESH2; t2_lim = TRUE; } }
+  }
+  cm->cp9b->aln_unscaled = FALSE;
+  return minmb;
+}
+
+/* Function:  utest_second_grid()
+ * Incept:    EPN, Fri Nov 27 2026 (w/Claude)
+ *
+ * Purpose:   Test the band tightening's second grid (brief 26_0821-220)
+ *            in cp9_IterateSeq2BandsELBanded(), truncated alignment, on
+ *            CM-emitted sequences in long random flanks. With g1 and g2
+ *            the smallest size over the steps of the first grid (scaled
+ *            thresh2) and of the second (thresh2 as it is), each
+ *            calculated here step by step:
+ *            (1) a limit above g1 is met on the first grid
+ *                (cp9b->aln_unscaled FALSE on return), and so is a
+ *                limit above any size;
+ *            (2) if g2 < g1, a limit between them is met on the second
+ *                grid (aln_unscaled TRUE), below the limit;
+ *            (3) a limit below both returns eslERANGE with both grids
+ *                exhausted (tau at maxtau, thresholds at their limits);
+ *            (4) the full-triangle ratchet (cp9_IterateSeq2Bands(), as
+ *                search and the p7 hand-off use) never sets aln_unscaled.
+ *            Case (2) must occur at least once.
+ */
+static void
+utest_second_grid(ESL_RANDOMNESS *rng, CM_t *cm, int N, int be_verbose)
+{
+  char     errbuf[eslERRBUFSIZE], what[128];
+  int      pass_idx = PLI_PASS_5P_AND_3P_ANY;
+  double   tau0 = cm->tau;
+  CP9_FMX *fmx  = CreateCP9FMatrix(1, cm->cp9->M);
+  CP9_FMX *pmx  = CreateCP9FMatrix(1, cm->cp9->M);
+  CP9_t   *cp9  = NULL;
+  float    g1, g2, lim, mb;
+  int      n, i, c, L, f5, f3, status, do_fwd_scan, do_bck_scan, ngrid2 = 0;
+  ESL_SQ  *sq = NULL;
+  ESL_DSQ *dsq;
+
+  for(n = 0; n < N; n++) {
+    if(EmitParsetree(cm, errbuf, rng, "s", TRUE, NULL, &sq, NULL) != eslOK) esl_fatal("EmitParsetree failed: %s", errbuf);
+    f5  = cm->clen * (3 + esl_rnd_Roll(rng, 4));
+    f3  = cm->clen * (3 + esl_rnd_Roll(rng, 4));
+    L   = f5 + sq->n + f3;
+    dsq = malloc(sizeof(ESL_DSQ) * (L+2));
+    dsq[0] = dsq[L+1] = eslDSQ_SENTINEL;
+    for(i = 1; i <= L; i++) dsq[i] = (i > f5 && i <= f5 + sq->n) ? sq->dsq[i-f5] : esl_rnd_Roll(rng, cm->abc->K);
+    esl_sq_Destroy(sq); sq = NULL;
+
+    if(cp9_Seq2PosteriorMatrix(cm, errbuf, fmx, pmx, pmx, dsq, 1, L, cm->cp9b, FALSE, pass_idx, &cp9, &do_fwd_scan, &do_bck_scan) != eslOK) esl_fatal("%s", errbuf);
+    g1 = grid_min_need(cm, cp9, pmx, L, pass_idx, do_fwd_scan, do_bck_scan, tau0, FALSE);
+    g2 = grid_min_need(cm, cp9, pmx, L, pass_idx, do_fwd_scan, do_bck_scan, tau0, TRUE);
+
+    for(c = 0; c < 4; c++) {
+      if     (c == 0) lim = 1e9;
+      else if(c == 1) lim = g1 * 1.001 + 1e-6;
+      else if(c == 2) { if(! (g2 < 0.99 * g1)) continue; lim = (g1 + g2) / 2.; ngrid2++; }
+      else            lim = ESL_MIN(g1, g2) / 2.;
+      snprintf(what, 128, "utest_second_grid seq %d (L %d) case %d, limit %.5f Mb (g1 %.5f, g2 %.5f)", n, L, c+1, lim, g1, g2);
+      cm->tau = tau0; cm->cp9b->thresh1 = DEFAULT_CP9BANDS_THRESH1; cm->cp9b->thresh2 = DEFAULT_CP9BANDS_THRESH2;
+      status = cp9_IterateSeq2BandsELBanded(cm, errbuf, dsq, 1, L, pass_idx, lim, FALSE, FALSE, TRUE, TRUE, FALSE, TRMODE_T, cm->maxtau, &mb);
+      if(c < 3) {
+        if(status != eslOK) esl_fatal("%s: status %d, %s", what, status, errbuf);
+        if(! (mb < lim)) esl_fatal("%s: eslOK but %.5f Mb >= limit", what, mb);
+        if(cm->cp9b->aln_unscaled != (c == 2)) esl_fatal("%s: aln_unscaled %d", what, cm->cp9b->aln_unscaled);
+      }
+      else {
+        if(status != eslERANGE) esl_fatal("%s: status %d, expected eslERANGE", what, status);
+        if(! cm->cp9b->aln_unscaled || cm->tau != cm->maxtau || cm->cp9b->thresh1 != MAX_CP9BANDS_THRESH1 || cm->cp9b->thresh2 != MIN_CP9BANDS_THRESH2)
+          esl_fatal("%s: eslERANGE before both grids were exhausted", what);
+      }
+    }
+    cm->tau = tau0; cm->cp9b->thresh1 = DEFAULT_CP9BANDS_THRESH1; cm->cp9b->thresh2 = DEFAULT_CP9BANDS_THRESH2;
+    status = cp9_IterateSeq2Bands(cm, errbuf, dsq, 1, L, pass_idx, ESL_MIN(g1, g2) / 2., FALSE, FALSE, TRUE, TRUE, FALSE, TRMODE_T, cm->maxtau, &mb);
+    if(status != eslOK && status != eslERANGE) esl_fatal("utest_second_grid seq %d (full triangle): %s", n, errbuf);
+    if(cm->cp9b->aln_unscaled) esl_fatal("utest_second_grid seq %d: full-triangle ratchet set aln_unscaled", n);
+    free(dsq);
+  }
+  cm->tau = tau0; cm->cp9b->thresh1 = DEFAULT_CP9BANDS_THRESH1; cm->cp9b->thresh2 = DEFAULT_CP9BANDS_THRESH2;
+  cm->cp9b->aln_unscaled = FALSE;
+  FreeCP9FMatrix(fmx);
+  FreeCP9FMatrix(pmx);
+  if(be_verbose) printf("utest_second_grid: %d sequences, %d with a limit met only on the second grid\n", N, ngrid2);
+  if(ngrid2 == 0) esl_fatal("utest_second_grid: no sequence needed the second grid (%d sequences)", N);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -6431,6 +6591,7 @@ main(int argc, char **argv)
     if(v) printf("%s: M %d, EL flag %s, EL_M %s\n", cm->name, cm->cp9->M, (cm->cp9->flags & CPLAN9_EL) ? "on" : "off", cm->cp9->has_el[cm->cp9->M] ? "yes" : "no");
     utest_cp9_float_fb(r, cm, cm->cp9,  "cp9",  S, TRUE,  v);
     utest_cp9_float_fb(r, cm, cm->Tcp9, "Tcp9", S, FALSE, v);
+    utest_second_grid(r, cm, ESL_MAX(2, S/4), v);
     FreeCM(cm);
     esl_alphabet_Destroy(abc);
   }
