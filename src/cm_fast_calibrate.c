@@ -2188,8 +2188,11 @@ cm_FastCalibrate_HasEreCells(int is_noss, int clen, int *ret_has)
  *            (for an on-set fit by cmcalibrate, where mu_orig and mu_extrap
  *            are related through that tailp). On the paired cmcalibrate
  *            null3-on/off data the corrector was fit to, TRUE gives fewer
- *            AT-rich family x mode cells > 2x permissive at E = 1 (78 vs
- *            85 of 168; off = on gives 132) (brief 26_0823-006).
+ *            AT-rich family x mode cells > 2x permissive at E = 1: with
+ *            the current (structured-only) coefficients, 67 vs 74 of 148
+ *            held-out structured cells, leave-one-family-out; with the
+ *            earlier coefficients, 84 vs 89 of 168 cells, 0-bp families
+ *            dispatched as here (off = on gives 132) (brief 26_0823-006).
  *
  * Returns:   eslOK on success; eslEINVAL if <cm> has no valid on-set;
  *            eslEMEM on allocation failure.
