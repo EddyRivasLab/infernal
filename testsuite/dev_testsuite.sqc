@@ -51,6 +51,8 @@
 1 exercise  utest/cm_p7_band_chk @src/cm_p7_band_chk_utest@ !testsuite/tRNA.c.cm!
 1 exercise  utest/p7_ibv      @src/p7_ibv_utest@
 1 exercise  utest/hmmband     @src/hmmband_utest@ !testsuite/tRNA.c.cm!
+1 exercise  utest/cp9_env      @src/cp9_env_utest@ !testsuite/tRNA.c.cm!
+1 exercise  utest/cp9_env-srp  @src/cp9_env_utest@ !testsuite/srp-euk.c.cm!
 1 exercise  utest/hmmband-srp @src/hmmband_utest@ !testsuite/srp-euk.c.cm!
 1 exercise  utest/hmmband-rnp @src/hmmband_utest@ -S 5 !testsuite/rnaseP-eubact.c.cm!
 

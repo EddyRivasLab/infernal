@@ -201,12 +201,53 @@
      than 1 bit.
    - `cmalign --verbose` reports the `thresh1` and `thresh2` values
      that alignment used, with three decimals.
+   - When the alignment matrices do not fit `--mxsize`, the bands are
+     tightened step by step, and in truncated alignment the "likely
+     used" threshold is lowered with them, now only to 0.9875. On long
+     targets this could leave the bands far too wide: of 100 rRNA genes
+     embedded in 2 to 5 kb of genomic sequence on each side (5.6 to
+     12.7 kb), 43 were refused at the default `--mxsize` and one ran
+     for over 30 minutes (48 refused with `--hbanded`). If the
+     tightest bands still do not fit, `cmalign` now tightens them once
+     more, lowering the threshold from 0.98 to 0.75 as before, and if
+     the matrices still do not fit, uses the checkpointed alignment
+     engine when it fits instead of stopping with an error. 92 of the
+     100 targets now align, each newly aligned one in under a minute;
+     other alignments are unchanged.
+
+ * **`cmalign` is about twice as fast for SSU and LSU rRNA and other
+   models with base pairs and consensus length (CLEN) 1000 to 4000.**
+   For these models the plan 9 HMM band calculation is now restricted
+   to an envelope: for each sequence position, the model positions
+   through which the plan 9 HMM's best alignment passing there scores
+   within 20 bits of the best alignment (`--p7band --p7cp9env`). The
+   envelope always contains the plan 9 HMM's Viterbi alignment.
+   - On 2,190 held-out rRNA and other sequences of CLEN 1000 to 4000,
+     alignment was 2.0 times faster than with `--hbanded` (median over
+     families), and no score fell by more than 1 bit (one rose by more
+     than 1 bit). On Rfam seed sequences of these models it was 2.3
+     times faster, with no score more than 1 bit lower. Peak memory is
+     lower for most sequences.
+   - When the alignment matrices do not fit `--mxsize`, the bands are
+     tightened as before, but not past tau 0.001 if the checkpointed
+     alignment engine fits at that tau; that engine is then used.
+   - The p7-banded plan 9 HMM Forward/Backward used by this method and
+     by the k-mer chain bands (CLEN > 4000) rounded each log-sum table
+     lookup down, which biased its probabilities slightly low; at the
+     new 0.999 threshold this widened the bands of about 1 sequence in
+     150 up to 45-fold. Lookups are now rounded to nearest. Above CLEN
+     4000, 22 of 420 genome alignments changed, by at most 0.33 bit.
+   - `--hbanded` selects the previous bands. Models below CLEN 1000
+     and with no base pairs are unchanged, and so is alignment with
+     `--notrunc`; above CLEN 4000 only the rounding change above
+     applies. The output
+     header names the band method.
 
  * **New `cmalign` band options.** `--p7band` derives the bands for CM
    alignment from the model's profile HMM instead of its plan 9 HMM;
    `--p7ibv` (bands from Forward/Backward, with `--p7ibv-mem` for a
-   low-memory version) and `--p7kmerchain` (k-mer chain bands) choose
-   how. They also apply to HMM alignment (`--hmm`). See the `cmalign`
+   low-memory version), `--p7kmerchain` (k-mer chain bands) and
+   `--p7cp9env` (plan 9 HMM bands in an envelope) choose how. They also apply to HMM alignment (`--hmm`). See the `cmalign`
    man page.
 
  * **`cmalign --sub` and `cmbuild --refine --sub` have been removed.**

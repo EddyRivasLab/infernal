@@ -128,6 +128,7 @@ OBJS  = cm.o\
 	cp9.o\
 	cp9_dp.o\
 	cp9_dp_ckpt.o\
+	cp9_env.o\
 	cp9_modelmaker.o\
 	cp9_mx.o\
 	cp9_trace.o\
@@ -153,6 +154,7 @@ UTESTS =\
 	cm_p7_band_chk_utest\
 	p7_ibv_utest\
 	hmmband_utest\
+	cp9_env_utest\
 
 ITESTS =\
 	itest_brute\

@@ -98,6 +98,9 @@
 #define DEFAULT_HB_MXSIZE_MIN_MB    256.           /* minimum for auto-determined maximum HMM banded matrix size */
 #define DEFAULT_HB_MXSIZE_MIN_W     1000.          /* a CM window size (cm->W) of this or lower results in min matrix size (DEFAULT_HB_MXSIZE_MIN_MB) */
 #define CM_KMERCHAIN_DEFAULT_MINM   4000           /* cmalign: models with CLEN > this get kmerchain p7 bands by default (brief 26_0821-155) */
+#define CM_CP9ENV_DEFAULT_MINM      1000           /* cmalign: structured models with CM_CP9ENV_DEFAULT_MINM <= CLEN <= CM_KMERCHAIN_DEFAULT_MINM get CP9-envelope bands by default (brief 26_0821-219) */
+#define CM_CP9ENV_DELTA             20000          /* CP9 envelope margin, milli-bits (20 bits; brief 26_0821-206) */
+#define CM_CP9ENV_TAUCAP            1e-3           /* CP9 envelope path: soft cap on the tau ratchet (brief 26_0821-215) */
 
 /* Hard-coded values (not changeable by command-line options). 
  * All of these are related to HMM band tightening to reduce
@@ -832,6 +835,8 @@ typedef struct cp9bands_s {
 
   float thresh1;              /* probability threshold for sp1, ep1 (typically 0.01), 'maybe used' */
   float thresh2;              /* probability threshold for sp2, ep2 (typically 0.98), 'likely used' */
+  int   aln_unscaled;         /* TRUE: alignment compares with thresh1, thresh2 as they are, not rescaled
+                               * (cp9_AlignThresh2()); set by the band tightening's second grid */
 
   int Rmarg_imin;             /* for Right marginal alignments, minimum target sequence position that can align to CM as i */
   int Rmarg_imax;             /* for Right marginal alignments, maximum target sequence position that can align to CM as i */ 
@@ -879,6 +884,31 @@ typedef struct cp9bands_s {
   int      endhull_retry;     /* TRUE while cp9_EndHullRetryBands() is re-deriving bands */
 
 } CP9Bands_t;
+
+/* Structure: P7B_RATCHET
+ *
+ * How cp9_IterateSeq2BandsP7B() tightens p7-derived CP9 bands to fit
+ * --mxsize, for the CP9-envelope band builder (brief 26_0821-219). A
+ * NULL policy keeps the behavior of the other p7 band builders (fixed
+ * tau under CM_ALIGN_MXESC_FIXEDTAU, else the uncapped ratchet sized
+ * with the full EL triangle).
+ *
+ * With a policy, the ratchet always runs (tau, thresh1 and thresh2
+ * move together, tau x2 per step) and sizes the local-end deck banded,
+ * as the --mxsize tier selector does. With <taucap> > 0 it is soft
+ * capped: if no step up to the last one with tau <= taucap fits tier
+ * (a), that step's bands are kept when tier (b) (checkpointed) fits
+ * them (cm_mxesc_TierBFits()); otherwise the ratchet continues past the
+ * cap.
+ */
+typedef struct p7b_ratchet_s {
+  double taucap;      /* soft cap on tau; <= 0: none                                  */
+  int    do_trunc;    /* truncated alignment, for the tier (b) test                   */
+  char   est_trmode;  /* truncation mode the tier (b) estimate uses                   */
+  int    capkept;     /* OUT: TRUE if eslERANGE came with the cap step's bands kept
+                       *      for tier (b), FALSE otherwise                            */
+  int    nbump;       /* OUT: ratchet step of the bands left in cm->cp9b (0: none)    */
+} P7B_RATCHET;
 
 /* Checkpointed CP9 band calculation (cp9_dp_ckpt.c): the HMM bands for
  * several posterior mass thresholds at once, from a checkpointed
@@ -1955,6 +1985,9 @@ typedef struct cm_s {
                                  * (--p7kmerchain-fbibv); default FALSE (use native CP9 fallback) */
   int     p7_use_ibv;          /* if TRUE, use F+B direct-band band derivation (--p7ibv, brief 26_0430-120) */
   int     p7_ibv_delta;        /* IBV Delta threshold in milli-bits; default 3000 (--p7ibv-delta)   */
+  int     p7_use_cp9env;       /* if TRUE, the p7 band is the CP9 max-sum envelope (--p7cp9env, brief 26_0821-219) */
+  int     p7_cp9env_delta;     /* CP9 envelope margin in milli-bits (--p7cp9env-delta)              */
+  double  p7_cp9env_taucap;    /* CP9 envelope path: soft cap on the tau ratchet, <= 0 for none (--p7cp9env-taucap) */
   int     p7_ibv_mem;          /* if TRUE, use D&C O(M*logL) band deriver (--p7ibv-mem, brief 26_0430-124)  */
   int     p7_ibv_base_slab;    /* D&C base-case slab size; default 256 (--p7ibv-base-slab)          */
   int     p7_ibv_mode;         /* IBV band-derivation mode: P7IBV_MODE_{DELTA,FIXED,HYBRID} (brief 26_0430-140, --p7ibv-mode) */
@@ -3675,7 +3708,7 @@ extern int          cp9_BackwardP7B(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DS
 extern int          cp9_CheckFBP7B(CP9_MX *fmx, CP9_MX *bmx, CP9_t *hmm, char *errbuf, float sc, int i0, int j0, ESL_DSQ *dsq, int *kmin, int *kmax);
 extern int          cp9_Seq2BandsP7B     (CM_t *cm, char *errbuf, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, ESL_DSQ *dsq, int L, CP9Bands_t *cp9b, int *kmin, int *kmax, int i0, int j0, int pass_idx, int debug_level, int do_pnmono, int do_pnmono_print);
 extern int          cp9_FBMatrices2BandsP7B(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, ESL_DSQ *dsq, CP9Bands_t *cp9b, int *kmin, int *kmax, int L, int i0, int j0, int pass_idx, int doing_search, int debug_level, int do_pnmono, int do_pnmono_print);
-extern int          cp9_IterateSeq2BandsP7B(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, int *kmin, int *kmax, int i0, int j0, int pass_idx, float size_limit, int doing_search, int do_sample, int do_post, double maxtau, int do_pnmono, int do_pnmono_print, float *ret_Mb);
+extern int          cp9_IterateSeq2BandsP7B(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, int *kmin, int *kmax, int i0, int j0, int pass_idx, float size_limit, int doing_search, int do_sample, int do_post, double maxtau, int do_pnmono, int do_pnmono_print, P7B_RATCHET *rp, float *ret_Mb);
 extern void         pn_match_bands_enforce_monotone(int *pn_min_m, int *pn_max_m, int M, int L, int do_print, const char *ctx);
 extern int          p7banded_post_to_cp9bands(CM_t *cm, char *errbuf, P7_GMXB *gxfb, P7_GMXB *gxbb, float fwdsc, P7_GBANDS *bnd, int ws, int L, CP9Bands_t *cp9b, int i0, int j0, int pass_idx, float thresh, int debug_level);
 extern int          p7banded_post_to_pn_bands(P7_GMXB *gxfb, P7_GMXB *gxbb, float fwdsc, P7_GBANDS *bnd, int ws, int M, int i0, int j0, float thresh, int L, int *pn_min_m, int *pn_max_m, int *pn_min_i, int *pn_max_i, int *pn_min_d, int *pn_max_d, float *pocc, int do_pnmono, int do_pnmono_print);
@@ -3692,8 +3725,13 @@ extern int          cp9_FB2HMMBandsP7BF_chk(CP9_t *hmm, char *errbuf, ESL_DSQ *d
 extern int          cp9_FBMatrices2BandsP7BF_chk(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *dsq, CP9Bands_t *cp9b, int *kmin, int *kmax, int L, int i0, int j0, int pass_idx, int debug_level, int do_pnmono, int do_pnmono_print);
 /* brief 26_0430-167: tau-ratchet single-pass multi-threshold sibling + ckpt-trunc driver (cm_p7_band_chk.c) */
 extern int          cp9_FB2HMMBandsP7BF_chk_multi(CP9_t *hmm, char *errbuf, ESL_DSQ *dsq, CP9Bands_t *cp9b, int L, int M, double *p_thresh, int NS, int *kmin, int *kmax, int debug_level, int do_pnmono, int do_pnmono_print, int **pn_min_m_out, int **pn_max_m_out, int **pn_min_i_out, int **pn_max_i_out, int **pn_min_d_out, int **pn_max_d_out, double **pocc_out);
-extern int          cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *dsq, int L, int *kmin, int *kmax, int i0, int j0, int pass_idx, float size_limit, int doing_search, int do_sample, int do_post, double maxtau, int do_pnmono, int do_pnmono_print, int *ret_nbump, float *ret_Mb);
+extern int          cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *dsq, int L, int *kmin, int *kmax, int i0, int j0, int pass_idx, float size_limit, int doing_search, int do_sample, int do_post, double maxtau, int do_pnmono, int do_pnmono_print, P7B_RATCHET *rp, int *ret_nbump, float *ret_Mb);
 extern double       cp9_P7BChkMbNeeded(int L, int *kmin, int *kmax);                                                            /* brief 26_0821-197 */
+/* the --mxsize tier selector's tier (b) test (brief 26_0821-219, cm_alndata.c) */
+extern int          cm_mxesc_TierBFits(CM_t *cm, char *errbuf, int L, int do_trunc, char est_trmode, float mxsize, int *ret_ckpt_avail, float *ret_ck_cmmb, int *ret_fits);
+/* CP9 max-sum envelope for the CP9-envelope band builder (brief 26_0821-219, cp9_env.c) */
+extern int          cp9_Seq2Envelope(CP9_t *cp9, char *errbuf, ESL_DSQ *dsq, int L, int delta, float mx_Mb, int force_ckpt, int **ret_i2k, int **ret_kmin, int **ret_kmax, int *ret_ncells, float *ret_Mb, int *ret_vsc, int *ret_dev);
+extern double       cp9_EnvelopeMbNeeded(int L, int M, int do_ckpt);
 extern int          cm_p7_Seq2Bands(CM_t *cm, char *errbuf, P7_PROFILE *gm, P7_GMX *gx, P7_BG *bg, P7_TRACE *p7_tr, ESL_DSQ *dsq, int L,
 				 double **phi, float sc7, int len7, int end7, float mprob7, float mcprob7, float iprob7, float ilprob7, int pad7,
 				 int **ret_i2k, int **ret_kmin, int **ret_kmax, int *ret_ncells);
@@ -3962,6 +4000,7 @@ extern CP9Bands_t  *cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf);
 extern void         cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0, int doing_search);
 extern double       cp9_AlignThresh1(double t1);
 extern double       cp9_AlignThresh2(double t2);
+extern double       cp9_AlignThresh2Used(const CP9Bands_t *cp9b);
 extern void         cp9_PredictStartAndEndPositionsP7B(CP9_MX *pmx, CP9Bands_t *cp9b, int *kmin, int *kmax, int i0, int j0);
 extern int          cp9_MarginalCandidatesFromStartEndPositions(CM_t *cm, CP9Bands_t *cp9b, int pass_idx, char *errbuf);
 extern void         ij2d_bands(CM_t *cm, CP9Bands_t *cp9b, int do_trunc, int debug_level);
