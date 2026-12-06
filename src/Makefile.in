@@ -155,6 +155,7 @@ UTESTS =\
 	p7_ibv_utest\
 	hmmband_utest\
 	cp9_env_utest\
+	cm_file_utest\
 
 ITESTS =\
 	itest_brute\
