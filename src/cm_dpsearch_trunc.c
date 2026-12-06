@@ -3756,7 +3756,7 @@ main(int argc, char **argv)
 
       esl_stopwatch_Start(w);
       while(1) { 
-	if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_mx, cm->cp9_bmx, cm->cp9_bmx, dsq, 1, L, cm->cp9b, 
+	if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, dsq, 1, L, cm->cp9b, 
 				   TRUE,  /* doing search? */
 				   PLI_PASS_STD_ANY,  /* we are not allowing truncated alignments */
 				   0)) != eslOK) cm_Fail(errbuf);
@@ -3789,7 +3789,7 @@ main(int argc, char **argv)
        */
       cm->tau = save_tau;
       while(1) { 
-	if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_mx, cm->cp9_bmx, cm->cp9_bmx, dsq, 1, L, cm->cp9b, 
+	if((status = cp9_Seq2Bands(cm, errbuf, cm->cp9_fmx, cm->cp9_fbmx, cm->cp9_fbmx, dsq, 1, L, cm->cp9b, 
 				   TRUE,  /* doing search? */
 				   pass_idx, 0)) != eslOK) cm_Fail(errbuf);
 	if((status = cm_tr_hb_mx_SizeNeeded(cm, errbuf, cm->cp9b, L, NULL, NULL, NULL, NULL, &trhbmx_Mb)) != eslOK) return status; 
