@@ -217,8 +217,8 @@ main(int argc, char **argv)
           (cm->flags & CMH_EXPTAIL_STATS)) {
         int x;
         for (x = 0; x < EXP_NMODES; x++) {
-          double dbsize = cm->expA[x]->dbsize;
-          if ((cm->flags & CMH_EXPTAIL_NONULL3_STATS) && cm->expA_nonull3 != NULL && cm->expA_nonull3[x]->dbsize > dbsize) dbsize = cm->expA_nonull3[x]->dbsize;
+          double dbsize = cm_ExpModeIsValid(cm, CM_EVSET_NULL3, x) ? cm->expA[x]->dbsize : 0.; /* a CM may carry only some modes (brief 26_0821-223) */
+          if (cm_ExpModeIsValid(cm, CM_EVSET_NONULL3, x) && cm->expA_nonull3[x]->dbsize > dbsize) dbsize = cm->expA_nonull3[x]->dbsize;
           if (dbsize > (2000. * 1000000.) || dbsize < 0.)
             cm_Fail("CM %s has invalid E-value parameters (database size %.0f), so it can't be written.\n"
                     "Recalibrate it first with the cmcalibrate of the Infernal version that wrote it (for an INFERNAL1/a file, Infernal 1.1), then convert it.",

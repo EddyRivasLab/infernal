@@ -546,6 +546,18 @@ typedef struct expinfo_s {
 #define EXP_CM_LI  3
 #define EXP_NMODES 4
 
+/* The two E-value parameter sets a CM can carry, each with any subset
+ * of the EXP_NMODES modes (brief 26_0821-223):
+ *   CM_EVSET_NULL3:   cm->expA,         ECMxx lines,     CMH_EXPTAIL_STATS
+ *   CM_EVSET_NONULL3: cm->expA_nonull3, NONULL3_xx lines, CMH_EXPTAIL_NONULL3_STATS
+ * When a set's array is allocated it holds all EXP_NMODES objects, and
+ * a mode is present iff its <is_valid> is TRUE. A set's flag is up iff
+ * at least one of its modes is present.
+ */
+#define CM_EVSET_NULL3   0
+#define CM_EVSET_NONULL3 1
+#define CM_EVSET_N       2
+
 /***********************************************************************************
  * 10. CP9_t: a CM Plan 9 HMM 
  ***********************************************************************************/
@@ -2104,14 +2116,6 @@ typedef struct cm_s {
    * whose CM_ALNDATA reports it as mb_peak (brief 26_0821-197). */
   float         dp_peak_Mb;
 
-  /* per-CM F1/F2/F3 P-value cutoffs (CMH_FILTER_PVAL_CUTOFFS). Computed by
-   * cm_CalibrateFilterPvalCutoffs() at cmbuild time from N CM-emitted sequences.
-   * The pipeline (cm_pli_NewModel) substitutes these for pli->F1/F2/F3 when the
-   * flag is set, allowing a CM-specific tightening of the HMM filter stages.
-   * Floor = global default (loosest), ceiling = default/10 (tightest). */
-  float         F1_pcutoff;   /* per-CM F1 P-value cutoff, valid if CMH_FILTER_PVAL_CUTOFFS */
-  float         F2_pcutoff;   /* per-CM F2 P-value cutoff, valid if CMH_FILTER_PVAL_CUTOFFS */
-  float         F3_pcutoff;   /* per-CM F3 P-value cutoff, valid if CMH_FILTER_PVAL_CUTOFFS */
 
   const  ESL_ALPHABET *abc; /* ptr to alphabet info (cm->abc->K is alphabet size)*/
   off_t    offset;          /* CM record offset on disk                              */
@@ -2136,7 +2140,7 @@ typedef struct cm_s {
 #define CMH_CONS                (1<<9)  /* consensus sequence exists                */
 #define CMH_LOCAL_BEGIN         (1<<10) /* Begin distribution is active (local ali) */
 #define CMH_LOCAL_END           (1<<11) /* End distribution is active (local ali)   */
-#define CMH_EXPTAIL_STATS       (1<<12) /* exponential tail stats set               */
+#define CMH_EXPTAIL_STATS       (1<<12) /* exp tail stats: >=1 mode of cm->expA valid */
 #define CMH_CP9                 (1<<13) /* CP9 HMM is valid in cm->cp9              */
 #define CMH_CP9_TRUNC           (1<<14) /* cm->Lcp9, cm->Rcp9, cm->Tcp9 are valid   */
 #define CMH_MLP7                (1<<15) /* 'maximum likelihood' cm->mlp7 is valid   */
@@ -2148,12 +2152,12 @@ typedef struct cm_s {
 #define CM_EMIT_NO_LOCAL_ENDS   (1<<22) /* emitted parsetrees will never have local ends   */
 #define CM_IS_CONFIGURED        (1<<23) /* TRUE if CM has been configured in some way */
 #define CMH_P7NODEPAD           (1<<24) /* p7 per-HMM-node band pads (cm->p7_cm_nodepad) are valid */
-#define CMH_FILTER_PVAL_CUTOFFS (1<<25) /* per-CM F1/F2/F3 P-value cutoffs (cm->F{1,2,3}_pcutoff) are valid */
+/* (1<<25) was CMH_FILTER_PVAL_CUTOFFS, per-CM F1/F2/F3 P-value cutoffs; removed before 1.2, not reused (brief 26_0821-223) */
 #define CMH_PKNOT               (1<<26) /* consensus pseudoknot annotation exists (cm->pknot) */
-#define CMH_EXPTAIL_NONULL3_STATS (1<<27) /* null3-off exp tail stats (cm->expA_nonull3) are valid */
+#define CMH_EXPTAIL_NONULL3_STATS (1<<27) /* null3-off exp tail stats: >=1 mode of cm->expA_nonull3 valid */
 #define CMH_FP7_DERIVED         (1<<28) /* cm->fp7 (and cm->hp7) were derived from the CM, not read from a stored filter HMM block */
 /* the flags of the data INFERNAL1/e can store and INFERNAL1/a can't (brief 26_0821-185) */
-#define CM_FILE_1E_ONLY_FLAGS   (CMH_P7NODEPAD | CMH_FILTER_PVAL_CUTOFFS | CMH_PKNOT | CMH_EXPTAIL_NONULL3_STATS)
+#define CM_FILE_1E_ONLY_FLAGS   (CMH_P7NODEPAD | CMH_PKNOT | CMH_EXPTAIL_NONULL3_STATS)
 
 /* cmbuild --eforce's effective sequence number ceiling; this high, the
  * prior is effectively gone (brief 26_0824-088). A CM with this EFFN
@@ -2259,8 +2263,9 @@ enum cm_file_formats_e {
                    * and HMM-only HMMs are derived from the CM when read, and
                    * only their E-value parameters are stored (HP7, EFP7L,
                    * EHP7L, EHP7GF lines) (brief 26_0821-162). Adds optional
-                   * P7NODEPAD band pads, F1F2F3CUT filter cutoffs, consensus
-                   * pknot annotation and a null3-OFF E-value set.          */
+                   * P7NODEPAD band pads, consensus pknot annotation, a
+                   * null3-OFF E-value set, per-mode E-value presence and
+                   * EVSOURCE E-value provenance records (brief 26_0821-223). */
 };
 
 typedef struct cm_file_s {
@@ -2642,27 +2647,6 @@ typedef struct cm_pipeline_s {
   double  F3b;		        /* bias-corrected Forward filter threshold  */
   double  F4b;		        /* bias-corrected gloc Forward filter threshold */
   double  F5b;		        /* bias-corrected env def filter threshold  */
-  /* original (pipeline-default) F1/F2/F3 thresholds, saved before any
-   * per-CM override (CMH_FILTER_PVAL_CUTOFFS). Used in cm_pli_NewModel()
-   * to restore defaults between CMs when per-CM override applies, and as
-   * a floor (loosest allowed) so per-CM cutoffs never loosen the pipeline.
-   */
-  double  F1_orig;
-  double  F2_orig;
-  double  F3_orig;
-  double  F3b_orig;
-  /* Per-stage cap on the per-CM tightening factor (CMH_FILTER_PVAL_CUTOFFS).
-   * effective_factor(stage) = min(cm_filter_ceiling_factor_clen(cm->clen), F*_cap)
-   * where logistic factor() asymptotes at 30. Each cap can be lowered to
-   * preserve recall at the cost of speed.
-   *
-   * The whole pcut path is opt-in via use_fil_pcut. Defaults when enabled:
-   * 10/10/10 (recommended cap from rmark4 sweep; strict improvement over 30×).
-   */
-  int     use_fil_pcut;
-  double  pcut_F1_cap;
-  double  pcut_F2_cap;
-  double  pcut_F3_cap;
   /* on/off parameters for each stage */
   int     do_msv;		/* TRUE to filter with MSV, FALSE not to    */
   int     do_vit;		/* TRUE to filter with Vit, FALSE not to    */
@@ -3511,6 +3495,9 @@ extern int          cm_pipeline_Merge  (CM_PIPELINE *p1, CM_PIPELINE *p2);
 extern int   cm_pli_TargetReportable  (CM_PIPELINE *pli, float score,     double Eval);
 extern int   cm_pli_TargetIncludable  (CM_PIPELINE *pli, float score,     double Eval);
 extern ExpInfo_t **cm_pli_ExpInfoA    (const CM_PIPELINE *pli, const CM_t *cm);
+extern int        cm_pli_ExpModesNeeded (const CM_PIPELINE *pli);
+extern int        cm_pli_NoNull3SetUsable(const CM_PIPELINE *pli, const CM_t *cm);
+extern int        cm_pli_CheckExpModes  (CM_PIPELINE *pli, const CM_t *cm);
 extern int   cm_pli_NewModel          (CM_PIPELINE *pli, int modmode, CM_t *cm, int cm_clen, int cm_W, int cm_nbp, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, int p7_max_length, int64_t cur_cm_idx, int cur_clan_idx, ESL_KEYHASH *glocal_kh);
 extern int   cm_pli_NewModelThresholds(CM_PIPELINE *pli, CM_t *cm);
 /* max length (incl. NUL) of the CM name kept for the --nonull3 fallback warning */
@@ -3767,9 +3754,6 @@ extern int          cm_p7_IBVPins2Trace(const P7_PROFILE *gm, const ESL_DSQ *dsq
                                     P7_TRACE **ret_tr);
 extern int          cm_ComputeP7CMNodePad(CM_t *cm, ESL_RANDOMNESS *r, int nsamples, double quantile, int ncpu, char *errbuf);
 
-/* from cm_filtercutoff.c */
-extern int          cm_CalibrateFilterPvalCutoffs(CM_t *cm, ESL_RANDOMNESS *r, int N, char *errbuf);
-extern double       cm_filter_ceiling_factor_clen(int clen);
 
 
 /* <ckpt_mode> selector for p7_CheckptBandedOAMemNeeded() (cm_p7_band.c):
@@ -4107,6 +4091,12 @@ extern int        UpdateExpsForDBSize(CM_t *cm, char *errbuf, double dbsize);
 extern int        CreateGenomicHMM(const ESL_ALPHABET *abc, char *errbuf, double **ret_sA, double ***ret_tAA, double ***ret_eAA, int *ret_nstates);
 extern int        SampleGenomicSequenceFromHMM(ESL_RANDOMNESS *r, const ESL_ALPHABET *abc, char *errbuf, double *sA, double **tAA, double **eAA, int nstates, int L, ESL_DSQ **ret_dsq);
 extern int        CopyExpInfo(ExpInfo_t *src, ExpInfo_t *dest);
+extern ExpInfo_t **cm_ExpSet(const CM_t *cm, int evset);
+extern int        cm_ExpModeIsValid(const CM_t *cm, int evset, int exp_mode);
+extern int        cm_ExpModeMask(const CM_t *cm, int evset);
+extern int        cm_ExpRemoveMode(CM_t *cm, int evset, int exp_mode);
+extern char      *cm_ExpModeName(int exp_mode);
+extern char      *cm_ExpModeTag(int evset, int exp_mode);
 
 /* from truncyk.c */
 void  SetMarginalScores_reproduce_i27(CM_t *cm);

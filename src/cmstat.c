@@ -59,6 +59,7 @@ static char usage[]  = "[-options] <cmfile>";
 static char banner[] = "display summary statistics for CMs";
 
 static void output_stats(ESL_GETOPTS *go, CM_t *cm, int ncm, P7_BG *bg, int output_mode);
+static char *fmt_mode(char *buf, const CM_t *cm, int exp_mode, const char *fmt, double x);
 
 int
 main(int argc, char **argv)
@@ -245,10 +246,11 @@ output_stats(ESL_GETOPTS *go, CM_t *cm, int ncm, P7_BG *bg, int output_mode)
 {
   int  status;
   char errbuf[eslERRBUFSIZE]; /* for error messages */
-  float            lins;      /*  local inside bit score */
-  float            lcyk;      /*  local CYK    bit score */
-  float            gins;      /* glocal inside bit score */
-  float            gcyk;      /* glocal CYK    bit score */
+  float            lins = 0.; /*  local inside bit score */
+  float            lcyk = 0.; /*  local CYK    bit score */
+  float            gins = 0.; /* glocal inside bit score */
+  float            gcyk = 0.; /* glocal CYK    bit score */
+  char             b1[32], b2[32], b3[32], b4[32]; /* for fmt_mode() */
   float            lfwd;      /*  local HMM Forward bit score */
   float            lvit;      /*  local HMM Viterbi bit score */
   float            gfwd;      /* glocal HMM Forward bit score */
@@ -305,10 +307,10 @@ output_stats(ESL_GETOPTS *go, CM_t *cm, int ncm, P7_BG *bg, int output_mode)
     E = esl_opt_GetReal(go, "-E");
     if(use_cm) { 
       if((status = UpdateExpsForDBSize(cm, errbuf, Z)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
-      if((status = E2ScoreGivenExpInfo(cm->expA[EXP_CM_LI], errbuf, E, &lins)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
-      if((status = E2ScoreGivenExpInfo(cm->expA[EXP_CM_LC], errbuf, E, &lcyk)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
-      if((status = E2ScoreGivenExpInfo(cm->expA[EXP_CM_GI], errbuf, E, &gins)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
-      if((status = E2ScoreGivenExpInfo(cm->expA[EXP_CM_GC], errbuf, E, &gcyk)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_LI)) if((status = E2ScoreGivenExpInfo(cm->expA[EXP_CM_LI], errbuf, E, &lins)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_LC)) if((status = E2ScoreGivenExpInfo(cm->expA[EXP_CM_LC], errbuf, E, &lcyk)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_GI)) if((status = E2ScoreGivenExpInfo(cm->expA[EXP_CM_GI], errbuf, E, &gins)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_GC)) if((status = E2ScoreGivenExpInfo(cm->expA[EXP_CM_GC], errbuf, E, &gcyk)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
     }
     else { /* use_cm is FALSE, get HMM stats */
       lfwd = cm_p7_E2Score(E, Z, cm->fp7->max_length, cm->fp7_evparam[CM_p7_LFTAU], cm->fp7_evparam[CM_p7_LFLAMBDA]);
@@ -317,16 +319,16 @@ output_stats(ESL_GETOPTS *go, CM_t *cm, int ncm, P7_BG *bg, int output_mode)
 	    ncm,
 	    cm->name,
 	    cm->acc == NULL ? "-" : cm->acc);
-    if(use_cm) fprintf(stdout, "  %13.2f  %13.2f  %13.2f  %13.2f  %5s\n", lins, lcyk, gins, gcyk, "cm");
+    if(use_cm) fprintf(stdout, "  %13s  %13s  %13s  %13s  %5s\n", fmt_mode(b1, cm, EXP_CM_LI, "%.2f", lins), fmt_mode(b2, cm, EXP_CM_LC, "%.2f", lcyk), fmt_mode(b3, cm, EXP_CM_GI, "%.2f", gins), fmt_mode(b4, cm, EXP_CM_GC, "%.2f", gcyk), "cm");
     else       fprintf(stdout, "  %13.2f  %13s  %13s  %13s  %5s\n", lfwd, "-", "-", "-", "hmm");
   }
   else if(output_mode == OUTMODE_BITSCORES_P) { 
     P = esl_opt_GetReal(go, "-P");
     if(use_cm) { 
-      if((status = P2ScoreGivenExpInfo(cm->expA[EXP_CM_LI], errbuf, P, &lins)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
-      if((status = P2ScoreGivenExpInfo(cm->expA[EXP_CM_LC], errbuf, P, &lcyk)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
-      if((status = P2ScoreGivenExpInfo(cm->expA[EXP_CM_GI], errbuf, P, &gins)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
-      if((status = P2ScoreGivenExpInfo(cm->expA[EXP_CM_GC], errbuf, P, &gcyk)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_LI)) if((status = P2ScoreGivenExpInfo(cm->expA[EXP_CM_LI], errbuf, P, &lins)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_LC)) if((status = P2ScoreGivenExpInfo(cm->expA[EXP_CM_LC], errbuf, P, &lcyk)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_GI)) if((status = P2ScoreGivenExpInfo(cm->expA[EXP_CM_GI], errbuf, P, &gins)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_GC)) if((status = P2ScoreGivenExpInfo(cm->expA[EXP_CM_GC], errbuf, P, &gcyk)) != eslOK) cm_Fail("model %s: %s\n", cm->name, errbuf);
     }
     else { /* use_cm is FALSE, get HMM stats */
       lfwd = cm_p7_P2Score(P, cm->fp7_evparam[CM_p7_LFTAU], cm->fp7_evparam[CM_p7_LFLAMBDA]);
@@ -337,7 +339,7 @@ output_stats(ESL_GETOPTS *go, CM_t *cm, int ncm, P7_BG *bg, int output_mode)
 	    ncm,
 	    cm->name,
 	    cm->acc == NULL ? "-" : cm->acc);
-    if(use_cm) fprintf(stdout, "  %13.2f  %13.2f  %13.2f  %13.2f  %5s\n", lins, lcyk, gins, gcyk, "cm");
+    if(use_cm) fprintf(stdout, "  %13s  %13s  %13s  %13s  %5s\n", fmt_mode(b1, cm, EXP_CM_LI, "%.2f", lins), fmt_mode(b2, cm, EXP_CM_LC, "%.2f", lcyk), fmt_mode(b3, cm, EXP_CM_GI, "%.2f", gins), fmt_mode(b4, cm, EXP_CM_GC, "%.2f", gcyk), "cm");
     else       fprintf(stdout, "  %13.2f  %13.2f  %13.2f  %13s  %5s\n", lfwd, lvit, gfwd, "-", "hmm");
 
   }
@@ -349,10 +351,10 @@ output_stats(ESL_GETOPTS *go, CM_t *cm, int ncm, P7_BG *bg, int output_mode)
     if(output_mode == OUTMODE_TC)      { T = (cm->flags & CMH_GA) ? cm->tc : 0.; }
     if(use_cm) { 
       if(! (cm->flags & CMH_EXPTAIL_STATS)) cm_Fail("model %s does not have CM exponential tail stats");
-      lins = Score2E(T, cm->expA[EXP_CM_LI]->mu_extrap, cm->expA[EXP_CM_LI]->lambda, cm->expA[EXP_CM_LI]->cur_eff_dbsize);
-      lcyk = Score2E(T, cm->expA[EXP_CM_LC]->mu_extrap, cm->expA[EXP_CM_LC]->lambda, cm->expA[EXP_CM_LC]->cur_eff_dbsize);
-      gins = Score2E(T, cm->expA[EXP_CM_GI]->mu_extrap, cm->expA[EXP_CM_GI]->lambda, cm->expA[EXP_CM_GI]->cur_eff_dbsize);
-      gcyk = Score2E(T, cm->expA[EXP_CM_GC]->mu_extrap, cm->expA[EXP_CM_GC]->lambda, cm->expA[EXP_CM_GC]->cur_eff_dbsize);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_LI)) lins = Score2E(T, cm->expA[EXP_CM_LI]->mu_extrap, cm->expA[EXP_CM_LI]->lambda, cm->expA[EXP_CM_LI]->cur_eff_dbsize);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_LC)) lcyk = Score2E(T, cm->expA[EXP_CM_LC]->mu_extrap, cm->expA[EXP_CM_LC]->lambda, cm->expA[EXP_CM_LC]->cur_eff_dbsize);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_GI)) gins = Score2E(T, cm->expA[EXP_CM_GI]->mu_extrap, cm->expA[EXP_CM_GI]->lambda, cm->expA[EXP_CM_GI]->cur_eff_dbsize);
+      if(cm_ExpModeIsValid(cm, CM_EVSET_NULL3, EXP_CM_GC)) gcyk = Score2E(T, cm->expA[EXP_CM_GC]->mu_extrap, cm->expA[EXP_CM_GC]->lambda, cm->expA[EXP_CM_GC]->cur_eff_dbsize);
     }
     else { /* use_cm is FALSE, get HMM stats */
       lfwd = Score2E(T, cm->fp7_evparam[CM_p7_LFTAU], cm->fp7_evparam[CM_p7_LFLAMBDA], (Z / (float) cm->fp7->max_length));
@@ -362,7 +364,7 @@ output_stats(ESL_GETOPTS *go, CM_t *cm, int ncm, P7_BG *bg, int output_mode)
 	      ncm,
 	      cm->name,
 	      cm->acc == NULL ? "-" : cm->acc);
-      if(use_cm) fprintf(stdout, "  %13g  %13g  %13g  %13g  %5s\n", lins, lcyk, gins, gcyk, "cm");
+      if(use_cm) fprintf(stdout, "  %13s  %13s  %13s  %13s  %5s\n", fmt_mode(b1, cm, EXP_CM_LI, "%g", lins), fmt_mode(b2, cm, EXP_CM_LC, "%g", lcyk), fmt_mode(b3, cm, EXP_CM_GI, "%g", gins), fmt_mode(b4, cm, EXP_CM_GC, "%g", gcyk), "cm");
       else       fprintf(stdout, "  %13g  %13s  %13s  %13s  %5s\n", lfwd, "-", "-", "-", "hmm");
     }
     else { 
@@ -383,10 +385,22 @@ output_stats(ESL_GETOPTS *go, CM_t *cm, int ncm, P7_BG *bg, int output_mode)
 		ncm,
 		cm->name,
 		cm->acc == NULL ? "-" : cm->acc, T);
-	if(use_cm) fprintf(stdout, "  %13g  %13g  %13g  %13g  %5s\n", lins, lcyk, gins, gcyk, "cm");
+	if(use_cm) fprintf(stdout, "  %13s  %13s  %13s  %13s  %5s\n", fmt_mode(b1, cm, EXP_CM_LI, "%g", lins), fmt_mode(b2, cm, EXP_CM_LC, "%g", lcyk), fmt_mode(b3, cm, EXP_CM_GI, "%g", gins), fmt_mode(b4, cm, EXP_CM_GC, "%g", gcyk), "cm");
 	else       fprintf(stdout, "  %13g  %13s  %13s  %13s  %5s\n", lfwd, "-", "-", "-", "hmm");
       }
     }
   }
 }
 
+/* fmt_mode()
+ * Format <x>, the value for CM E-value mode <exp_mode>, with <fmt>
+ * into <buf> (at least 32 chars), or "-" if <cm> carries no E-value
+ * parameters for that mode (brief 26_0821-223). Returns <buf>.
+ */
+static char *
+fmt_mode(char *buf, const CM_t *cm, int exp_mode, const char *fmt, double x)
+{
+  if (cm_ExpModeIsValid(cm, CM_EVSET_NULL3, exp_mode)) snprintf(buf, 32, fmt, x);
+  else                                                 snprintf(buf, 32, "-");
+  return buf;
+}

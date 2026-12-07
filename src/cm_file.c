@@ -46,7 +46,12 @@ static unsigned int v01magic = 0xe3edb0b1; /* v0.1 binary: "cm01" + 0x80808080 *
 #endif
 
 static uint32_t  v1a_magic  = 0xe3edb0b2; /* v1.1 binary: "cm02" + 0x80808080 */
-static uint32_t  v1e_magic  = 0xe3edb0b7; /* 1/e binary: "cm07" + 0x80808080 (derived filter HMMs; adds HMM-only HMM block; brief 26_0821-162) and HMM-only prior alphas (brief 26_0821-165) */
+static uint32_t  v1e_magic  = 0xe3edb0b8; /* 1/e binary: "cm08" + 0x80808080 (derived filter HMMs; adds HMM-only HMM block; brief 26_0821-162), HMM-only prior alphas (brief 26_0821-165), per-mode E-value masks and E-value source records, no F1F2F3CUT block (brief 26_0821-223) */
+/* "cm07": the 1/e binary layout of 1.2 development builds before
+ * brief 26_0821-223. Recognized only to reject it with a clear message. */
+static uint32_t  v1e_dev7_magic = 0xe3edb0b7;
+#define CM_FILE_DEV1E_MSG         "Binary CM file from an Infernal 1.2 development version, in an old layout.\nRecreate it from its ASCII CM file (cmconvert -b)."
+#define CM_FILE_DEV1E_PRESSED_MSG "Pressed file from an Infernal 1.2 development version, in an old layout.\nRerun cmpress -F on its CM file."
 /* INFERNAL1/b, /c and /d: development formats never in a release
  * ("cm03", "cm04", "cm05"). Recognized only to reject them with a clear
  * message (brief 26_0821-185). */
@@ -491,6 +496,7 @@ open_engine(char *filename, char *env, CM_FILE **ret_cmfp, int do_ascii_only, in
   else if (magic.n == v1b_magic) ESL_XFAIL(eslEFORMAT, errbuf, cmfp->is_pressed ? CM_FILE_DEVFMT_PRESSED_MSG("b") : CM_FILE_DEVFMT_MSG("b"));
   else if (magic.n == v1c_magic) ESL_XFAIL(eslEFORMAT, errbuf, cmfp->is_pressed ? CM_FILE_DEVFMT_PRESSED_MSG("c") : CM_FILE_DEVFMT_MSG("c"));
   else if (magic.n == v1d_magic) ESL_XFAIL(eslEFORMAT, errbuf, cmfp->is_pressed ? CM_FILE_DEVFMT_PRESSED_MSG("d") : CM_FILE_DEVFMT_MSG("d"));
+  else if (magic.n == v1e_dev7_magic) ESL_XFAIL(eslEFORMAT, errbuf, cmfp->is_pressed ? CM_FILE_DEV1E_PRESSED_MSG : CM_FILE_DEV1E_MSG);
   else if (cmfp->is_pressed) ESL_XFAIL(eslEFORMAT, errbuf, "Binary format tag in %s unrecognized\nCurrent Infernal format is INFERNAL1/e. Previous binary formats are not supported.", cmfp->fname);
 
   /* 8. Checks for ASCII file format */
@@ -713,6 +719,32 @@ cm_file_CreateLock(CM_FILE *cmfp)
  *****************************************************************/
 static int multiline(FILE *fp, const char *pfx, char *s);
 
+/* write_asc_expset()
+ * Write set <evset>'s E-value lines for the modes <cm> carries, in the
+ * order LC, GC, LI, GI; nothing if <cm> doesn't carry the set
+ * (brief 26_0821-223). Throws <eslEINVAL> on a database size that can't
+ * be written as a long (related to bug i31: cmcalibrate's maximum is
+ * 160 Mb).
+ */
+static int
+write_asc_expset(FILE *fp, CM_t *cm, int evset)
+{
+  static int order[EXP_NMODES] = { EXP_CM_LC, EXP_CM_GC, EXP_CM_LI, EXP_CM_GI };
+  ExpInfo_t **expA = cm_ExpSet(cm, evset);
+  int z, m;
+
+  if (expA == NULL) return eslOK;
+  for (z = 0; z < EXP_NMODES; z++) {
+    m = order[z];
+    if (! expA[m]->is_valid) continue;
+    if (expA[m]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) on %s line", cm_ExpModeTag(evset, m));
+    fprintf(fp, "%-8s %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n", cm_ExpModeTag(evset, m),
+            expA[m]->lambda, expA[m]->mu_extrap, expA[m]->mu_orig,
+            (long) (expA[m]->dbsize + 0.5), expA[m]->nrandhits, expA[m]->tailp);
+  }
+  return eslOK;
+}
+
 /* Function:  cm_file_WriteASCII()
  * Synopsis:  Write an Infernal 1.1 ASCII save file.
  * Incept:    EPN, Fri Jun 17 10:07:46 2011
@@ -738,6 +770,7 @@ int
 cm_file_WriteASCII(FILE *fp, int format, CM_t *cm)
 {
   int x, v, nd, y;
+  int status;
 
   if((cm->flags & CMH_LOCAL_BEGIN) || (cm->flags & CMH_LOCAL_END)) cm_Fail("cm_file_WriteASCII(): CM is in local mode");
   if(cm->hp7_is_active) cm_Fail("cm_file_WriteASCII(): CM's HMM-only filter is active, it can't be saved");
@@ -766,10 +799,6 @@ cm_file_WriteASCII(FILE *fp, int format, CM_t *cm)
   fprintf(fp, "MAP      %s\n", (cm->flags & CMH_MAP)  ? "yes" : "no");
   if (format >= CM_FILE_1e) fprintf(fp, "P7NODEPAD %s\n", (cm->flags & CMH_P7NODEPAD) ? "yes" : "no");
   if (format >= CM_FILE_1e) fprintf(fp, "PKNOT    %s\n", (cm->flags & CMH_PKNOT) ? "yes" : "no");
-  if (format >= CM_FILE_1e) {
-    if (cm->flags & CMH_FILTER_PVAL_CUTOFFS) fprintf(fp, "F1F2F3CUT %.6g %.6g %.6g\n", cm->F1_pcutoff, cm->F2_pcutoff, cm->F3_pcutoff);
-    else                                     fprintf(fp, "F1F2F3CUT no\n");
-  }
   if (cm->ctime   != NULL) fprintf  (fp, "DATE     %s\n", cm->ctime);
   if (cm->comlog  != NULL) multiline(fp, "COM     ",     cm->comlog);
   fprintf(fp, "PBEGIN   %g\n", cm->pbegin);
@@ -817,60 +846,17 @@ cm_file_WriteASCII(FILE *fp, int format, CM_t *cm)
   else if (cm->flags & CMH_FP7) {
     fprintf(fp, "EFP7GF   %.4f %.5f\n", cm->fp7_evparam[CM_p7_GFMU],  cm->fp7_evparam[CM_p7_GFLAMBDA]);
   }
-  if (cm->flags & CMH_EXPTAIL_STATS)
-    {
-      /* make sure our dbsize values can be cast to a long reliably,
-       * even on 32 bit systems (<= 2 Gb), they certainly should be,
-       * max value in cmcalibrate is 160Mb. (This is related to bug
-       * i31.)
-       */
-      if(cm->expA[EXP_CM_LC]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) EXP_CM_LC");
-      if(cm->expA[EXP_CM_GC]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) EXP_CM_GC");
-      if(cm->expA[EXP_CM_LI]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) EXP_CM_LI");
-      if(cm->expA[EXP_CM_GI]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) EXP_CM_GI");
-
-      fprintf(fp, "ECMLC    %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n", 
-	      cm->expA[EXP_CM_LC]->lambda, cm->expA[EXP_CM_LC]->mu_extrap, cm->expA[EXP_CM_LC]->mu_orig, 
-	      (long) (cm->expA[EXP_CM_LC]->dbsize + 0.5), cm->expA[EXP_CM_LC]->nrandhits, cm->expA[EXP_CM_LC]->tailp);
-      fprintf(fp, "ECMGC    %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n", 
-	      cm->expA[EXP_CM_GC]->lambda, cm->expA[EXP_CM_GC]->mu_extrap, cm->expA[EXP_CM_GC]->mu_orig, 
-	      (long) (cm->expA[EXP_CM_GC]->dbsize + 0.5), cm->expA[EXP_CM_GC]->nrandhits, cm->expA[EXP_CM_GC]->tailp);
-      fprintf(fp, "ECMLI    %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n", 
-	      cm->expA[EXP_CM_LI]->lambda, cm->expA[EXP_CM_LI]->mu_extrap, cm->expA[EXP_CM_LI]->mu_orig, 
-	      (long) (cm->expA[EXP_CM_LI]->dbsize + 0.5), cm->expA[EXP_CM_LI]->nrandhits, cm->expA[EXP_CM_LI]->tailp);
-      fprintf(fp, "ECMGI    %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n",
-	      cm->expA[EXP_CM_GI]->lambda, cm->expA[EXP_CM_GI]->mu_extrap, cm->expA[EXP_CM_GI]->mu_orig,
-	      (long) (cm->expA[EXP_CM_GI]->dbsize + 0.5), cm->expA[EXP_CM_GI]->nrandhits, cm->expA[EXP_CM_GI]->tailp);
-    }
-
-  /* null3-OFF E-value parameters (optional, additive; CMH_EXPTAIL_NONULL3_STATS).
-   * Written under distinct NONULL3_xx tags AFTER the 4 on-set ECMxx lines so the
-   * default (null3-on) block is byte-identical and old parsers silently skip
-   * these unknown tags (the if/else-if tag chain has no error else-clause). The
-   * tag does NOT begin with "ECM" on purpose: an "ECM"-prefixed tag would trip
-   * the old reader's ECM branch and fail. See briefs 26_0422-053/26_0422-068/26_0422-069.
-   * 1/e only: a 1/a reader skips them, so 1/a, like its binary form,
-   * can't store them (brief 26_0821-185). */
-  if (format >= CM_FILE_1e && (cm->flags & CMH_EXPTAIL_NONULL3_STATS))
-    {
-      if(cm->expA_nonull3[EXP_CM_LC]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid nonull3 dbsize (too big) EXP_CM_LC");
-      if(cm->expA_nonull3[EXP_CM_GC]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid nonull3 dbsize (too big) EXP_CM_GC");
-      if(cm->expA_nonull3[EXP_CM_LI]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid nonull3 dbsize (too big) EXP_CM_LI");
-      if(cm->expA_nonull3[EXP_CM_GI]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid nonull3 dbsize (too big) EXP_CM_GI");
-
-      fprintf(fp, "NONULL3_LC %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n",
-	      cm->expA_nonull3[EXP_CM_LC]->lambda, cm->expA_nonull3[EXP_CM_LC]->mu_extrap, cm->expA_nonull3[EXP_CM_LC]->mu_orig,
-	      (long) (cm->expA_nonull3[EXP_CM_LC]->dbsize + 0.5), cm->expA_nonull3[EXP_CM_LC]->nrandhits, cm->expA_nonull3[EXP_CM_LC]->tailp);
-      fprintf(fp, "NONULL3_GC %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n",
-	      cm->expA_nonull3[EXP_CM_GC]->lambda, cm->expA_nonull3[EXP_CM_GC]->mu_extrap, cm->expA_nonull3[EXP_CM_GC]->mu_orig,
-	      (long) (cm->expA_nonull3[EXP_CM_GC]->dbsize + 0.5), cm->expA_nonull3[EXP_CM_GC]->nrandhits, cm->expA_nonull3[EXP_CM_GC]->tailp);
-      fprintf(fp, "NONULL3_LI %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n",
-	      cm->expA_nonull3[EXP_CM_LI]->lambda, cm->expA_nonull3[EXP_CM_LI]->mu_extrap, cm->expA_nonull3[EXP_CM_LI]->mu_orig,
-	      (long) (cm->expA_nonull3[EXP_CM_LI]->dbsize + 0.5), cm->expA_nonull3[EXP_CM_LI]->nrandhits, cm->expA_nonull3[EXP_CM_LI]->tailp);
-      fprintf(fp, "NONULL3_GI %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n",
-	      cm->expA_nonull3[EXP_CM_GI]->lambda, cm->expA_nonull3[EXP_CM_GI]->mu_extrap, cm->expA_nonull3[EXP_CM_GI]->mu_orig,
-	      (long) (cm->expA_nonull3[EXP_CM_GI]->dbsize + 0.5), cm->expA_nonull3[EXP_CM_GI]->nrandhits, cm->expA_nonull3[EXP_CM_GI]->tailp);
-    }
+  /* CM E-value parameters: the null3-on set (ECMxx lines), then the
+   * optional null3-OFF set (NONULL3_xx lines, 1/e only), each with only
+   * the modes the CM carries (brief 26_0821-223). The NONULL3_ tag does
+   * NOT begin with "ECM" on purpose: an "ECM"-prefixed tag would trip the
+   * reader's ECM branch (briefs 26_0422-053/26_0422-068/26_0422-069).
+   * INFERNAL1/a can store neither the off-set nor a partial on-set
+   * (brief 26_0821-185). */
+  if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != (1 << EXP_NMODES) - 1)
+    ESL_EXCEPTION(eslEINVAL, "can't write CM %s in format 1/a: it has E-value parameters for only some search modes", cm->name);
+  if ((status = write_asc_expset(fp, cm, CM_EVSET_NULL3)) != eslOK) return status;
+  if (format >= CM_FILE_1e && (status = write_asc_expset(fp, cm, CM_EVSET_NONULL3)) != eslOK) return status;
 
   /* main model section */
   fputs("CM\n", fp);
@@ -987,6 +973,43 @@ cm_file_WriteASCII(FILE *fp, int format, CM_t *cm)
 }
 
 
+/* write_bin_expset()
+ * Write set <evset>'s E-value parameters in binary, if <cm> carries
+ * the set. In 1/e: an int mode mask (bit (1 << m) for mode m, see
+ * cm_ExpModeMask()), then each present mode's parameters in mode order.
+ * In 1/a (on-set only, always all four modes): the four modes'
+ * parameters, as Infernal 1.1 wrote them (brief 26_0821-223).
+ */
+static int
+write_bin_expset(FILE *fp, int format, CM_t *cm, int evset)
+{
+  ExpInfo_t **expA = cm_ExpSet(cm, evset);
+  int  mask;
+  int  z;
+  long dbsize_long;
+
+  if (expA == NULL) return eslOK;
+  mask = cm_ExpModeMask(cm, evset);
+  if (format >= CM_FILE_1e && fwrite((char *) &mask, sizeof(int), 1, fp) != 1) return eslFAIL;
+  for(z = 0; z < EXP_NMODES; z++) {
+    if (! (mask & (1 << z))) continue;
+    /* make sure our dbsize values can be cast to a long reliably,
+     * even on 32 bit systems (<= 2 Gb), they certainly should be,
+     * max value in cmcalibrate is 160Mb. (This is related to bug
+     * i31.)
+     */
+    if(expA[z]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) on %s line", cm_ExpModeTag(evset, z));
+    dbsize_long = (long) expA[z]->dbsize + 0.5;
+    if (fwrite((char *) &(expA[z]->lambda),    sizeof(double), 1, fp) != 1) return eslFAIL;
+    if (fwrite((char *) &(expA[z]->mu_extrap), sizeof(double), 1, fp) != 1) return eslFAIL;
+    if (fwrite((char *) &(expA[z]->mu_orig),   sizeof(double), 1, fp) != 1) return eslFAIL;
+    if (fwrite((char *) &(dbsize_long),        sizeof(long),   1, fp) != 1) return eslFAIL;
+    if (fwrite((char *) &(expA[z]->nrandhits), sizeof(int),    1, fp) != 1) return eslFAIL;
+    if (fwrite((char *) &(expA[z]->tailp),     sizeof(double), 1, fp) != 1) return eslFAIL;
+  }
+  return eslOK;
+}
+
 /* Function:  cm_file_WriteBinary()
  * Incept:    EPN, Fri Jun 17 11:01:17 2011 
  *            SRE, Wed Jan  3 13:50:26 2007 [Janelia] (p7_hmmfile_WriteBinary()) 
@@ -1012,7 +1035,8 @@ cm_file_WriteASCII(FILE *fp, int format, CM_t *cm)
 int
 cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t *opt_hp7_offset)
 {
-  int v, z;
+  int v;
+  int status;
   off_t fp7_offset;
   off_t hp7_offset;
 
@@ -1103,57 +1127,21 @@ cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t
     if (fwrite((char *) &(cm->fp7_evparam[CM_p7_GFMU]),     sizeof(float), 1, fp) != 1) return eslFAIL;
     if (fwrite((char *) &(cm->fp7_evparam[CM_p7_GFLAMBDA]), sizeof(float), 1, fp) != 1) return eslFAIL;
   }
-  if (cm->flags & CMH_EXPTAIL_STATS) { 
-    long dbsize_long;
-    for(z = 0; z < EXP_NMODES; z++) {
-      /* make sure our dbsize values can be cast to a long reliably,
-       * even on 32 bit systems (<= 2 Gb), they certainly should be,
-       * max value in cmcalibrate is 160Mb. (This is related to bug
-       * i31.)
-       */
-      if(cm->expA[z]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big)");
-      dbsize_long = (long) cm->expA[z]->dbsize + 0.5;
-      if (fwrite((char *) &(cm->expA[z]->lambda),    sizeof(double), 1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(cm->expA[z]->mu_extrap), sizeof(double), 1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(cm->expA[z]->mu_orig),   sizeof(double), 1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(dbsize_long),            sizeof(long),   1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(cm->expA[z]->nrandhits), sizeof(int),    1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(cm->expA[z]->tailp),     sizeof(double), 1, fp) != 1) return eslFAIL;
-    }
-  }
+  if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != (1 << EXP_NMODES) - 1)
+    ESL_EXCEPTION(eslEINVAL, "can't write CM %s in format 1/a: it has E-value parameters for only some search modes", cm->name);
+  if ((status = write_bin_expset(fp, format, cm, CM_EVSET_NULL3)) != eslOK) return status;
 
   /* null3-OFF E-value parameters (1/e, flag-gated optional block).
-   * Written here, immediately after the on-set EXPTAIL block, so the on-set
-   * block stays byte-identical and the off-set is purely additive. Because
-   * binary CM records are POSITIONAL with no length framing, an old binary
-   * could not skip this block; so it lives behind the 1/e magic, which an
-   * old binary cleanly rejects (briefs 26_0422-053/26_0422-069). ASCII has no such issue (unknown NONULL3_ tags are
-   * skipped). Mirrors the ASCII order (ECMxx then NONULL3_xx). */
-  if (format >= CM_FILE_1e && (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) {
-    long dbsize_long;
-    for(z = 0; z < EXP_NMODES; z++) {
-      if(cm->expA_nonull3[z]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid nonull3 dbsize (too big)");
-      dbsize_long = (long) cm->expA_nonull3[z]->dbsize + 0.5;
-      if (fwrite((char *) &(cm->expA_nonull3[z]->lambda),    sizeof(double), 1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(cm->expA_nonull3[z]->mu_extrap), sizeof(double), 1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(cm->expA_nonull3[z]->mu_orig),   sizeof(double), 1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(dbsize_long),                    sizeof(long),   1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(cm->expA_nonull3[z]->nrandhits), sizeof(int),    1, fp) != 1) return eslFAIL;
-      if (fwrite((char *) &(cm->expA_nonull3[z]->tailp),     sizeof(double), 1, fp) != 1) return eslFAIL;
-    }
-  }
+   * Written here, immediately after the on-set block, mirroring the
+   * ASCII order (ECMxx then NONULL3_xx). Binary CM records are positional
+   * with no length framing, so it lives behind the 1/e magic
+   * (briefs 26_0422-053/26_0422-069). */
+  if (format >= CM_FILE_1e && (status = write_bin_expset(fp, format, cm, CM_EVSET_NONULL3)) != eslOK) return status;
 
   /* p7 per-HMM-node band pads (1/e, flag-gated) */
   if (format >= CM_FILE_1e && (cm->flags & CMH_P7NODEPAD)) {
     if (fwrite((char *) &(cm->p7_cm_nodepad_M), sizeof(int), 1, fp) != 1) return eslFAIL;
     if (fwrite((char *)   cm->p7_cm_nodepad,    sizeof(int), cm->p7_cm_nodepad_M + 1, fp) != (size_t)(cm->p7_cm_nodepad_M + 1)) return eslFAIL;
-  }
-
-  /* per-CM F1/F2/F3 P-value cutoffs (1/e, flag-gated) */
-  if (format >= CM_FILE_1e && (cm->flags & CMH_FILTER_PVAL_CUTOFFS)) {
-    if (fwrite((char *) &(cm->F1_pcutoff), sizeof(float), 1, fp) != 1) return eslFAIL;
-    if (fwrite((char *) &(cm->F2_pcutoff), sizeof(float), 1, fp) != 1) return eslFAIL;
-    if (fwrite((char *) &(cm->F3_pcutoff), sizeof(float), 1, fp) != 1) return eslFAIL;
   }
 
   /* HMM-only HMM transform and glocal E-value parameters (1/e and later) */
@@ -1212,8 +1200,7 @@ cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t
  *            The things 1/a can't store are consensus pseudoknot
  *            annotation (CMH_PKNOT), null3-off E-value parameters
  *            (CMH_EXPTAIL_NONULL3_STATS), p7 band pads
- *            (CMH_P7NODEPAD) and filter P-value cutoffs
- *            (CMH_FILTER_PVAL_CUTOFFS). (brief 26_0821-185)
+ *            (CMH_P7NODEPAD). (brief 26_0821-185)
  *
  * Returns:   <eslOK> if <cm> can be written as cmconvert would by
  *            default.
@@ -1232,8 +1219,7 @@ cm_file_Check1aStorable(const CM_t *cm, int add_flags, char *errbuf)
     esl_fail(errbuf, "%s",
              (what & CMH_EXPTAIL_NONULL3_STATS) ? "E-value parameters for searches with null3 off" :
              (what & CMH_P7NODEPAD)             ? "p7 band pads"                                    :
-             (what & CMH_PKNOT)                 ? "consensus pseudoknot annotation"                 :
-                                                  "per-model filter P-value cutoffs");
+                                                  "consensus pseudoknot annotation");
   return eslEINCOMPAT;
 }
 /*----------------- end, save file output  ----------------------*/
@@ -1936,6 +1922,47 @@ cm_p7_oprofile_ReadBlockMSV(CM_FILE *cmfp, int64_t idx0, ESL_ALPHABET **byp_abc,
  * 5.  Private, specific profile CM file format parsers.
  *****************************************************************/
 
+/* read_bin_expset()
+ * Read set <evset>'s E-value parameters, written by write_bin_expset(),
+ * into <cm>, whose flag for the set is up: in 1/e a mode mask, then
+ * each present mode's parameters; in 1/a all four modes. Sets each
+ * present mode's <is_valid> (brief 26_0821-223). Returns <eslOK>, or
+ * <eslEFORMAT> with a message in <cmfp->errbuf>.
+ */
+static int
+read_bin_expset(CM_FILE *cmfp, CM_t *cm, int evset)
+{
+  ExpInfo_t **expA = NULL;
+  int         mask = (1 << EXP_NMODES) - 1;
+  long        dbsize_long;
+  int         x;
+  int         status;
+
+  ESL_ALLOC(expA, sizeof(ExpInfo_t *) * EXP_NMODES);
+  for(x = 0; x < EXP_NMODES; x++) expA[x] = NULL;
+  if (evset == CM_EVSET_NULL3) cm->expA = expA; else cm->expA_nonull3 = expA; /* now cm owns it, FreeCM() frees it */
+  for(x = 0; x < EXP_NMODES; x++) if ((expA[x] = CreateExpInfo()) == NULL) { status = eslEMEM; goto ERROR; }
+
+  if (cmfp->format >= CM_FILE_1e && ! fread((char *) &mask, sizeof(int), 1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value mode mask");
+  if (mask == 0 || (mask & ~((1 << EXP_NMODES) - 1)))                                ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "bad CM E-value mode mask %d", mask);
+  for(x = 0; x < EXP_NMODES; x++) {
+    if (! (mask & (1 << x))) continue;
+    if (! fread((char *) &(expA[x]->lambda),    sizeof(double), 1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
+    if (! fread((char *) &(expA[x]->mu_extrap), sizeof(double), 1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
+    if (! fread((char *) &(expA[x]->mu_orig),   sizeof(double), 1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
+    if (! fread((char *) &(dbsize_long),        sizeof(long),   1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
+    expA[x]->dbsize = (double) dbsize_long;
+    if (! fread((char *) &(expA[x]->nrandhits), sizeof(int),    1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
+    if (! fread((char *) &(expA[x]->tailp),     sizeof(double), 1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
+    expA[x]->is_valid = TRUE;
+  }
+  return eslOK;
+
+ ERROR:
+  if (status == eslEMEM) ESL_FAIL(eslEMEM, cmfp->errbuf, "out of memory reading CM E-value stats");
+  return status;
+}
+
 /* Parsing save files from INFERNAL 1.x
  * All parsers follow the same API.
  * 
@@ -1999,8 +2026,8 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
   int           read_hp7_lstats = FALSE; /* 1/e: EHP7L line read */
   int           read_hp7_xform  = FALSE; /* 1/e: HP7 line read */
   int           read_hp7_alpha  = FALSE; /* 1/e: HP7A line read */
-  uint32_t      cm_statstracker = 0; /* for making sure we have all CM E-value stats, if we have any */
-  uint32_t      cm_nonull3_statstracker = 0; /* same, for the optional null3-off E-value stats */
+  uint32_t      cm_statstracker = 0; /* bit (1 << exp_mode) set for each ECMxx line read */
+  uint32_t      cm_nonull3_statstracker = 0; /* same, for the optional null3-off NONULL3_xx lines */
   int           exp_mode;
   int           read_el_selfsc = FALSE; /* set to true when we read ELSELF line */
 
@@ -2118,7 +2145,7 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
 	else if (strcasecmp(tok1, "no")  != 0)                                            ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "MAP header line must say yes/no, not %s", tok1);
       }
 
-      /* P7NODEPAD, PKNOT, F1F2F3CUT and NONULL3_ lines are 1/e's; in a
+      /* P7NODEPAD, PKNOT, EVSOURCE and NONULL3_ lines are 1/e's; in a
        * 1/a file they are skipped like any unknown tag, as a released
        * 1/a reader skips them (brief 26_0821-185) */
       else if (cmfp->format >= CM_FILE_1e && strcmp(tag, "P7NODEPAD") == 0) {
@@ -2133,24 +2160,12 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
 	else if (strcasecmp(tok1, "no")  != 0)                                            ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "PKNOT header line must say yes/no, not %s", tok1);
       }
 
+      /* F1F2F3CUT: per-model filter P-value cutoffs, written only by
+       * 1.2 development builds and removed before 1.2. Skipped
+       * silently, whatever it says: the loop moves to the next line
+       * (brief 26_0821-223). */
       else if (cmfp->format >= CM_FILE_1e && strcmp(tag, "F1F2F3CUT") == 0) {
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Nothing follows F1F2F3CUT tag");
-	if (strcasecmp(tok1, "no") == 0) {
-	  /* explicitly disabled: leave flag clear */
-	}
-	else {
-	  if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok2, NULL)) != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few values on F1F2F3CUT line (need 3 or 'no')");
-	  if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok3, NULL)) != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few values on F1F2F3CUT line (need 3 or 'no')");
-	  cm->F1_pcutoff = atof(tok1);
-	  cm->F2_pcutoff = atof(tok2);
-	  cm->F3_pcutoff = atof(tok3);
-	  /* Raw 99%-quantile P-values; 0 is valid (= filter score overflowed
-	   * eslERANGE on a perfect emission, treated as P=0). */
-	  if (cm->F1_pcutoff < 0.0f || cm->F1_pcutoff > 1.0f) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Invalid F1 P-value cutoff on F1F2F3CUT line: %s", tok1);
-	  if (cm->F2_pcutoff < 0.0f || cm->F2_pcutoff > 1.0f) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Invalid F2 P-value cutoff on F1F2F3CUT line: %s", tok2);
-	  if (cm->F3_pcutoff < 0.0f || cm->F3_pcutoff > 1.0f) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Invalid F3 P-value cutoff on F1F2F3CUT line: %s", tok3);
-	  cm->flags |= CMH_FILTER_PVAL_CUTOFFS;
-	}
+	;
       }
 
       else if (strcmp(tag, "DATE") == 0) {
@@ -2294,11 +2309,13 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
 
       else if (strncmp(tag, "ECM", 3) == 0) { /* one of 4 possible CM E-value lines */
 	/* determine which one */
-	if      (strncmp(tag+3, "LC", 2) == 0) { exp_mode = EXP_CM_LC; cm_statstracker += 1; }
-	else if (strncmp(tag+3, "GC", 2) == 0) { exp_mode = EXP_CM_GC; cm_statstracker += 2; }
-	else if (strncmp(tag+3, "LI", 2) == 0) { exp_mode = EXP_CM_LI; cm_statstracker += 4; }
-	else if (strncmp(tag+3, "GI", 2) == 0) { exp_mode = EXP_CM_GI; cm_statstracker += 8; }
+	if      (strncmp(tag+3, "LC", 2) == 0) { exp_mode = EXP_CM_LC; }
+	else if (strncmp(tag+3, "GC", 2) == 0) { exp_mode = EXP_CM_GC; }
+	else if (strncmp(tag+3, "LI", 2) == 0) { exp_mode = EXP_CM_LI; }
+	else if (strncmp(tag+3, "GI", 2) == 0) { exp_mode = EXP_CM_GI; }
 	else                                   { ESL_XFAIL(status, cmfp->errbuf, "Invalid tag beginning with ECM"); }
+	if (cm_statstracker & (1 << exp_mode))   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Duplicate %s line", tag);
+	cm_statstracker |= (1 << exp_mode);
 	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* lambda    */
 	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok2, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* mu_extrap */
 	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok3, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* mu_orig   */
@@ -2319,11 +2336,13 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
       }
       else if (cmfp->format >= CM_FILE_1e && strncmp(tag, "NONULL3_", 8) == 0) { /* one of 4 optional null3-off CM E-value lines */
 	/* determine which one (tag+8 == LC/GC/LI/GI). Same 6 fields as ECMxx. */
-	if      (strncmp(tag+8, "LC", 2) == 0) { exp_mode = EXP_CM_LC; cm_nonull3_statstracker += 1; }
-	else if (strncmp(tag+8, "GC", 2) == 0) { exp_mode = EXP_CM_GC; cm_nonull3_statstracker += 2; }
-	else if (strncmp(tag+8, "LI", 2) == 0) { exp_mode = EXP_CM_LI; cm_nonull3_statstracker += 4; }
-	else if (strncmp(tag+8, "GI", 2) == 0) { exp_mode = EXP_CM_GI; cm_nonull3_statstracker += 8; }
+	if      (strncmp(tag+8, "LC", 2) == 0) { exp_mode = EXP_CM_LC; }
+	else if (strncmp(tag+8, "GC", 2) == 0) { exp_mode = EXP_CM_GC; }
+	else if (strncmp(tag+8, "LI", 2) == 0) { exp_mode = EXP_CM_LI; }
+	else if (strncmp(tag+8, "GI", 2) == 0) { exp_mode = EXP_CM_GI; }
 	else                                   { ESL_XFAIL(status, cmfp->errbuf, "Invalid tag beginning with NONULL3_"); }
+	if (cm_nonull3_statstracker & (1 << exp_mode)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Duplicate %s line", tag);
+	cm_nonull3_statstracker |= (1 << exp_mode);
 	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* lambda    */
 	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok2, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* mu_extrap */
 	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok3, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* mu_orig   */
@@ -2382,16 +2401,14 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
 
   /* Check to make sure we parsed CM E-value stats correctly. 
    */
-  if (cm->expA != NULL) {
-    if      (cm_statstracker == 15) cm->flags |= CMH_EXPTAIL_STATS;
-    else if (cm_statstracker != 0)  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Missing one or more ECM.. parameter lines");
+  /* A 1/e CM may carry E-value parameters for any subset of the four
+   * modes, in each set; a set's flag is up if it has at least one
+   * (brief 26_0821-223). Infernal 1.1 (1/a) always wrote all four. */
+  if (cm_statstracker != 0) {
+    if (cmfp->format < CM_FILE_1e && cm_statstracker != 15) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Missing one or more ECM.. parameter lines");
+    cm->flags |= CMH_EXPTAIL_STATS;
   }
-
-  /* Same check for the optional null3-off stats: all 4 NONULL3_ lines or none. */
-  if (cm->expA_nonull3 != NULL) {
-    if      (cm_nonull3_statstracker == 15) cm->flags |= CMH_EXPTAIL_NONULL3_STATS;
-    else if (cm_nonull3_statstracker != 0)  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Missing one or more NONULL3_ parameter lines");
-  }
+  if (cm_nonull3_statstracker != 0) cm->flags |= CMH_EXPTAIL_NONULL3_STATS;
 
   /* Allocate body of CM now that # states (M) and # nodes (nnodes) are known */
   CreateCMBody(cm, cm->nodes, cm->M, cm->clen, abc);
@@ -2939,41 +2956,15 @@ read_bin_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
     if (! fread((char *) &tmp_fp7_gfmu,     sizeof(float), 1, cmfp->f))         ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read additional P7 E-value stats");
     if (! fread((char *) &tmp_fp7_gflambda, sizeof(float), 1, cmfp->f))         ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read additional P7 E-value stats");
   }
-  if (cm->flags & CMH_EXPTAIL_STATS) { 
-    long dbsize_long;
-    ESL_ALLOC(cm->expA, sizeof(ExpInfo_t *) * EXP_NMODES);
-    for(x = 0; x < EXP_NMODES; x++) {
-      cm->expA[x] = CreateExpInfo();
-      if (! fread((char *) &(cm->expA[x]->lambda),    sizeof(double), 1, cmfp->f))        ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
-      if (! fread((char *) &(cm->expA[x]->mu_extrap), sizeof(double), 1, cmfp->f))        ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
-      if (! fread((char *) &(cm->expA[x]->mu_orig),   sizeof(double), 1, cmfp->f))        ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
-      if (! fread((char *) &(dbsize_long),            sizeof(long),   1, cmfp->f))        ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
-      cm->expA[x]->dbsize = (double) dbsize_long;
-      if (! fread((char *) &(cm->expA[x]->nrandhits), sizeof(int),    1, cmfp->f))        ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
-      if (! fread((char *) &(cm->expA[x]->tailp),     sizeof(double), 1, cmfp->f))        ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
-    }
-  }
+  if ((cm->flags & CMH_EXPTAIL_STATS)        && (status = read_bin_expset(cmfp, cm, CM_EVSET_NULL3))   != eslOK) goto ERROR;
 
   /* null3-OFF E-value parameters (1/e, flag-gated optional block;
-   * mirror of the write side above). Must be read in the same position. Gated
-   * on the 1/e magic: only 1/e files carry this block (1/a has the on-set
-   * only), so an old file with this flag bit somehow set is never mis-parsed
-   * here (the defensive flag-clear above also guards this). */
-  if (cmfp->format >= CM_FILE_1e && (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) {
-    long dbsize_long;
-    ESL_ALLOC(cm->expA_nonull3, sizeof(ExpInfo_t *) * EXP_NMODES);
-    for(x = 0; x < EXP_NMODES; x++) {
-      cm->expA_nonull3[x] = CreateExpInfo();
-      if (! fread((char *) &(cm->expA_nonull3[x]->lambda),    sizeof(double), 1, cmfp->f))   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM null3-off E-value stats");
-      if (! fread((char *) &(cm->expA_nonull3[x]->mu_extrap), sizeof(double), 1, cmfp->f))   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM null3-off E-value stats");
-      if (! fread((char *) &(cm->expA_nonull3[x]->mu_orig),   sizeof(double), 1, cmfp->f))   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM null3-off E-value stats");
-      if (! fread((char *) &(dbsize_long),                    sizeof(long),   1, cmfp->f))   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM null3-off E-value stats");
-      cm->expA_nonull3[x]->dbsize = (double) dbsize_long;
-      if (! fread((char *) &(cm->expA_nonull3[x]->nrandhits), sizeof(int),    1, cmfp->f))   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM null3-off E-value stats");
-      if (! fread((char *) &(cm->expA_nonull3[x]->tailp),     sizeof(double), 1, cmfp->f))   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM null3-off E-value stats");
-      cm->expA_nonull3[x]->is_valid = TRUE;
-    }
-  }
+   * mirror of the write side). Gated on the 1/e magic: only 1/e files
+   * carry this block (1/a has the on-set only), so an old file with this
+   * flag bit somehow set is never mis-parsed (briefs 26_0422-053/26_0422-069). */
+  if (cmfp->format >= CM_FILE_1e && (cm->flags & CMH_EXPTAIL_NONULL3_STATS) &&
+      (status = read_bin_expset(cmfp, cm, CM_EVSET_NONULL3)) != eslOK) goto ERROR;
+  if (cmfp->format <  CM_FILE_1e) cm->flags &= ~CMH_EXPTAIL_NONULL3_STATS;
 
   /* p7 per-HMM-node band pads (1/e, flag-gated) */
   if (cmfp->format >= CM_FILE_1e && (cm->flags & CMH_P7NODEPAD)) {
@@ -2981,13 +2972,6 @@ read_bin_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
     ESL_ALLOC(cm->p7_cm_nodepad, sizeof(int) * (cm->p7_cm_nodepad_M + 1));
     if (fread((char *) cm->p7_cm_nodepad, sizeof(int), cm->p7_cm_nodepad_M + 1, cmfp->f) != (size_t)(cm->p7_cm_nodepad_M + 1))
                                                                                               ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read p7_nodepad array");
-  }
-
-  /* per-CM F1/F2/F3 P-value cutoffs (1/e, flag-gated) */
-  if (cmfp->format >= CM_FILE_1e && (cm->flags & CMH_FILTER_PVAL_CUTOFFS)) {
-    if (! fread((char *) &(cm->F1_pcutoff), sizeof(float), 1, cmfp->f))                       ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read F1_pcutoff");
-    if (! fread((char *) &(cm->F2_pcutoff), sizeof(float), 1, cmfp->f))                       ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read F2_pcutoff");
-    if (! fread((char *) &(cm->F3_pcutoff), sizeof(float), 1, cmfp->f))                       ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read F3_pcutoff");
   }
 
   /* HMM-only HMM transform and glocal E-value parameters (1/e and later) */
