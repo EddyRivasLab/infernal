@@ -731,18 +731,19 @@
 1  exercise    calibrate:t/fc/rdm   @src/cmcalibrate@ --forecast --random %TRNA.CM%
 1  exercise    calibrate:t/fc/gc    @src/cmcalibrate@ --forecast --gc !testsuite/emitted-tRNA.fa! %TRNA.CM%
 
-# actual calibrations
+# actual calibrations (after the first, each replaces the last one's
+# E-value parameters, so says so)
 1  exercise    calibrate:se/L       @src/cmcalibrate@ -L 0.1 %SE.CM%
-1  exercise    calibrate:se/cpu     @src/cmcalibrate@ -L 0.1 --cpu 0 %SE.CM%
-1  exercise    calibrate:se/gtail   @src/cmcalibrate@ -L 0.1 --gtailn 300 --hfile %TMP.FILE% %SE.CM%
-1  exercise    calibrate:se/ltail   @src/cmcalibrate@ -L 0.1 --ltailn 500 --sfile %TMP.FILE% %SE.CM%
-1  exercise    calibrate:se/tailp   @src/cmcalibrate@ -L 0.1 --tailp 0.03 --qqfile %TMP.FILE% --ffile %TMP.FFILE% --xfile %TMP.XFILE% %SE.CM%
+1  exercise    calibrate:se/cpu     @src/cmcalibrate@ -L 0.1 --cpu 0 --replace-cmcalibrate %SE.CM%
+1  exercise    calibrate:se/gtail   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --gtailn 300 --hfile %TMP.FILE% %SE.CM%
+1  exercise    calibrate:se/ltail   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --ltailn 500 --sfile %TMP.FILE% %SE.CM%
+1  exercise    calibrate:se/tailp   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --tailp 0.03 --qqfile %TMP.FILE% --ffile %TMP.FFILE% --xfile %TMP.XFILE% %SE.CM%
 1  exercise    calibrate:se/nn3     @src/cmcalibrate@ -L 0.1 --nonull3 %SE.CM%
-1  exercise    calibrate:se/rdm     @src/cmcalibrate@ -L 0.1 --random %SE.CM%
-1  exercise    calibrate:se/gc      @src/cmcalibrate@ -L 0.1 --gc !testsuite/emitted-tRNA.fa! %SE.CM%
+1  exercise    calibrate:se/rdm     @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --random %SE.CM%
+1  exercise    calibrate:se/gc      @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --gc !testsuite/emitted-tRNA.fa! %SE.CM%
 
 # split/part/merge options (--cbash is only one not tested in general testing above)
-1  exercise    calibrate:se/cbash   @src/cmcalibrate@ --proot se.tmp --cbash --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
+1  exercise    calibrate:se/cbash   @src/cmcalibrate@ --replace-cmcalibrate --proot se.tmp --cbash --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
 
 # repeat some exercises runs with a multi-cm file. 
 1  prep        calibrate:build/m    @src/cmbuild@ -F %SE.DBL.CM% !testsuite/se.dbl.sto!
