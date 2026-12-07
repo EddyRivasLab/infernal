@@ -153,6 +153,7 @@ CreateCMShell(void)
   cm->root_trans   = NULL;
   cm->expA         = NULL;
   cm->expA_nonull3 = NULL;
+  for (z = 0; z < CM_EVSET_N; z++) cm->evsrc[z] = NULL;
   cm->smx          = NULL;
   cm->trsmx        = NULL;
   cm->hb_mx        = NULL;
@@ -543,6 +544,7 @@ FreeCM(CM_t *cm)
     }
     free(cm->expA_nonull3);
   }
+  for(i = 0; i < CM_EVSET_N; i++) if(cm->evsrc[i] != NULL) free(cm->evsrc[i]);
 
   if(cm->mlp7 != NULL) {
     p7_hmm_Destroy(cm->mlp7); 
@@ -3468,6 +3470,9 @@ cm_Clone(CM_t *cm, char *errbuf, CM_t **ret_cm)
       new->expA_nonull3[i] = CreateExpInfo();
       CopyExpInfo(cm->expA_nonull3[i], new->expA_nonull3[i]);
     }
+  }
+  for(i = 0; i < CM_EVSET_N; i++) {
+    if(cm->evsrc[i] != NULL && esl_strdup(cm->evsrc[i], -1, &(new->evsrc[i])) != eslOK) ESL_XFAIL(eslEMEM, errbuf, "Cloning CM, out of memory");
   }
 
   *ret_cm = new;

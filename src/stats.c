@@ -601,8 +601,10 @@ cm_ExpRemoveMode(CM_t *cm, int evset, int exp_mode)
   if ((expA = cm_ExpSet(cm, evset)) == NULL)                      return eslOK;
 
   expA[exp_mode]->is_valid = FALSE;
-  if (cm_ExpModeMask(cm, evset) == 0)
+  if (cm_ExpModeMask(cm, evset) == 0) {
     cm->flags &= (evset == CM_EVSET_NULL3) ? ~CMH_EXPTAIL_STATS : ~CMH_EXPTAIL_NONULL3_STATS;
+    if (cm->evsrc[evset] != NULL) { free(cm->evsrc[evset]); cm->evsrc[evset] = NULL; }
+  }
   return eslOK;
 }
 
@@ -639,6 +641,100 @@ cm_ExpModeTag(int evset, int exp_mode)
   };
   if (evset < 0 || evset >= CM_EVSET_N || exp_mode < 0 || exp_mode >= EXP_NMODES) return "?";
   return tags[evset][exp_mode];
+}
+
+/* Function:  cm_EvsetTag()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return the word that names E-value set <evset> on an
+ *            EVSOURCE line: "ECM" or "NONULL3", the prefix of the
+ *            set's own lines' tags.
+ */
+char *
+cm_EvsetTag(int evset)
+{
+  if (evset == CM_EVSET_NULL3)   return "ECM";
+  if (evset == CM_EVSET_NONULL3) return "NONULL3";
+  return "?";
+}
+
+/* Function:  cm_SetEvalueSource()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Record where <cm>'s E-value parameter set <evset> came
+ *            from: <evsrc> is <CM_EVSRC_CMCALIBRATE> or
+ *            <CM_EVSRC_FASTCAL>, and <details> (may be NULL) a short
+ *            free-text description of the settings, one line, e.g.
+ *            "1.2 -L 1.6 --seed 181" for cmcalibrate or a predictor
+ *            name and version for cmbuild's fast calibration. The
+ *            writers save it as
+ *               EVSOURCE <ECM|NONULL3> <cmcalibrate|fastcal> [<details>]
+ *            in the CM file, and cmcalibrate's guard against
+ *            replacing E-value parameters by accident reads it back
+ *            (cm_GetEvalueSource()). Call it whenever a program
+ *            stores a set's parameters; a record replaces any earlier
+ *            one for that set. The record is written only while the
+ *            CM carries the set. (brief 26_0821-223)
+ *
+ * Returns:   <eslOK> on success; <eslEINVAL> on a bad <evset> or
+ *            <evsrc>, or <details> containing a newline;
+ *            <eslEMEM> on allocation failure.
+ */
+int
+cm_SetEvalueSource(CM_t *cm, int evset, int evsrc, const char *details)
+{
+  char *prog;
+  char *rec = NULL;
+  int   status;
+
+  if (evset != CM_EVSET_NULL3 && evset != CM_EVSET_NONULL3) return eslEINVAL;
+  if      (evsrc == CM_EVSRC_CMCALIBRATE) prog = "cmcalibrate";
+  else if (evsrc == CM_EVSRC_FASTCAL)     prog = "fastcal";
+  else return eslEINVAL;
+  if (details != NULL && strpbrk(details, "\r\n") != NULL) return eslEINVAL;
+
+  if (details != NULL && details[0] != '\0') { if ((status = esl_sprintf(&rec, "%s %s", prog, details)) != eslOK) return status; }
+  else                                        { if ((status = esl_strdup(prog, -1, &rec))               != eslOK) return status; }
+  if (cm->evsrc[evset] != NULL) free(cm->evsrc[evset]);
+  cm->evsrc[evset] = rec;
+  return eslOK;
+}
+
+/* Function:  cm_GetEvalueSource()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return where <cm>'s E-value parameter set <evset> came
+ *            from: <CM_EVSRC_NONE> if <cm> doesn't carry the set;
+ *            <CM_EVSRC_UNKNOWN> if it does with no EVSOURCE record
+ *            (a file written by a 1.2 development build); else
+ *            <CM_EVSRC_CMCALIBRATE>, <CM_EVSRC_FASTCAL>, or
+ *            <CM_EVSRC_OTHER> for a program this version doesn't
+ *            know. Never inferred from anything but the record.
+ *            If <opt_details> is non-NULL, <*opt_details> points at
+ *            the record's text after the program word ("" if none,
+ *            or if there is no record). (brief 26_0821-223)
+ */
+int
+cm_GetEvalueSource(const CM_t *cm, int evset, const char **opt_details)
+{
+  const char *rec;
+  size_t      n;
+  int         evsrc;
+
+  if (opt_details != NULL) *opt_details = "";
+  if (cm_ExpModeMask(cm, evset) == 0) return CM_EVSRC_NONE;
+  if ((rec = cm->evsrc[evset]) == NULL) return CM_EVSRC_UNKNOWN;
+
+  n = strcspn(rec, " \t");
+  if      (n == strlen("cmcalibrate") && strncmp(rec, "cmcalibrate", n) == 0) evsrc = CM_EVSRC_CMCALIBRATE;
+  else if (n == strlen("fastcal")     && strncmp(rec, "fastcal",     n) == 0) evsrc = CM_EVSRC_FASTCAL;
+  else                                                                         evsrc = CM_EVSRC_OTHER;
+  if (opt_details != NULL) {
+    rec += n;
+    while (*rec == ' ' || *rec == '\t') rec++;
+    *opt_details = rec;
+  }
+  return evsrc;
 }
 
 /* Function: UpdateExpsForDBSize()

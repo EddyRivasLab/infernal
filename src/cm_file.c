@@ -721,19 +721,21 @@ static int multiline(FILE *fp, const char *pfx, char *s);
 
 /* write_asc_expset()
  * Write set <evset>'s E-value lines for the modes <cm> carries, in the
- * order LC, GC, LI, GI; nothing if <cm> doesn't carry the set
+ * order LC, GC, LI, GI; nothing if <cm> doesn't carry the set. In 1/e,
+ * they're preceded by the set's EVSOURCE line, if it has a source record
  * (brief 26_0821-223). Throws <eslEINVAL> on a database size that can't
  * be written as a long (related to bug i31: cmcalibrate's maximum is
  * 160 Mb).
  */
 static int
-write_asc_expset(FILE *fp, CM_t *cm, int evset)
+write_asc_expset(FILE *fp, int format, CM_t *cm, int evset)
 {
   static int order[EXP_NMODES] = { EXP_CM_LC, EXP_CM_GC, EXP_CM_LI, EXP_CM_GI };
   ExpInfo_t **expA = cm_ExpSet(cm, evset);
   int z, m;
 
   if (expA == NULL) return eslOK;
+  if (format >= CM_FILE_1e && cm->evsrc[evset] != NULL) fprintf(fp, "EVSOURCE %s %s\n", cm_EvsetTag(evset), cm->evsrc[evset]);
   for (z = 0; z < EXP_NMODES; z++) {
     m = order[z];
     if (! expA[m]->is_valid) continue;
@@ -855,8 +857,8 @@ cm_file_WriteASCII(FILE *fp, int format, CM_t *cm)
    * (brief 26_0821-185). */
   if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != (1 << EXP_NMODES) - 1)
     ESL_EXCEPTION(eslEINVAL, "can't write CM %s in format 1/a: it has E-value parameters for only some search modes", cm->name);
-  if ((status = write_asc_expset(fp, cm, CM_EVSET_NULL3)) != eslOK) return status;
-  if (format >= CM_FILE_1e && (status = write_asc_expset(fp, cm, CM_EVSET_NONULL3)) != eslOK) return status;
+  if ((status = write_asc_expset(fp, format, cm, CM_EVSET_NULL3)) != eslOK) return status;
+  if (format >= CM_FILE_1e && (status = write_asc_expset(fp, format, cm, CM_EVSET_NONULL3)) != eslOK) return status;
 
   /* main model section */
   fputs("CM\n", fp);
@@ -1137,6 +1139,15 @@ cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t
    * with no length framing, so it lives behind the 1/e magic
    * (briefs 26_0422-053/26_0422-069). */
   if (format >= CM_FILE_1e && (status = write_bin_expset(fp, format, cm, CM_EVSET_NONULL3)) != eslOK) return status;
+
+  /* E-value source records, one string per set (length 0: none); 1/e only
+   * (brief 26_0821-223). Written whether or not the CM carries the sets,
+   * so the reader always knows they're there; a record for a set the CM
+   * doesn't carry is written as none, as in ASCII. */
+  if (format >= CM_FILE_1e) {
+    if (write_bin_string(fp, (cm->flags & CMH_EXPTAIL_STATS)         ? cm->evsrc[CM_EVSET_NULL3]   : NULL) != eslOK) return eslFAIL;
+    if (write_bin_string(fp, (cm->flags & CMH_EXPTAIL_NONULL3_STATS) ? cm->evsrc[CM_EVSET_NONULL3] : NULL) != eslOK) return eslFAIL;
+  }
 
   /* p7 per-HMM-node band pads (1/e, flag-gated) */
   if (format >= CM_FILE_1e && (cm->flags & CMH_P7NODEPAD)) {
@@ -2307,6 +2318,21 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
 	read_hp7_stats = TRUE;
       }
 
+      /* EVSOURCE <set> <program> [<details>]: where E-value set <set>
+       * (ECM or NONULL3) came from (brief 26_0821-223). An unknown <set>
+       * word is skipped, for a later format's sets. */
+      else if (cmfp->format >= CM_FILE_1e && strcmp(tag, "EVSOURCE") == 0) {
+	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL))   != eslOK)  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "No E-value set named on EVSOURCE line");
+	if      (strcmp(tok1, cm_EvsetTag(CM_EVSET_NULL3))   == 0) x = CM_EVSET_NULL3;
+	else if (strcmp(tok1, cm_EvsetTag(CM_EVSET_NONULL3)) == 0) x = CM_EVSET_NONULL3;
+	else    x = -1;
+	if (x != -1) {
+	  if (cm->evsrc[x] != NULL)                                                       ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Duplicate EVSOURCE line for %s", tok1);
+	  if ((status = esl_fileparser_GetRemainingLine(cmfp->efp, &tok2))      != eslOK)  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "No program named on EVSOURCE %s line", tok1);
+	  if (esl_strdup(tok2, -1, &(cm->evsrc[x]))                             != eslOK)  ESL_XFAIL(eslEMEM,    cmfp->errbuf, "strdup() failed to set EVSOURCE");
+	}
+      }
+
       else if (strncmp(tag, "ECM", 3) == 0) { /* one of 4 possible CM E-value lines */
 	/* determine which one */
 	if      (strncmp(tag+3, "LC", 2) == 0) { exp_mode = EXP_CM_LC; }
@@ -2409,6 +2435,9 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
     cm->flags |= CMH_EXPTAIL_STATS;
   }
   if (cm_nonull3_statstracker != 0) cm->flags |= CMH_EXPTAIL_NONULL3_STATS;
+  /* a source record for a set the CM doesn't carry describes nothing */
+  if (! (cm->flags & CMH_EXPTAIL_STATS)         && cm->evsrc[CM_EVSET_NULL3]   != NULL) { free(cm->evsrc[CM_EVSET_NULL3]);   cm->evsrc[CM_EVSET_NULL3]   = NULL; }
+  if (! (cm->flags & CMH_EXPTAIL_NONULL3_STATS) && cm->evsrc[CM_EVSET_NONULL3] != NULL) { free(cm->evsrc[CM_EVSET_NONULL3]); cm->evsrc[CM_EVSET_NONULL3] = NULL; }
 
   /* Allocate body of CM now that # states (M) and # nodes (nnodes) are known */
   CreateCMBody(cm, cm->nodes, cm->M, cm->clen, abc);
@@ -2965,6 +2994,12 @@ read_bin_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
   if (cmfp->format >= CM_FILE_1e && (cm->flags & CMH_EXPTAIL_NONULL3_STATS) &&
       (status = read_bin_expset(cmfp, cm, CM_EVSET_NONULL3)) != eslOK) goto ERROR;
   if (cmfp->format <  CM_FILE_1e) cm->flags &= ~CMH_EXPTAIL_NONULL3_STATS;
+
+  /* E-value source records (1/e; brief 26_0821-223) */
+  if (cmfp->format >= CM_FILE_1e) {
+    if (read_bin_string(cmfp->f, &(cm->evsrc[CM_EVSET_NULL3]))   != eslOK) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read E-value source record");
+    if (read_bin_string(cmfp->f, &(cm->evsrc[CM_EVSET_NONULL3])) != eslOK) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read E-value source record");
+  }
 
   /* p7 per-HMM-node band pads (1/e, flag-gated) */
   if (cmfp->format >= CM_FILE_1e && (cm->flags & CMH_P7NODEPAD)) {

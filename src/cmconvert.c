@@ -263,6 +263,13 @@ main(int argc, char **argv)
        * for the derived filter HMM. */
       if (do_upgrade) {
         if ((status = upgrade_model(go, cm, cmfp->format, user_pri, errbuf)) != eslOK) cm_Fail(errbuf);
+        /* E-value parameters in an older-format file came from that
+         * Infernal's cmcalibrate: record that, as cmcalibrate itself
+         * would, for cmcalibrate's replace guard (brief 26_0821-223). */
+        if ((cm->flags & CMH_EXPTAIL_STATS) && cm->evsrc[CM_EVSET_NULL3] == NULL &&
+            cm_SetEvalueSource(cm, CM_EVSET_NULL3, CM_EVSRC_CMCALIBRATE,
+                               (cmfp->format == CM_FILE_1) ? "1.0 (settings not recorded)" : "1.1 (settings not recorded)") != eslOK)
+          cm_Fail("failed to record E-value source for CM %s", cm->name);
       }
 
       /* Compute p7 per-node band pads and embed in CM, only with --p7pad and

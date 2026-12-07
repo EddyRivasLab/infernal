@@ -558,6 +558,14 @@ typedef struct expinfo_s {
 #define CM_EVSET_NONULL3 1
 #define CM_EVSET_N       2
 
+/* Where a CM's E-value parameter set came from, as recorded by its
+ * EVSOURCE line; returned by cm_GetEvalueSource() (brief 26_0821-223). */
+#define CM_EVSRC_NONE        0  /* the CM doesn't carry the set */
+#define CM_EVSRC_UNKNOWN     1  /* it does, with no EVSOURCE record (dev-build 1/e file) */
+#define CM_EVSRC_CMCALIBRATE 2  /* cmcalibrate */
+#define CM_EVSRC_FASTCAL     3  /* cmbuild's fast calibration */
+#define CM_EVSRC_OTHER       4  /* a program this version doesn't know */
+
 /***********************************************************************************
  * 10. CP9_t: a CM Plan 9 HMM 
  ***********************************************************************************/
@@ -2078,6 +2086,13 @@ typedef struct cm_s {
    * --nonull3. Produced by cmcalibrate --nonull3. NULL if not present;
    * the on-set expA above is UNTOUCHED. */
   ExpInfo_t       **expA_nonull3; /* null3-off exp tail stats, [0..EXP_NMODES-1]; NULL if not set */
+
+  /* where each E-value parameter set came from (the EVSOURCE lines):
+   * "<program> [<details>]", e.g. "cmcalibrate 1.2 -L 1.6 --seed 181 ...";
+   * NULL if not recorded. [CM_EVSET_NULL3] describes cm->expA,
+   * [CM_EVSET_NONULL3] cm->expA_nonull3. See cm_SetEvalueSource()
+   * (brief 26_0821-223). */
+  char            *evsrc[CM_EVSET_N];
 
   /* p7 hmms, added 08.05.08 */
   P7_HMM       *mlp7;         /* the maximum likelihood p7 HMM, built from the CM  */
@@ -4097,6 +4112,9 @@ extern int        cm_ExpModeMask(const CM_t *cm, int evset);
 extern int        cm_ExpRemoveMode(CM_t *cm, int evset, int exp_mode);
 extern char      *cm_ExpModeName(int exp_mode);
 extern char      *cm_ExpModeTag(int evset, int exp_mode);
+extern int        cm_SetEvalueSource(CM_t *cm, int evset, int evsrc, const char *details);
+extern int        cm_GetEvalueSource(const CM_t *cm, int evset, const char **opt_details);
+extern char      *cm_EvsetTag(int evset);
 
 /* from truncyk.c */
 void  SetMarginalScores_reproduce_i27(CM_t *cm);
