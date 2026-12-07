@@ -80,6 +80,13 @@
    CM whenever the file is read, and the file stores only their
    E-value parameters. The format also adds the null3-off E-value
    parameters above and consensus pseudoknot annotation (`PKNOT`).
+   Each set of CM E-value parameters records where it came from, on
+   an `EVSOURCE` line (`cmcalibrate` and its settings, or `cmbuild`'s
+   fast calibration); `cmconvert --upgrade` records Infernal 1.1's
+   `cmcalibrate` for a calibrated 1.1 model. A CM may carry E-value
+   parameters for only some of the four search modes (local/glocal,
+   CYK/Inside); `cmsearch` and `cmscan` then refuse a search that
+   needs a missing mode, naming it, as they refuse an uncalibrated CM.
    Infernal 1.1 cannot read `INFERNAL1/e` files: it stops with a file
    format error rather than misreading them.
 
@@ -91,6 +98,18 @@
    `--p7ere`, `--p7eent`, `--p7prior`, `--p7hprior` and `--p7hemit`, which
    controlled how the separate filter HMM was built, have been
    removed; `--p7ml` is still accepted and has no effect.
+
+ * **`cmcalibrate` no longer replaces existing E-value parameters
+   unless told to.** If a CM already has E-value parameters in the
+   set a run would write, `cmcalibrate` stops before doing any work,
+   says where the existing parameters came from (for an earlier
+   `cmcalibrate` run, with its settings), and leaves the file
+   unchanged. Give `--replace-cmcalibrate` to replace parameters from
+   `cmcalibrate` (including those of a model converted from Infernal
+   1.1), `--replace-fastcal` to replace those from `cmbuild`'s fast
+   calibration, or both. **Pipelines that recalibrate models on
+   purpose, such as rerunning `cmcalibrate` on a calibrated model,
+   must add the option.**
 
  * **`cmalign` can align whole viral genomes with default settings.**
    In 1.1.5, aligning a SARS-CoV-2 genome (about 30 kb) to a model

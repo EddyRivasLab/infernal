@@ -46,6 +46,7 @@ EFP7L    -10.0802 0.71104 -11.6110 0.71104 -4.4258 0.71104
 EFP7GF   -26.1339 0.39236
 EHP7L    -10.0802 0.71104 -11.8905 0.71104 -4.2317 0.71104
 EHP7GF   -18.7063 0.39236
+EVSOURCE ECM cmcalibrate 1.1 (settings not recorded)
 ECMLC    0.69050    -9.55632    -0.82028     1600000      499982  0.002400
 ECMGC    0.33713   -30.56949   -21.45119     1600000        8652  0.046232
 ECMLI    0.68481    -7.98572     0.30786     1600000      351369  0.003415
@@ -96,12 +97,18 @@ again. \prog{cmconvert} can still write \prog{INFERNAL1/a}, so that
 Infernal 1.1 can read a model (\prog{cmconvert --outfmt 1/a}, or
 plain \prog{cmconvert} of an \prog{INFERNAL1/a} file).
 \prog{INFERNAL1/a} can't store the \prog{P7NODEPAD}, \prog{PKNOT},
-\prog{F1F2F3CUT} and \prog{NONULL3\_xx} data described below:
+\prog{EVSOURCE} and \prog{NONULL3\_xx} data described below:
 \prog{cmconvert --outfmt 1/a} leaves them out (pseudoknot annotation
-only with \prog{--dropknots}). A single file must not mix
+only with \prog{--dropknots}). Nor can it store E-value parameters for
+only some search modes (see \prog{ECMLC} below): \prog{cmconvert
+--outfmt 1/a} refuses such a CM. A single file must not mix
 CMs in different formats. (Development versions of Infernal 1.2 also
 wrote formats \prog{INFERNAL1/b}, \prog{/c} and \prog{/d}, which were
-never released; Infernal 1.2 can't read them.)
+never released; Infernal 1.2 can't read them. They also wrote an
+\prog{F1F2F3CUT} line in \prog{INFERNAL1/e} files, which Infernal 1.2
+ignores, and a binary \prog{INFERNAL1/e} layout that Infernal 1.2
+refuses: press such files again, or convert them again with
+\prog{cmconvert -b}.)
 
 The CM format is divided into two regions. The first region contains
 textual information and miscalleneous parameters in a roughly
@@ -432,14 +439,42 @@ found by searches during preparation of the Rfam database.
   (\prog{INFERNAL1/e} format and later). Present if and only if the
   \prog{EFP7} lines are present and \prog{HP7} is not \prog{ml}.
 
+\item [\emprog{EVSOURCE <s1> <s2> [<s3>]}] Where a set of CM E-value
+  parameters came from. \prog{<s1>} names the set by its lines' tag:
+  \prog{ECM} for the \prog{ECMxx} lines below, \prog{NONULL3} for the
+  \prog{NONULL3\_xx} lines. \prog{<s2>} names the program that
+  computed them: \prog{cmcalibrate}, or \prog{fastcal} for
+  \prog{cmbuild}'s fast calibration. The rest of the line,
+  \prog{<s3>}, is a free-text description of the settings used: for
+  \prog{cmcalibrate}, the Infernal version, then the options that
+  determine the calibration (\prog{-L}, the random number seed it
+  used, the tail-fit settings, \prog{--beta} or \prog{--nonbanded},
+  and \prog{--random}, \prog{--gc} or \prog{--merge} if used); for a
+  CM converted from \prog{INFERNAL1/a} by \prog{cmconvert --upgrade},
+  \prog{1.1 (settings not recorded)}. Each \prog{EVSOURCE} line
+  directly precedes the lines of its set, and a set has at most one.
+  \prog{cmcalibrate} reads it to avoid replacing E-value parameters by
+  accident (see the \prog{cmcalibrate} man page). A set with no
+  \prog{EVSOURCE} line (in files written by development versions of
+  Infernal 1.2) is of unknown source. An \prog{EVSOURCE} line for a
+  set name this version doesn't know is ignored. Only present in
+  \prog{INFERNAL1/e} format. \textbf{Optional.}
+
 \item [\emprog{ECMLC <f1> <f2> <f3> <d1> <d2> <f4>}] Statistical
   parameters needed for E-value calculations for the CM CYK algorithm
-  in local mode. This line, along with the next three, with tags
-  \prog{ECMGC}, \prog{ECMLI}, and \prog{ECMGI}, must either all be
-  present or none of them must be present. If present, the model is
-  considered calibrated for E-value statistics. These lines will not
-  be present in a model after it is created by \prog{cmbuild} but will
-  be added by the \prog{cmcalibrate} program.  \prog{<f1>} and
+  in local mode. This line and the next three, with tags
+  \prog{ECMGC}, \prog{ECMLI}, and \prog{ECMGI}, give the parameters
+  for the four search modes (local/glocal, CYK/Inside). In
+  \prog{INFERNAL1/e} format any subset of the four may be present: a
+  model is calibrated for the modes whose lines are present, and
+  \prog{cmsearch} and \prog{cmscan} refuse a search that needs a
+  missing one (for example, a glocal search, \prog{-g}, of a model
+  with only the local lines). The final stage of a search needs the
+  line for its algorithm (Inside by default, CYK with \prog{--cyk})
+  and mode, and the CYK filter stage, unless it is turned off, needs
+  the CYK line for the mode. In \prog{INFERNAL1/a} format they must
+  either all be present or none of them must be present. These lines
+  are added by the \prog{cmcalibrate} program.  \prog{<f1>} and
   \prog{<f2>} are $\lambda$ and $\tau$, the slope and location
   parameters for exponential tails for local CYK scores. $\lambda$
   values must be positive. The remaining values were computed in
@@ -472,8 +507,8 @@ found by searches during preparation of the Rfam database.
   \prog{ECMLC} line above, but they calibrate the null3-off score
   distribution rather than the default null3-on one. This line, along
   with the next three, with tags \prog{NONULL3\_GC}, \prog{NONULL3\_LI},
-  and \prog{NONULL3\_GI}, must either all be present or none of them
-  must be present. They are added by \prog{cmcalibrate --nonull3},
+  and \prog{NONULL3\_GI}, may be present for any subset of the four
+  modes, as for the \prog{ECMxx} lines. They are added by \prog{cmcalibrate --nonull3},
   which keeps the default \prog{ECMxx} set already in the file (the
   ``store-both'' scheme described in
   section~\ref{section:calibration-limitations}), so a CM calibrated
@@ -485,12 +520,15 @@ found by searches during preparation of the Rfam database.
   calibrated, and a \prog{--nonull3} search of such a model falls back
   to the null3-on parameters with a warning. When present, the
   null3-off set is used in place of the \prog{ECMxx} set only when
-  \prog{--nonull3} is in effect; the default (null3-on) search path is
+  \prog{--nonull3} is in effect and it has every mode the search
+  needs (otherwise the search falls back, with the same warning); the default (null3-on) search path is
   unaffected. The tags deliberately do not begin with \prog{ECM} so
   that parsers of older Infernal versions silently skip them. Only
   present in \prog{INFERNAL1/e} format. In the \textbf{binary} CM
-  file format the same four parameter sets are written as an optional
-  block immediately following the \prog{ECMxx} (EXPTAIL) block. The
+  file format the present modes' parameters are written as an optional
+  block immediately following the \prog{ECMxx} (EXPTAIL) block; in
+  \prog{INFERNAL1/e}, each of the two blocks starts with a mask of the
+  modes it holds, and the two \prog{EVSOURCE} records follow them. The
   binary form of \prog{INFERNAL1/e} (written by \prog{cmconvert -b}
   and \prog{cmpress}) has its own magic number, which an older
   Infernal cleanly rejects rather than misreading the file; it also
