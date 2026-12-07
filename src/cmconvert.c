@@ -391,7 +391,7 @@ configure_model(CM_t *cm, char *errbuf, int set_filter, int format)
   lmsvL = lvitL = 200;
   lfwdL = 100;
   gfwdL = ESL_MAX(100, 2.*cm->clen);
-  lmsvN = lvitN = lfwdN = gfwdN = 200;
+  lmsvN = lvitN = lfwdN = gfwdN = 200; /* the glocal Fwd tau correction is applied at this N (brief 26_0824-106) */
   lftailp = 0.055;
   gftailp = 0.065;
 

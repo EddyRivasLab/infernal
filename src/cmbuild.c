@@ -2787,7 +2787,7 @@ build_and_calibrate_p7_filter(const ESL_GETOPTS *go, const struct cfg_s *cfg, ch
     co.lvitN   = 10000;
     co.lfwdN   = 10000;
     co.lftailp = 0.01;
-    if(! do_sim) { 
+    if(! do_sim) { /* cm_p7_Calibrate() applies the glocal Fwd tau correction at this N (brief 26_0824-106) */
       co.gfwdN   = 10000;
       co.gftailp = 0.01;
     }

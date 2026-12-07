@@ -573,8 +573,11 @@ Set the number of sampled sequences for local Forward filter HMM calibration to
 Set the number of sampled sequences for glocal Forward filter HMM
 calibration to
 .I <n>.
-4 by default (5000 with
+By default 48 for models of fewer than 4000 consensus positions and
+8 for longer ones (5000 with
 .BR --Esim ).
+More sequences make the glocal Forward statistics more accurate, at
+the cost of build time.
 
 .B --Esim
 Simulate the glocal Forward filter HMM E-value parameters instead of
@@ -596,13 +599,16 @@ or
 .B --eset
 below the effective sequence number that default weighting would
 choose) leave its relative entropy below the default target gets
-predicted statistics from a predictor fit to such models if it has at
-most 807 consensus positions and its filter HMM's mean match relative
-entropy is at least 0.10 bits. Otherwise this option is turned on for
-it, with a NOTE line in the per-model output, because the predictors
-are unreliable (mean match relative entropy below 0.10 bits) or
-untested (more than 807 positions) for such models. For models of more
-than a thousand positions this can take an hour or more.
+predicted statistics from a predictor fit to such models if its filter
+HMM's mean match relative entropy is at least 0.10 bits and either it
+has at most 807 consensus positions or its composition is not strongly
+biased: the relative entropy of the filter HMM's average match emission
+distribution is less than 0.04 of its mean match relative entropy.
+Otherwise this option is turned on for it, with a NOTE line in the
+per-model output, because the predictor is unreliable for such models
+(mean match relative entropy below 0.10 bits, or more than 807
+positions with a biased composition). For models of more than a
+thousand positions this can take an hour or more.
 
 .PP
 Use 
