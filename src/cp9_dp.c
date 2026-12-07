@@ -590,11 +590,497 @@ cp9_ViterbiBackward(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int i0, 
 }
 
 
+/*****************************************************************
+ * Float CP9 Forward/Backward for HMM bands.
+ *
+ * The CP9 HMM bands for CM alignment and search (hmmband.c) come from
+ * posterior probabilities calculated by the Forward and Backward
+ * algorithms below, in float log2 (bit) space with FLogsum(). Up to
+ * Infernal 1.1.5 these were scaled-integer (ILogsum()) calculations;
+ * their milli-bit rounding made the Forward and Backward totals
+ * disagree by up to ~0.03 bits, which shifted posterior mass along the
+ * model, and node occupancies exceeded 1 (brief 26_0821-208).
+ *
+ * The DP is done one row at a time by the cp9_FwdRow*() and
+ * cp9_BckRow*() functions, which the full-matrix cp9_Forward() and
+ * cp9_Backward() and the checkpointed band calculation
+ * (cp9_dp_ckpt.c) share, so that both give the same values. Likewise
+ * cp9_PostRowMass() and cp9_PostRow() turn a row of Forward and
+ * Backward cells into posterior probabilities, each row normalized by
+ * its own total mass (as HMMER3's posterior decoding does), which
+ * removes the slow drift of the float Forward and Backward cells along
+ * the sequence (brief 26_0821-209).
+ *
+ * The scores are the CP9's int scores converted to bits (CP9_FSC,
+ * cp9_FScCreate()), so the only difference from the int calculation
+ * is the arithmetic.
+ *****************************************************************/
+
+/* Function:  cp9_FScCreate()
+ * Synopsis:  Float (bit) copies of a CP9 HMM's scores.
+ *
+ * Purpose:   Create and return a CP9_FSC with the transition and
+ *            emission scores of <cp9> in bits: each int score divided
+ *            by INTSCALE, -eslINFINITY for an impossible one (<=
+ *            -INFTY). Made from the int scores when needed, not stored
+ *            with the HMM, since the int scores are changed in place
+ *            when the HMM is configured (local begins and ends,
+ *            truncation).
+ *
+ * Returns:   the new object, or NULL on allocation failure.
+ */
+CP9_FSC *
+cp9_FScCreate(CP9_t *cp9)
+{
+  int      status;
+  CP9_FSC *S  = NULL;
+  int      M  = cp9->M;
+  int      Kp = cp9->abc->Kp;
+  int      x, k;
+  int64_t  n;
+
+  ESL_ALLOC(S, sizeof(CP9_FSC));
+  S->M   = M;
+  S->Kp  = Kp;
+  S->mem = NULL;
+  S->msc = S->isc = NULL;
+  n = (int64_t) (M+1) * cp9O_NTRANS + (int64_t) 2 * Kp * (M+1);
+  ESL_ALLOC(S->mem, sizeof(float) * n);
+  ESL_ALLOC(S->msc, sizeof(float *) * Kp);
+  ESL_ALLOC(S->isc, sizeof(float *) * Kp);
+  S->tsc = S->mem;
+  for(x = 0; x < (M+1) * cp9O_NTRANS; x++)
+    S->tsc[x] = (cp9->otsc[x] <= -INFTY) ? -eslINFINITY : (float) cp9->otsc[x] / INTSCALE;
+  for(x = 0; x < Kp; x++) {
+    S->msc[x] = S->mem + (M+1) * cp9O_NTRANS + (int64_t) (2*x)   * (M+1);
+    S->isc[x] = S->mem + (M+1) * cp9O_NTRANS + (int64_t) (2*x+1) * (M+1);
+    for(k = 0; k <= M; k++) {
+      S->msc[x][k] = (k == 0 || cp9->msc[x][k] <= -INFTY) ? -eslINFINITY : (float) cp9->msc[x][k] / INTSCALE;
+      S->isc[x][k] = (cp9->isc[x][k] <= -INFTY)           ? -eslINFINITY : (float) cp9->isc[x][k] / INTSCALE;
+    }
+  }
+  S->el_selfsc = (cp9->el_selfsc <= -INFTY) ? -eslINFINITY : (float) cp9->el_selfsc / INTSCALE;
+  return S;
+
+ ERROR:
+  cp9_FScDestroy(S);
+  return NULL;
+}
+
+/* Function:  cp9_FScDestroy()
+ */
+void
+cp9_FScDestroy(CP9_FSC *S)
+{
+  if(S == NULL) return;
+  if(S->mem) free(S->mem);
+  if(S->msc) free(S->msc);
+  if(S->isc) free(S->isc);
+  free(S);
+}
+
+#define FTSC(s,k) (tsc[(k) * cp9O_NTRANS + (s)])
+
+/* Function:  cp9_FwdRow0()
+ * Synopsis:  Forward row 0 (no residue emitted yet).
+ *
+ * Purpose:   Fill row <cur> of a float CP9 Forward matrix for position
+ *            i0-1, before any residue is emitted: only M_0 (the begin
+ *            state) and the delete states can be occupied. Return the
+ *            end state score of the row (the all-delete parse).
+ */
+float
+cp9_FwdRow0(CP9_t *cp9, const CP9_FSC *S, CP9_FROW *cur)
+{
+  const float *tsc = S->tsc;
+  int   M = cp9->M;
+  int   k;
+
+  cur->m[0]  = 0.;            /* M_0 is state B, and everything starts in B */
+  cur->i[0]  = -eslINFINITY;  /* I_0 is state N, can't get here without emitting */
+  cur->d[0]  = -eslINFINITY;  /* D_0 doesn't exist */
+  cur->el[0] = -eslINFINITY;  /* can't go from B to EL state */
+  for (k = 1; k <= M; k++) {
+    cur->m[k] = cur->i[k] = cur->el[k] = -eslINFINITY; /* need seq to get here */
+    cur->d[k] = FLogsum(FLogsum(cur->m[k-1] + FTSC(cp9O_MD,k-1),
+                                cur->i[k-1] + FTSC(cp9O_ID,k-1)),
+                        cur->d[k-1] + FTSC(cp9O_DD,k-1));
+  }
+  return cur->d[M] + FTSC(cp9O_DM,M); /* a full parse through all delete states */
+}
+
+/* Function:  cp9_FwdRow()
+ * Synopsis:  Forward row for one residue.
+ *
+ * Purpose:   Fill Forward row <cur> for a residue <x> from the row
+ *            for the previous position, <prv>. If <do_scan>, a parse
+ *            may begin at this position (M_0 is reachable without
+ *            emitting). Return the end state score of the row: the
+ *            summed score of parses that end with this residue.
+ */
+float
+cp9_FwdRow(CP9_t *cp9, const CP9_FSC *S, ESL_DSQ x, int do_scan, const CP9_FROW *prv, CP9_FROW *cur)
+{
+  const float *tsc = S->tsc;
+  const float *isc = S->isc[x];
+  const float *msc = S->msc[x];
+  float el_selfsc  = S->el_selfsc;
+  float endsc      = -eslINFINITY;
+  float sc;
+  int   M = cp9->M;
+  int   k, c;
+
+  /* In a scan, a parse can begin at any position. */
+  cur->m[0]  = (do_scan == TRUE) ? 0. : -eslINFINITY;
+  cur->d[0]  = -eslINFINITY;  /* D_0 is non-existent */
+  cur->el[0] = -eslINFINITY;  /* no EL state for node 0 */
+
+  sc = FLogsum(FLogsum(prv->m[0] + FTSC(cp9O_MI,0),
+                       prv->i[0] + FTSC(cp9O_II,0)),
+               prv->d[0] + FTSC(cp9O_DI,0));
+  cur->i[0] = sc + isc[0];
+
+  for (k = 1; k <= M; k++) {
+    /* match state */
+    sc = FLogsum(FLogsum(prv->m[k-1] + FTSC(cp9O_MM,k-1),
+                         prv->i[k-1] + FTSC(cp9O_IM,k-1)),
+                 FLogsum(prv->d[k-1] + FTSC(cp9O_DM,k-1),
+                         prv->m[0]   + FTSC(cp9O_BM,k  )));
+    /* the possibility we came from an EL (the transition score to EL was added on entering it) */
+    for(c = 0; c < cp9->el_from_ct[k]; c++)
+      sc = FLogsum(sc, prv->el[cp9->el_from_idx[k][c]]);
+    cur->m[k] = sc + msc[k];
+
+    /* E state update */
+    endsc = FLogsum(endsc, cur->m[k] + FTSC(cp9O_ME,k));
+
+    /* insert state */
+    sc = FLogsum(FLogsum(prv->m[k] + FTSC(cp9O_MI,k),
+                         prv->i[k] + FTSC(cp9O_II,k)),
+                 prv->d[k] + FTSC(cp9O_DI,k));
+    cur->i[k] = sc + isc[k];
+
+    /* delete state */
+    sc = FLogsum(FLogsum(cur->m[k-1] + FTSC(cp9O_MD,k-1),
+                         cur->i[k-1] + FTSC(cp9O_ID,k-1)),
+                 cur->d[k-1] + FTSC(cp9O_DD,k-1));
+    cur->d[k] = sc;
+
+    /* EL state; not every node has one (e.g. nodes that map to the right half of a MATP) */
+    sc = -eslINFINITY;
+    if((cp9->flags & CPLAN9_EL) && cp9->has_el[k])
+      sc = FLogsum(cur->m[k]  + FTSC(cp9O_MEL,k), /* from this node's match state */
+                   prv->el[k] + el_selfsc);       /* from this node's EL state, emitting this residue */
+    cur->el[k] = sc;
+  }
+  endsc = FLogsum(FLogsum(endsc, cur->d[M] + FTSC(cp9O_DM,M)), /* D_M -> E */
+                  cur->i[M] + FTSC(cp9O_IM,M));                /* I_M -> E */
+  for(c = 0; c < cp9->el_from_ct[M+1]; c++)
+    endsc = FLogsum(endsc, cur->el[cp9->el_from_idx[M+1][c]]);
+  return endsc;
+}
+
+/* Function:  cp9_BckRowL()
+ * Synopsis:  Backward row for the final residue.
+ *
+ * Purpose:   Fill Backward row <cur> for the final residue <x> of the
+ *            target (position j0), where every parse ends.
+ */
+void
+cp9_BckRowL(CP9_t *cp9, const CP9_FSC *S, ESL_DSQ x, CP9_FROW *cur)
+{
+  const float *tsc = S->tsc;
+  int M = cp9->M;
+  int k, c;
+
+  /* EL_k -> E, for all valid k; the EL transition score is added on entering EL */
+  for (k = 1; k <= M; k++) cur->el[k] = -eslINFINITY;
+  if(cp9->flags & CPLAN9_EL) {
+    for(c = 0; c < cp9->el_from_ct[M+1]; c++)
+      cur->el[cp9->el_from_idx[M+1][c]] = 0.;
+  }
+
+  cur->m[M]  = 0. + FLogsum(cur->el[M] + FTSC(cp9O_MEL,M), /* M_M <- EL_M <- E, 0 EL self loops */
+                            FTSC(cp9O_ME,M));              /* M_M <- E */
+  cur->m[M] += S->msc[x][M];
+  cur->i[M]  = 0. + FTSC(cp9O_IM,M);                       /* I_M <- E */
+  cur->i[M] += S->isc[x][M];
+  cur->d[M]  = FTSC(cp9O_DM,M);                            /* D_M <- E */
+
+  for (k = M-1; k >= 1; k--) {
+    cur->m[k]  = 0 + FTSC(cp9O_ME,k);                      /* M_k <- E */
+    cur->m[k]  = FLogsum(cur->m[k], cur->d[k+1] + FTSC(cp9O_MD,k));
+    if(cp9->flags & CPLAN9_EL)
+      cur->m[k]  = FLogsum(cur->m[k], cur->el[k] + FTSC(cp9O_MEL,k));
+    cur->m[k] += S->msc[x][k];
+
+    cur->i[k]  = cur->d[k+1] + FTSC(cp9O_ID,k);
+    cur->i[k] += S->isc[x][k];
+
+    cur->d[k]  = cur->d[k+1] + FTSC(cp9O_DD,k);
+  }
+
+  /* M_0 is the B state, a non-emitter */
+  cur->m[0]  = cur->d[1] + FTSC(cp9O_MD,0);              /* B -> D_1, all deletes */
+  cur->i[0]  = cur->d[1] + FTSC(cp9O_ID,0);
+  cur->i[0] += S->isc[x][0];
+  cur->d[0]  = -eslINFINITY; /* D_0 doesn't exist */
+  cur->el[0] = -eslINFINITY; /* EL_0 doesn't exist */
+}
+
+/* Function:  cp9_BckRow()
+ * Synopsis:  Backward row for an interior residue.
+ *
+ * Purpose:   Fill Backward row <cur> for residue <x> (any position
+ *            but the final one) from the row for the next position,
+ *            <prv>. If <do_scan>, a parse may end at this position.
+ */
+void
+cp9_BckRow(CP9_t *cp9, const CP9_FSC *S, ESL_DSQ x, int do_scan, const CP9_FROW *prv, CP9_FROW *cur)
+{
+  const float *tsc = S->tsc;
+  const float *msc = S->msc[x];
+  const float *isc = S->isc[x];
+  float el_selfsc  = S->el_selfsc;
+  int M = cp9->M;
+  int k, c;
+
+  for (k = 0; k <= M; k++) cur->el[k] = -eslINFINITY;
+
+  /* EL_M from itself, emitting the next residue. (Up to 1.1.5 this read
+   * the EL_M cell just reset above instead of prv's, so Backward lacked
+   * the EL_M self loop that Forward has, and their totals differed even
+   * in exact arithmetic; brief 26_0821-218.) */
+  if((cp9->flags & CPLAN9_EL) && (cp9->has_el[M]))
+    cur->el[M] = prv->el[M] + el_selfsc;
+
+  /* EL_k -> M_M, which has no transition score */
+  if(cp9->flags & CPLAN9_EL) {
+    for(c = 0; c < cp9->el_from_ct[M]; c++)
+      cur->el[cp9->el_from_idx[M][c]] = FLogsum(cur->el[cp9->el_from_idx[M][c]], prv->m[M]);
+  }
+  /* In a scan, a parse can end at any position: EL_k -> E. (Up to 1.1.5
+   * this set the EL cells to 0, discarding the terms above; brief
+   * 26_0821-218.) */
+  if(do_scan && (cp9->flags & CPLAN9_EL)) {
+    for(c = 0; c < cp9->el_from_ct[M+1]; c++)
+      cur->el[cp9->el_from_idx[M+1][c]] = FLogsum(cur->el[cp9->el_from_idx[M+1][c]], 0.);
+  }
+
+  /* M_M, I_M, D_M. Every term of a match or insert cell, including, in a
+   * scan, ending the parse here (-> E), precedes the emission of this
+   * residue, which is added last. (Up to 1.1.5 the scan's end terms, and
+   * M_M -> EL_M, were added after the emission, so those parses lacked
+   * it and Forward and Backward disagreed; brief 26_0821-218.) */
+  cur->m[M] = prv->i[M] + FTSC(cp9O_MI,M);
+  if((cp9->flags & CPLAN9_EL) && (cp9->has_el[M]))
+    cur->m[M] = FLogsum(cur->m[M], cur->el[M] + FTSC(cp9O_MEL,M));
+  if(do_scan)
+    cur->m[M] = FLogsum(cur->m[M], FTSC(cp9O_ME,M));   /* M_M -> E */
+  cur->m[M] += msc[M];
+
+  cur->i[M] = prv->i[M] + FTSC(cp9O_II,M);
+  if(do_scan)
+    cur->i[M] = FLogsum(cur->i[M], FTSC(cp9O_IM,M));   /* I_M -> E */
+  cur->i[M] += isc[M];
+
+  cur->d[M] = prv->i[M] + FTSC(cp9O_DI,M);
+  if(do_scan)
+    cur->d[M] = FLogsum(cur->d[M], FTSC(cp9O_DM,M));   /* D_M -> E */
+
+  for (k = M-1; k >= 1; k--) {
+    /* EL_k' -> M_k for all valid k', and EL_k -> EL_k */
+    if(cp9->flags & CPLAN9_EL) {
+      for(c = 0; c < cp9->el_from_ct[k]; c++)
+        cur->el[cp9->el_from_idx[k][c]] = FLogsum(cur->el[cp9->el_from_idx[k][c]], prv->m[k]);
+    }
+    if((cp9->flags & CPLAN9_EL) && (cp9->has_el[k]))
+      cur->el[k] = FLogsum(cur->el[k], prv->el[k] + el_selfsc);
+
+    cur->m[k]  = FLogsum(FLogsum((prv->m[k+1] + FTSC(cp9O_MM,k)),
+                                 (prv->i[k]   + FTSC(cp9O_MI,k))),
+                         (cur->d[k+1] + FTSC(cp9O_MD,k)));
+    if((cp9->flags & CPLAN9_EL) && (cp9->has_el[k]))
+      cur->m[k] = FLogsum(cur->m[k], cur->el[k] + FTSC(cp9O_MEL,k)); /* score for entering EL */
+    if(do_scan) /* M_k -> E */
+      cur->m[k] = FLogsum(cur->m[k], FTSC(cp9O_ME,k));
+    cur->m[k] += msc[k];
+
+    cur->i[k]  = FLogsum(FLogsum((prv->m[k+1] + FTSC(cp9O_IM,k)),
+                                 (prv->i[k]   + FTSC(cp9O_II,k))),
+                         (cur->d[k+1] + FTSC(cp9O_ID,k)));
+    cur->i[k] += isc[k];
+
+    cur->d[k]  = FLogsum(FLogsum((prv->m[k+1] + FTSC(cp9O_DM,k)),
+                                 (prv->i[k]   + FTSC(cp9O_DI,k))),
+                         (cur->d[k+1] + FTSC(cp9O_DD,k)));
+  }
+  /* k == 0 */
+  cur->i[0]  = FLogsum(FLogsum((prv->m[1] + FTSC(cp9O_IM,0)),
+                               (prv->i[0] + FTSC(cp9O_II,0))),
+                       (cur->d[1] + FTSC(cp9O_ID,0)));
+  cur->i[0] += isc[0];
+  cur->d[0]  = -eslINFINITY; /* D_0 does not exist */
+  cur->el[0] = -eslINFINITY; /* EL_0 does not exist */
+
+  /* M_0 is the B state, a non-emitter, reached from any match by a begin transition */
+  cur->m[0] = -eslINFINITY;
+  for (k = M; k >= 1; k--)
+    cur->m[0] = FLogsum(cur->m[0], (prv->m[k] + FTSC(cp9O_BM,k)));
+  cur->m[0] = FLogsum(cur->m[0], (prv->i[0] + FTSC(cp9O_MI,0)));
+  cur->m[0] = FLogsum(cur->m[0], (cur->d[1] + FTSC(cp9O_MD,0)));   /* B -> D_1 */
+}
+
+/* Function:  cp9_BckRow0()
+ * Synopsis:  Backward row 0 (no residue emitted yet).
+ *
+ * Purpose:   Fill Backward row <cur> for position i0-1 from the row for
+ *            i0, <prv>. Only M_0 and the delete states can be occupied.
+ *            If <do_scan>, a parse may end here (the all-delete parse).
+ */
+void
+cp9_BckRow0(CP9_t *cp9, const CP9_FSC *S, int do_scan, const CP9_FROW *prv, CP9_FROW *cur)
+{
+  const float *tsc = S->tsc;
+  int M = cp9->M;
+  int k;
+
+  for (k = 1; k <= M; k++) cur->el[k] = -eslINFINITY;
+
+  cur->m[M]  = -eslINFINITY;  /* need seq to get here */
+  cur->i[M]  = -eslINFINITY;  /* need seq to get here */
+  cur->el[M] = -eslINFINITY;  /* first emitted residue can't be from an EL */
+  cur->d[M]  = prv->i[M] + FTSC(cp9O_DI,M);
+  if(do_scan) /* D_M <- E */
+    cur->d[M] = FLogsum(cur->d[M], (FTSC(cp9O_DM,M) + 0));
+  for (k = M-1; k >= 1; k--) {
+    cur->m[k]  = -eslINFINITY;
+    cur->i[k]  = -eslINFINITY;
+    cur->el[k] = -eslINFINITY;
+    cur->d[k]  = FLogsum(FLogsum((prv->m[k+1] + FTSC(cp9O_DM,k)),
+                                 (prv->i[k]   + FTSC(cp9O_DI,k))),
+                         (cur->d[k+1] + FTSC(cp9O_DD,k)));
+  }
+  cur->i[0]  = -eslINFINITY; /* need seq to get here */
+  cur->d[0]  = -eslINFINITY; /* D_0 does not exist */
+  cur->el[0] = -eslINFINITY; /* EL_0 does not exist */
+
+  cur->m[0] = -eslINFINITY;
+  for (k = M; k >= 1; k--)
+    cur->m[0] = FLogsum(cur->m[0], (prv->m[k] + FTSC(cp9O_BM,k)));
+  cur->m[0] = FLogsum(cur->m[0], (prv->i[0] + FTSC(cp9O_MI,0)));
+  cur->m[0] = FLogsum(cur->m[0], (cur->d[1] + FTSC(cp9O_MD,0)));   /* B -> D_1 */
+}
+
+/* 2^(sc - Z) in double, 0. below 2^-CP9_POST_MINLOG2 (or for an impossible sc) */
+#define CP9_POST_MINLOG2 60.
+static inline double
+cp9_post_exp2(double sc, double Z)
+{
+  double v = sc - Z;
+  return (v > -CP9_POST_MINLOG2) ? exp2(v) : 0.;
+}
+
+/* Function:  cp9_PostRowMass()
+ * Synopsis:  Total posterior mass of the residue of one row.
+ *
+ * Purpose:   Return the summed Forward*Backward product of the ways
+ *            residue <x> of row r >= 1 is emitted, relative to 2^<Z>
+ *            (Z a reference total score, in bits): by a match state
+ *            M_k (k >= 1), an insert state I_k (k >= 0), or an EL_k
+ *            self loop (EL_k at row r-1 to EL_k at row r). These are
+ *            disjoint and, for a parse that must emit residue r, cover
+ *            every parse, so with exact arithmetic the result is
+ *            2^(P - Z) for P the total score of all parses, the same
+ *            for every row. <F> and <B> are the row's Forward and
+ *            Backward cells, <Fprv> the Forward cells of row r-1.
+ */
+double
+cp9_PostRowMass(CP9_t *cp9, const CP9_FSC *S, ESL_DSQ x, const CP9_FROW *Fprv, const CP9_FROW *F, const CP9_FROW *B, double Z)
+{
+  const float *msc = S->msc[x];
+  const float *isc = S->isc[x];
+  int    M = cp9->M;
+  int    k;
+  double mass = 0.;
+  int    has_el = (cp9->flags & CPLAN9_EL) ? TRUE : FALSE;
+
+  mass += cp9_post_exp2((double) F->i[0] + (double) B->i[0] - (double) isc[0], Z);
+  for(k = 1; k <= M; k++) {
+    mass += cp9_post_exp2((double) F->m[k] + (double) B->m[k] - (double) msc[k], Z);
+    mass += cp9_post_exp2((double) F->i[k] + (double) B->i[k] - (double) isc[k], Z);
+    if(has_el && cp9->has_el[k])
+      mass += cp9_post_exp2((double) Fprv->el[k] + (double) S->el_selfsc + (double) B->el[k], Z);
+  }
+  return mass;
+}
+
+/* Function:  cp9_PostRow()
+ * Synopsis:  Posterior probabilities of one row.
+ *
+ * Purpose:   Calculate the posterior probabilities of the match,
+ *            insert and delete states of one row from its Forward
+ *            (<F>) and Backward (<B>) cells: 2^(F + B - e - Z) / <norm>,
+ *            for e the emission score of residue <x> (counted in both F
+ *            and B) and <norm> the row's total mass relative to 2^<Z>
+ *            (cp9_PostRowMass() plus, in a scan, the mass of parses
+ *            that begin after or end before this residue). Row 0 (no
+ *            residue; <x> is ignored) has only M_0 and delete states.
+ *            Store the posteriors as floats in <pm>, <pi>, <pd>
+ *            [0..M], which may be <B>'s own arrays. The emission
+ *            posteriors of a row r >= 1 then sum to 1 (up to the scan
+ *            masses), whatever slow drift the float Forward and
+ *            Backward accumulated along the sequence (brief
+ *            26_0821-209).
+ */
+void
+cp9_PostRow(CP9_t *cp9, const CP9_FSC *S, int is_row0, ESL_DSQ x, const CP9_FROW *F, const CP9_FROW *B,
+            double Z, double norm, float *pm, float *pi, float *pd)
+{
+  int    M = cp9->M;
+  int    k;
+  double s = (norm > 0.) ? 1. / norm : 0.;
+
+  if(is_row0) {
+    pm[0] = (float) (cp9_post_exp2((double) F->m[0] + (double) B->m[0], Z) * s);
+    pi[0] = 0.;
+    pd[0] = 0.;
+    for(k = 1; k <= M; k++) {
+      pm[k] = 0.;
+      pi[k] = 0.;
+      pd[k] = (float) (cp9_post_exp2((double) F->d[k] + (double) B->d[k], Z) * s);
+    }
+  }
+  else {
+    const float *msc = S->msc[x];
+    const float *isc = S->isc[x];
+    pm[0] = (float) (cp9_post_exp2((double) F->m[0] + (double) B->m[0], Z) * s); /* a scan's parse begins here */
+    pi[0] = (float) (cp9_post_exp2((double) F->i[0] + (double) B->i[0] - (double) isc[0], Z) * s);
+    pd[0] = 0.;  /* D_0 doesn't exist */
+    for(k = 1; k <= M; k++) {
+      pm[k] = (float) (cp9_post_exp2((double) F->m[k] + (double) B->m[k] - (double) msc[k], Z) * s);
+      pi[k] = (float) (cp9_post_exp2((double) F->i[k] + (double) B->i[k] - (double) isc[k], Z) * s);
+      pd[k] = (float) (cp9_post_exp2((double) F->d[k] + (double) B->d[k], Z) * s);
+    }
+  }
+}
+
+/* view of row r of a float CP9 matrix */
+static inline void
+cp9_fmx_row(CP9_FMX *mx, int r, CP9_FROW *row)
+{
+  row->m  = mx->mmx[r];
+  row->i  = mx->imx[r];
+  row->d  = mx->dmx[r];
+  row->el = mx->elmx[r];
+}
+
 /* Function: cp9_Forward()
  * 
  * Purpose:  Runs the Forward dynamic programming algorithm on an
- *           input subsequence (i0-j0). Complements cp9_Backward().  
- *           Somewhat flexible based on input options as follows:
+ *           input subsequence (i0-j0), in float log2 (bit) space.
+ *           Complements cp9_Backward(). Somewhat flexible based on
+ *           input options as follows:
  *
  *           if(be_efficient): only allocates 2 rows of the Forward
  *           matrix, else allocates full L+1 matrix.
@@ -632,7 +1118,7 @@ cp9_ViterbiBackward(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int i0, 
  *                         (leftmost) posn was ip.
  *
  *           Note: if ip=0, only D_k and M_0 states can have 
- *                 non-IMPOSSIBLE values. 
+ *                 non-impossible values. 
  *
  *           if(do_scan) the 'i0..ip' in the above definitions is
  *           changed to iE..ip such that i0 <= iE <= ip. Meaning
@@ -641,218 +1127,101 @@ cp9_ViterbiBackward(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int i0, 
  *           emitting a subseq starting anywhere from i0..ip and 
  *           ending at ip. 
  *
+ *           The rows are calculated by cp9_FwdRow0() and cp9_FwdRow().
+ *           mx->erow[ip] is the end state score of row ip: the summed
+ *           score of parses that end at position ip.
  *
  * Args:
  *           cp9       - the cp9 HMM
  *           errbuf    - char buffer for error messages
+ *           mx        - the float DP matrix, grown here
  *           dsq       - sequence in digitized form
  *           i0        - start of target subsequence (1 for beginning of dsq)
  *           j0        - end of target subsequence (L for end of dsq)
  *           do_scan   - TRUE if we're scanning, HMM can start to emit anywhere i0..j0,
  *                       FALSE if we're not, HMM must start emitting at i0, end emitting at j0
  *           doing_align  - TRUE if reason we've called this function is to help get posteriors
- *                          for CM alignment, in which case we can skip the traceback. 
+ *                          for CM alignment
  *           be_efficient- TRUE to keep only 2 rows of DP matrix in memory, FALSE keep whole thing
- *           ret_psc   - RETURN: int log odds Forward score for each end point [0..(j0-i0+1)]
- *           ret_maxres- RETURN: start position that gives maximum score max argmax_i sc[i]
+ *           ret_psc   - RETURN: log odds Forward score (bits) for each end point [0..(j0-i0+1)]
+ *           ret_maxres- RETURN: end position that gives maximum score max argmax_i sc[i]
  *           ret_sc    - RETURN: see below
  *
- * Returns:  <ret_sc>: if(!do_scan)     log P(S|M)/P(S|R), as a bit score
+ * Returns:  <ret_sc>: if(doing_align) log P(S|M)/P(S|R), as a bit score
  *                     else         max log P(S|M)/P(S|R), for argmax subseq S of input seq i0..j0,
  *           eslOK on success; 
  *           eslEINCOMPAT on contract violation;
  */
 int
-cp9_Forward(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int i0, int j0, int do_scan, int doing_align, 
-	    int be_efficient, int **ret_psc, int *ret_maxres, float *ret_sc)
+cp9_Forward(CP9_t *cp9, char *errbuf, CP9_FMX *mx, ESL_DSQ *dsq, int i0, int j0, int do_scan, int doing_align, 
+	    int be_efficient, float **ret_psc, int *ret_maxres, float *ret_sc)
 {
-  int          status;
-  int          j;           /*     actual   position in the subsequence                     */
-  int          jp;          /* j': relative position in the subsequence                     */
-  int          cur, prv;    /* rows in DP matrix 0 or 1                                     */
-  int          k;           /* CP9 HMM node position                                        */
-  int          L;           /* j0-i0+1: subsequence length                                  */
-  int        **mmx;         /* DP matrix for match  state scores [0..1][0..cp9->M]      */
-  int        **imx;         /* DP matrix for insert state scores [0..1][0..cp9->M]      */
-  int        **dmx;         /* DP matrix for delete state scores [0..1][0..cp9->M]      */
-  int        **elmx;        /* DP matrix for EL state scores [0..1][0..cp9->M]          */
-  int         *erow;        /* end score for each position [0..1]                           */
-  int         *scA;         /* prob (seq from j0..jp | HMM) [0..jp..cp9->M]             */
-  float        fsc;         /* float log odds score                                         */
-  float        best_sc;     /* score of best hit overall                                    */
-  float        best_pos;    /* residue (j) giving best_sc, where best hit ends              */
-  int          nrows = 2;   /* number of rows for the dp matrix                             */
-  int          c;           /* counter for EL states                                        */
-  int          M;           /* cp9->M, query length, number of consensus nodes of model */
+  int       status;
+  int       j;           /* actual position in the subsequence      */
+  int       jp;          /* j': relative position in the subsequence */
+  int       cur, prv;    /* rows in DP matrix                        */
+  int       L;           /* j0-i0+1: subsequence length              */
+  float   **mmx, **imx, **dmx, **elmx;
+  float    *erow;        /* end score for each position              */
+  float    *scA = NULL;  /* end score for each position [0..L]       */
+  float     best_sc;     /* score of best hit overall                */
+  int       best_pos;    /* residue (j) giving best_sc               */
+  int       nrows;
+  CP9_FSC  *S   = NULL;
+  CP9_FROW  rc, rp;
 
   /* Contract checks */
-  if(cp9 == NULL)                  ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Forward, cp9 is NULL.\n");
-  if(dsq == NULL)                      ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Forward, dsq is NULL.");
-  if(mx == NULL)                       ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Forward, mx is NULL.\n");
-    
-  best_sc     = IMPOSSIBLE;
-  best_pos    = -1;
+  if(cp9 == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Forward, cp9 is NULL.\n");
+  if(dsq == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Forward, dsq is NULL.");
+  if(mx == NULL)  ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Forward, mx is NULL.\n");
+
   L = j0-i0+1;
-  M = cp9->M;
+  nrows = (be_efficient) ? 1 : L; /* mx will be 2 or L+1 rows */
+  if((status = GrowCP9FMatrix(mx, errbuf, nrows, cp9->M, NULL, NULL, &mmx, &imx, &dmx, &elmx, &erow)) != eslOK) return status;
+  if((S = cp9_FScCreate(cp9)) == NULL) goto ERROR;
+  ESL_ALLOC(scA, sizeof(float) * (L+1));
 
-  int const *tsc = cp9->otsc; /* ptr to efficiently ordered transition scores           */
-
-  /* Grow DP matrix if nec, to either 2 rows or L+1 rows (depending on be_efficient), 
-   * stays M+1 columns */
-  if(be_efficient) nrows = 1; /* mx will be 2 rows */
-  else             nrows = L; /* mx will be L+1 rows */
-  if((status = GrowCP9Matrix(mx, errbuf, nrows, M, NULL, NULL, &mmx, &imx, &dmx, &elmx, &erow)) != eslOK) return status;
-  ESL_DPRINTF1(("#DEBUG: cp9_Forward(): CP9 matrix size: %.8f Mb rows: %d.\n", mx->size_Mb, mx->rows));
-  ESL_DPRINTF1(("#DEBUG: cp9_Forward do_scan: %d\n", do_scan));
-
-  /* scA will hold P(seq up to j | Model) in int log odds form */
-  ESL_ALLOC(scA, sizeof(int) * (j0-i0+2));
-			
-  /* Initialization of the zero row. */
-  mmx[0][0] = 0;      /* M_0 is state B, and everything starts in B */
-  imx[0][0] = -INFTY; /* I_0 is state N, can't get here without emitting*/
-  dmx[0][0] = -INFTY; /* D_0 doesn't exist. */
-  elmx[0][0]= -INFTY; /* can't go from B to EL state */
-  erow[0]   = -INFTY;   
-
-  /* Because there's a D state for every node 1..M, 
-     dmx[0][k] is possible for all k 1..M */
-  int sc;
-  for (k = 1; k <= M; k++)
-    {
-      mmx[0][k] = imx[0][k] = elmx[0][k] = -INFTY;      /* need seq to get here */
-      sc = ILogsum(ILogsum(mmx[0][k-1] + CP9TSC(cp9O_MD,k-1),
-			   imx[0][k-1] + CP9TSC(cp9O_ID,k-1)),
-		   dmx[0][k-1] + CP9TSC(cp9O_DD,k-1));
-      dmx[0][k] = sc;
-    }
-  /* We can do a full parse through all delete states. */
-  erow[0]  = dmx[0][M] + CP9TSC(cp9O_DM,M);
+  cp9_fmx_row(mx, 0, &rc);
+  erow[0]  = cp9_FwdRow0(cp9, S, &rc);
   scA[0]   = erow[0];
-  fsc      = Scorify(scA[0]);
-  /*printf("jp: %d j: %d fsc: %f isc: %d\n", jp, j, fsc, isc[jp]);*/
-  if(fsc > best_sc) 
-    {
-      best_sc = fsc;
-      best_pos= i0-1;
-    }
-  /*printf("jp: %d j: %d fsc: %f sc: %d\n", 0, i0-1, Scorify(sc[0]), sc[0]);*/
+  best_sc  = scA[0];
+  best_pos = i0-1;
 
-  /*****************************************************************
-   * The main loop: scan the sequence from position i0 to j0.
-   *****************************************************************/
-  /* Recursion. */
+  for (j = i0; j <= j0; j++) {
+    jp  = j-i0+1;
+    cur = jp;
+    prv = jp-1;
+    if(be_efficient) { cur %= 2; prv %= 2; }
+    cp9_fmx_row(mx, prv, &rp);
+    cp9_fmx_row(mx, cur, &rc);
+    erow[cur] = cp9_FwdRow(cp9, S, dsq[j], do_scan, &rp, &rc);
+    scA[jp]   = erow[cur];
+    if(scA[jp] > best_sc) { best_sc = scA[jp]; best_pos = j; }
+  }
 
-  /* int ctr = 0; */
-  for (j = i0; j <= j0; j++)
-    {
-      int const *isc = cp9->isc[dsq[j]];
-      int const *msc = cp9->msc[dsq[j]];
-      int endsc     = -INFTY;
-      int el_selfsc = cp9->el_selfsc;
-      int sc;
-
-      jp = j-i0+1;     /* jp is relative position in the sequence 1..L */
-      cur = (j-i0+1);
-      prv = (j-i0);
-
-      if(be_efficient)
-	{
-	  cur %= 2;
-	  prv %= 2;
-	}	  
-
-      /* The 1 difference between a Viterbi scanner and the 
-       * regular Viterbi. In non-scanner parse must begin in B at
-       * position 0 (i0-1), in scanner we can start at any position 
-       * in the seq. */
-      mmx[cur][0]  = (do_scan == TRUE) ? 0 : -INFTY;
-      dmx[cur][0]  = -INFTY;  /*D_0 is non-existent*/
-      elmx[cur][0] = -INFTY;  /*no EL state for node 0 */
-
-      sc = ILogsum(ILogsum(mmx[prv][0] + CP9TSC(cp9O_MI,0),
-			   imx[prv][0] + CP9TSC(cp9O_II,0)),
-		   dmx[prv][0] + CP9TSC(cp9O_DI,0));
-      imx[cur][0] = sc + isc[0];
-
-      for (k = 1; k <= M; k++)
-	{
-	  /*match state*/
-	  sc = ILogsum(ILogsum(mmx[prv][k-1] + CP9TSC(cp9O_MM,k-1),
-			       imx[prv][k-1] + CP9TSC(cp9O_IM,k-1)),
-		       ILogsum(dmx[prv][k-1] + CP9TSC(cp9O_DM,k-1),
-			       mmx[prv][0]   + CP9TSC(cp9O_BM,k  )));
-	  /* check possibility we came from an EL, if they're valid */
-	  for(c = 0; c < cp9->el_from_ct[k]; c++) /* el_from_ct[k] is >= 0 */
-	    sc = ILogsum(sc, elmx[prv][cp9->el_from_idx[k][c]]);
-	    /* transition penalty to EL incurred when EL was entered */
-	  mmx[cur][k] = sc + msc[k];
-
-	  /* E state update */
-	  endsc = ILogsum(endsc, mmx[cur][k] + CP9TSC(cp9O_ME,k));
-
-	  /*insert state*/
-	  sc = ILogsum(ILogsum(mmx[prv][k] + CP9TSC(cp9O_MI,k),
-			       imx[prv][k] + CP9TSC(cp9O_II,k)),
-		       dmx[prv][k] + CP9TSC(cp9O_DI,k));
-	  imx[cur][k] = sc + isc[k];
-
-	  /*delete state*/
-	  sc = ILogsum(ILogsum(mmx[cur][k-1] + CP9TSC(cp9O_MD,k-1),
-			       imx[cur][k-1] + CP9TSC(cp9O_ID,k-1)),
-		       dmx[cur][k-1] + CP9TSC(cp9O_DD,k-1));
-	  dmx[cur][k] = sc;
-
-	  /*el state*/
-	  sc = -INFTY;
-	  if((cp9->flags & CPLAN9_EL) && cp9->has_el[k]) /* not all HMM nodes have an EL state (for ex: 
-								    HMM nodes that map to right half of a MATP_MP) */
-	    {
-	      sc = ILogsum(mmx[cur][k]  + CP9TSC(cp9O_MEL,k), /* transitioned from cur node's match state */
-			   elmx[prv][k] + el_selfsc);      /* transitioned from cur node's EL state emitted ip on transition */
-	    }
-	  elmx[cur][k] = sc;
-	  /*printf("mmx [jp:%d][%d]: %d\n", jp, k, mmx[cur][k]);
-	    printf("imx [jp:%d][%d]: %d\n", jp, k, imx[cur][k]);
-	    printf("dmx [jp:%d][%d]: %d\n", jp, k, dmx[cur][k]);
-	    printf("elmx[jp:%d][%d]: %d\n", jp, k, elmx[cur][k]);*/
-	}
-      endsc = ILogsum(ILogsum(endsc, dmx[cur][M] + CP9TSC(cp9O_DM,M)), /* transition from D_M -> end */
-		      imx[cur][M] + CP9TSC(cp9O_IM,M)); /* transition from I_M -> end */
-      for(c = 0; c < cp9->el_from_ct[M+1]; c++) /* el_from_ct[k] is >= 0 */
-	endsc = ILogsum(endsc, elmx[cur][cp9->el_from_idx[M+1][c]]);
-	/* transition penalty to EL incurred when EL was entered */
-      /*printf("endsc: %d\n", endsc);*/
-
-      erow[cur] = endsc;
-      scA[jp]   = endsc;
-      fsc = Scorify(endsc);
-
-      if(fsc > best_sc) { best_sc = fsc; best_pos= j; }
-    } /* end loop over end positions j */
-  
   if(doing_align) { /* best_sc is the alignment score */
-    best_sc  = Scorify(scA[(j0-i0+1)]); /* L = j0-i0+1 */
+    best_sc  = scA[L];
     best_pos = i0;
   }
+  cp9_FScDestroy(S);
   if(ret_sc != NULL)     *ret_sc     = best_sc;
   if(ret_maxres != NULL) *ret_maxres = best_pos;
   if(ret_psc != NULL)    *ret_psc    = scA;
-  else                    free(scA);
-  ESL_DPRINTF1(("#DEBUG: cp9_Forward() return score: %10.4f\n", best_sc));
-
+  else                   free(scA);
   return eslOK;
 
  ERROR:
+  cp9_FScDestroy(S);
+  if(scA) free(scA);
   ESL_FAIL(eslEMEM, errbuf, "Memory allocation error.");
 }
-
 
 /* Function: cp9_Backward()
  * 
  * Purpose:  Runs the Backward dynamic programming algorithm on an
- *           input subsequence (i0-j0). Complements CP9Forward().  
- *           Somewhat flexible based on input options as follows:
+ *           input subsequence (i0-j0), in float log2 (bit) space.
+ *           Complements cp9_Forward(). Somewhat flexible based on
+ *           input options as follows:
  *
  *           if(be_efficient): only allocates 2 rows of the Backward
  *           matrix, else allocates full L+1 matrix.
@@ -870,24 +1239,13 @@ cp9_Forward(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int i0, int j0, 
  *           residue at posn j are part of the sum in DP cells
  *           for position j, but in Durbin, emission scores for 
  *           residue at posn j+1 are part of the sum in DP cells
- *           for position j. The Durbin method makes it more 
- *           straightforward to combine Backward and Forward
- *           cells to get posteriors, but it causes precision issues
- *           (overall Backward Score P(seq|X) != overall Forward Score
- *            P(seq|X) solely due to integer log odds scaling precision
- *            issues as investigated in 
- *            ~nawrockie/notebook/7_0410_inf_hmmfb_hbanded_scan/00LOG)
- *           So I've resorted to the algorithm implemented here, the
- *           meaning of the Backward DP cells is given below. This
- *           implementation requires the subtraction of an emission
- *           score when combining corresponding Forward and Backward
- *           DP cells to get posteriors, b/c they've been double
- *           counted. 
+ *           for position j. This implementation requires the
+ *           subtraction of an emission score when combining
+ *           corresponding Forward and Backward DP cells to get
+ *           posteriors, b/c they've been double counted.
  *
- *           I've wasted a lot of time rewrapping my head around this
- *           function when I revisit it, so I'll be verbose about the
- *           the meaning of the Backward (B) matrix DP cells for
- *           matches (M) inserts (I) and deletes (D) here:
+ *           The meaning of the Backward (B) matrix DP cells for
+ *           matches (M) inserts (I) and deletes (D):
  *
  *           For relative subsequence positions jp = 0..L:
  *           For HMM nodes 1..M: 
@@ -923,7 +1281,7 @@ cp9_Forward(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int i0, int j0, 
  *                         (rightmost) posn was jp+1.
  *
  *           Note: if jp=0, only D and M_0 states can have 
- *                 non-IMPOSSIBLE values. 
+ *                 non-impossible values. 
  *
  *           if(do_scan) the 'jp+1..j0' in the above definitions is
  *           changed to jp+1..jE such that jp+1 <= jE <= j0. Meaning
@@ -932,495 +1290,150 @@ cp9_Forward(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int i0, int j0, 
  *           emitting a subseq ending anywhere from jp+1..j0 and 
  *           starting at jp+1.
  *
- *           The *will emit* in the above definitions refers to 
- *           the fact that emission scores from a state x are not 
- *           counted in the matrix score for state x, and are only
- *           added when we calculate a matrix score for state y,
- *           after transitioning (backwards) from y to x. See
- *           code. This is done to facilitate combining Forward
- *           and Backward cells to get posterior probabilities
- *           in CP9Posterior().
+ *           The rows are calculated by cp9_BckRowL(), cp9_BckRow() and
+ *           cp9_BckRow0().
  *
  * Args:     
  *           cp9       - the CP9 HMM
  *           errbuf    - char buffer for error messages
+ *           mx        - the float DP matrix, grown here
  *           dsq       - sequence in digitized form
  *           i0        - start of target subsequence (1 for beginning of dsq)
  *           j0        - end of target subsequence (L for end of dsq)
- *           W         - the maximum size of a hit
- *           hit_len_guess - the presumed length of a hit, this is needed b/c we only
- *                           determine start points (i) in this function, but when we store 'hits'
- *                           we need a start point j, j=i+hit_len_guess-1. 
- *                           This is only used if (! j_is_fixed).
- *           cutoff    - minimum score to report
  *           do_scan   - TRUE if we're scanning, HMM can start to emit anywhere i0..j0,
  *                       FALSE if we're not, HMM must start emitting at i0, end emitting at j0
  *           doing_align  - TRUE if reason we've called this function is to help get posteriors
- *                          for CM alignment, in which case we can skip the traceback. 
+ *                          for CM alignment
  *           be_efficient- TRUE to keep only 2 rows of DP matrix in memory, FALSE keep whole thing
- *           do_null3  - TRUE to do NULL3 score correction, FALSE not to
- *           ret_psc   - RETURN: int log odds Backward score for each start point [0..(j0-i0+1)]
+ *           ret_psc   - RETURN: log odds Backward score (bits) for each start point [0..(j0-i0+1)]
  *           ret_maxres- RETURN: start position that gives maximum score max argmax_i sc[i]
  *           ret_sc    - RETURN: see below
  *
- * Returns:  <ret_sc>: if(!do_scan)     log P(S|M)/P(S|R), as a bit score, this is B->M[0][0]
+ * Returns:  <ret_sc>: if(doing_align) log P(S|M)/P(S|R), as a bit score, this is B->M[0][0]
  *                     else         max log P(S|M)/P(S|R), for argmax subseq S of input seq i0..j0,
  *                                                         this is max_jp B->M[jp][0]
  *           eslOK on success; 
  *           eslEINCOMPAT on contract violation;
  */
 int
-cp9_Backward(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int i0, int j0, int do_scan, int doing_align, 
-	     int be_efficient, int **ret_psc, int *ret_maxres, float *ret_sc)
+cp9_Backward(CP9_t *cp9, char *errbuf, CP9_FMX *mx, ESL_DSQ *dsq, int i0, int j0, int do_scan, int doing_align, 
+	     int be_efficient, float **ret_psc, int *ret_maxres, float *ret_sc)
 {
-  int          status;
-  int          i;           /* actual position in the subsequence                           */
-  int          ip;          /* i': relative position in the subsequence                     */
-  int          cur, prv;    /* rows in DP matrix 0 or 1                                     */
-  int          k;           /* CP9 HMM node position                                        */
-  int          L;           /* j0-i0+1: subsequence length                                  */
-  int        **mmx;         /* DP matrix for match  state scores [0..1][0..cp9->M]      */
-  int        **imx;         /* DP matrix for insert state scores [0..1][0..cp9->M]      */
-  int        **dmx;         /* DP matrix for delete state scores [0..1][0..cp9->M]      */
-  int        **elmx;        /* DP matrix for EL state scores [0..1][0..cp9->M]          */
-  int         *erow;        /* end score for each position [0..1]                           */
-  int         *scA;         /* prob (seq from j0..jp | HMM) [0..jp..cp9->M]             */
-  float        fsc;         /* float log odds score                                         */
-  float        best_sc;     /* score of best hit overall                                    */
-  float        best_pos;    /* residue (i) giving best_sc, where best hit starts            */
-  int          nrows;       /* num rows for DP matrix, 2 or L+1 depending on be_efficient   */
-  int          c;           /* counter for EL states */
-  int          M;           /* cp9->M */
+  int       status;
+  int       i;           /* actual position in the subsequence       */
+  int       ip;          /* i': relative position in the subsequence */
+  int       cur, prv;    /* rows in DP matrix                        */
+  int       L;           /* j0-i0+1: subsequence length              */
+  float   **mmx, **imx, **dmx, **elmx;
+  float    *erow;
+  float    *scA = NULL;  /* Backward score for each start point [0..L] */
+  float     best_sc;     /* score of best hit overall                  */
+  int       best_pos;    /* residue (i) giving best_sc, where best hit starts */
+  int       nrows;
+  CP9_FSC  *S   = NULL;
+  CP9_FROW  rc, rp;
 
   /* Contract checks */
-  if(cp9 == NULL)                  ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Backward, cp9 is NULL.\n");
-  if(dsq == NULL)                      ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Backward, dsq is NULL.");
-  if(mx == NULL)                       ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Backward, mx is NULL.\n");
-    
-  int const *tsc = cp9->otsc; /* ptr to efficiently ordered transition scores           */
+  if(cp9 == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Backward, cp9 is NULL.\n");
+  if(dsq == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Backward, dsq is NULL.");
+  if(mx == NULL)  ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_Backward, mx is NULL.\n");
 
-  best_sc     = IMPOSSIBLE;
-  best_pos    = -1;
   L = j0-i0+1;
-  M = cp9->M;
+  nrows = (be_efficient) ? 1 : L; /* mx will be 2 or L+1 rows */
+  if((status = GrowCP9FMatrix(mx, errbuf, nrows, cp9->M, NULL, NULL, &mmx, &imx, &dmx, &elmx, &erow)) != eslOK) return status;
+  if((S = cp9_FScCreate(cp9)) == NULL) goto ERROR;
+  ESL_ALLOC(scA, sizeof(float) * (L+2));
 
-  /* Grow DP matrix if nec, to either 2 rows or L+1 rows (depending on be_efficient), 
-   * stays M+1 columns */
-  if(be_efficient) nrows = 1; /* mx will be 2 rows */
-  else             nrows = L; /* mx will be L+1 rows */
-  if((status = GrowCP9Matrix(mx, errbuf, nrows, M, NULL, NULL, &mmx, &imx, &dmx, &elmx, &erow)) != eslOK) return status;
-  ESL_DPRINTF1(("#DEBUG: cp9_Backward(): CP9 matrix size: %.8f Mb rows: %d.\n", mx->size_Mb, mx->rows));
-  ESL_DPRINTF1(("#DEBUG: cp9_Backward do_scan: %d\n", do_scan));
+  /* Row L (i = j0) */
+  cur = (be_efficient) ? 0 : L;
+  cp9_fmx_row(mx, cur, &rc);
+  cp9_BckRowL(cp9, S, dsq[j0], &rc);
+  scA[L]   = rc.m[0]; /* all parses must start in M_0, the B state */
+  best_sc  = -eslINFINITY;
+  best_pos = -1;
 
-  /* scA will hold P(seq from i..j0 | Model) for each i in int log odds form */
-  ESL_ALLOC(scA, sizeof(int) * (j0-i0+3));
-
-  /* Initialization of the L (i = j0, cur = (j0-i) = (j0-j0) %2 = 0) row. */
-  if(be_efficient) cur = 0;
-  else cur = j0-i0+1; /* L */
-  ip = j0-i0+1;  /*L */
-  i  = j0;
-
-  /*******************************************************************
-   * 0 Handle EL, looking at EL_k->E for all valid k.
-   * we're going backwards so we have to work out of order, we could get 
-   * around this by storing the nodes each EL goes TO in an el_to_ct[] vec. */
-  /* init to -INFTY */
-  for (k = 1; k <= cp9->M; k++)
-    elmx[cur][k] = -INFTY;
-  if(cp9->flags & CPLAN9_EL)
-    {
-      for(c = 0; c < cp9->el_from_ct[cp9->M+1]; c++) /* el_from_ct[cp9->M+1] holds # ELs that can go to END */
-	elmx[cur][cp9->el_from_idx[cp9->M+1][c]] = 0.; /* EL<-E, penalty incurred when we enter EL (i.e. leave going backwards) */
-    }
-  /*******************************************************************/
-
-  /* elmx[cur][cp9->M] is either 0 (if EL_M exists (it would nec be in el_from_idx[cp9->M+1] array if it does, so
-   * it would be filled with 0 in above loop), or -INFTY if it doesn't exist. We don't add possibility of EL_M -> EL_M
-   * self loop b/c it's impossible to do that without emitting, and we've already seen our last res emitted. 
-   * either way we don't have to modify it */
-
-  mmx[cur][cp9->M]  = 0. + 
-    ILogsum(elmx[cur][cp9->M] + CP9TSC(cp9O_MEL,cp9->M),/* M_M<-EL_M<-E, with 0 self loops in EL_M */
-	    CP9TSC(cp9O_ME,cp9->M));                             /* M_M<-E ... everything ends in E (the 0; 2^0=1.0) */
-  mmx[cur][cp9->M] += cp9->msc[dsq[i]][cp9->M];  /* ... + emitted match symbol */
-  imx[cur][cp9->M]  = 0. + CP9TSC(cp9O_IM,cp9->M);     /* I_M<-E ... everything ends in E (the 0; 2^0=1.0) */
-  imx[cur][cp9->M] += cp9->isc[dsq[i]][cp9->M];  /* ... + emitted insert symbol */
-  dmx[cur][cp9->M]  = CP9TSC(cp9O_DM,cp9->M);          /* D_M<-E */
-
-  /*******************************************************************
-   * No need to look at EL_k->M_M b/c elmx[cur] with cur == L means last emitted residue was L+1 
-   * and this is impossible if we've come from M_M (only would be valid if we were coming from
-   * E which is handled above with the EL_k->E code). 
-   *******************************************************************/
-
-  for (k = cp9->M-1; k >= 1; k--)
-    {
-      mmx[cur][k]  = 0 + CP9TSC(cp9O_ME,k);  /*M_k<- E */
-      mmx[cur][k]  = ILogsum(mmx[cur][k], dmx[cur][k+1] + CP9TSC(cp9O_MD,k));
-      if(cp9->flags & CPLAN9_EL)
-	mmx[cur][k]  = ILogsum(mmx[cur][k], elmx[cur][k] + CP9TSC(cp9O_MEL,k));
-      mmx[cur][k] += cp9->msc[dsq[i]][k];
-
-      /*******************************************************************
-       * No need to look at EL_k->M_M b/c elmx[cur] with cur == L means last emitted residue was L+1 
-       * and this is impossible if we've come from M_M (only would be valid if we were coming from
-       * E which is handled above with the EL_k->E code). 
-       *******************************************************************/
-      imx[cur][k]  = dmx[cur][k+1] + CP9TSC(cp9O_ID,k);
-      imx[cur][k] += cp9->isc[dsq[i]][k];
-
-      dmx[cur][k]  = dmx[cur][k+1] + CP9TSC(cp9O_DD,k);
-      /* elmx[cur][k] was set above, out of order */
-    }
-  
-  /* remember M_0 is special, the B state, a non-emitter */
-  mmx[cur][0]  = dmx[cur][1] + CP9TSC(cp9O_MD,0); /* M_0(B)->D_1, no seq emitted, all deletes */
-  /* above line is diff from CPBackwardOLD() which has mmx[cur][0] = -INFTY; */
-  imx[cur][0]  = dmx[cur][1] + CP9TSC(cp9O_ID,0);
-  imx[cur][0] += cp9->isc[dsq[i]][0];
-
-  dmx[cur][0]   = -INFTY; /*D_0 doesn't exist*/
-  elmx[cur][0]  = -INFTY; /*EL_0 doesn't exist*/
-
-  scA[ip] = mmx[cur][0]; /* all parses must start in M_0, the B state */
-  fsc = Scorify(scA[ip]);
-
-  /*****************************************************************
-   * The main loop: scan the sequence from position j0-1 to i0.
-   *****************************************************************/
-  /* Recursion */
-  for (i = j0-1; i >= i0; i--) 
-    {
-      ip = i-i0+1;		/* ip is relative index in dsq (0 to L-1) */
-      if(be_efficient) { cur = (j0-i)  %2; prv = (j0-i+1)%2; }	  
-      else { cur = ip; prv = ip+1; }
-
-      /* init EL mx to -INFTY */
-      for (k = 0; k <= cp9->M; k++) elmx[cur][k] = -INFTY;
-      
-      /* elmx[cur][k] is possibly of coming from self (EL_k), we 
-       * can't have come from END b/c we haven't emitted the last res of the seq yet.
-       */
-      if((cp9->flags & CPLAN9_EL) && (cp9->has_el[cp9->M]))
-	    elmx[cur][cp9->M] = elmx[cur][cp9->M] + cp9->el_selfsc;
-
-      mmx[cur][cp9->M]  = imx[prv][cp9->M] + CP9TSC(cp9O_MI,cp9->M);
-      mmx[cur][cp9->M] += cp9->msc[dsq[i]][cp9->M];
-      
-      if((cp9->flags & CPLAN9_EL) && (cp9->has_el[cp9->M]))
-	mmx[cur][cp9->M] = ILogsum(mmx[cur][cp9->M], 
-				       elmx[cur][cp9->M] + CP9TSC(cp9O_MEL,cp9->M));
-      
-      imx[cur][cp9->M]  = imx[prv][cp9->M] + CP9TSC(cp9O_II,cp9->M);
-      imx[cur][cp9->M] += cp9->isc[dsq[i]][cp9->M];
-      
-      dmx[cur][cp9->M]  = imx[prv][cp9->M] + CP9TSC(cp9O_DI,cp9->M); 
-      
-      /*******************************************************************
-       * 1b Handle EL, looking at EL_k->M_M for all valid k.
-       * EL_k->M_M transition, which has no transition penalty */
-      if(cp9->flags & CPLAN9_EL)
-	{
-	  for(c = 0; c < cp9->el_from_ct[cp9->M]; c++) /* el_from_ct[cp9->M] holds # ELs that can go to M_M */
-	    elmx[cur][cp9->el_from_idx[cp9->M][c]] = ILogsum(elmx[cur][cp9->el_from_idx[cp9->M][c]], mmx[prv][cp9->M]);
-	}
-      
-      /* A main difference between a Backward scanner and 
-       * regular Backward: a scanner can end at the END 
-       * state at any position, regular can only end at
-       * the final position j0. */
-      if(do_scan) { 
-	  /*******************************************************************
-	   * 2 Handle EL, looking at EL_k->E for all valid k.
-	   * EL_k->M_M transition, which has no transition penalty */
-	  if(cp9->flags & CPLAN9_EL)
-	    {
-	      for(c = 0; c < cp9->el_from_ct[cp9->M+1]; c++) /* el_from_ct[cp9->M] holds # ELs that can go to END */
-		elmx[cur][cp9->el_from_idx[cp9->M+1][c]] = 0.; /* EL<-E, penalty incurred when we enter EL (i.e. leave going backwards) */
-	    }
-	  /*******************************************************************/
-	  /* elmx[cur][cp9->M] is either 0 (if EL_M exists (it would nec be in el_from_idx[cp9->M+1] array if it does, so
-	   * it would be filled with 0 in above loop), or -INFTY if it doesn't exist. We don't add possibility of EL_M -> EL_M
-	   * self loop b/c it's impossible to do that without emitting, and we've already seen our last res emitted,
-	   * either way we don't have to modify it */
-	  
-	  mmx[cur][cp9->M]  =  
-	    ILogsum(mmx[cur][cp9->M], 
-		    ILogsum(elmx[cur][cp9->M] + CP9TSC(cp9O_MEL,cp9->M),/* M_M<-EL_M<-E, with 0 selfs in EL_M */
-			    CP9TSC(cp9O_ME,cp9->M)));                             /* M_M<-E ... */
-	  /* DO NOT add contribution of emitting i from M, it's been added above */
-	  
-	  imx[cur][cp9->M]  =
-	    ILogsum(imx[cur][cp9->M],
-		    (CP9TSC(cp9O_IM,cp9->M) +            /* I_M<-E + (only in scanner)     */
-		     0));                                        /* all parses end in E, 2^0 = 1.0;*/
-	  /* DO NOT add contribution of emitting i from M, it's been added above */
-	  dmx[cur][cp9->M] =  
-	    ILogsum(dmx[cur][cp9->M],
-		    (CP9TSC(cp9O_DM,cp9->M) +            /* D_M<-E + (only in scanner)     */
-		     0));                                        /* all parses end in E, 2^0 = 1.0;*/
-	}
-      /*printf("mmx[ip:%d][%d]: %d cur: %d\n", ip, cp9->M, mmx[cur][cp9->M], cur);
-	printf("imx[ip:%d][%d]: %d cur: %d\n", ip, cp9->M, imx[cur][cp9->M], cur);
-	printf("dmx[ip:%d][%d]: %d cur: %d\n", ip, cp9->M, dmx[cur][cp9->M], cur);*/
-      
-      for (k = cp9->M-1; k >= 1; k--)
-	{
-	  /*******************************************************************
-	   * 3 Handle EL, looking at EL_k->M_k for all valid k and EL_k->EL_k
-	   * we're going backwards so we have to work out of order
-	   * we could get around this by storing the nodes each EL goes TO
-	   * in an el_to_ct[] vector. */
-	  if(cp9->flags & CPLAN9_EL) {
-	    for(c = 0; c < cp9->el_from_ct[k]; c++) /* el_from_ct[k] holds # ELs that can go to M_k */
-	      elmx[cur][cp9->el_from_idx[k][c]] = ILogsum(elmx[cur][cp9->el_from_idx[k][c]], mmx[prv][k]);
-	    /* EL<-M, penalty incurred when we enter EL (i.e. leave going backwards) */
-	  }
-	  /*******************************************************************/
-	  
-	  /* Finish off elmx[cur][k] with possibility of coming from self (EL_k), 
-	   * elmx[cur][k] will have been filled by block above for ks > current k,
-	   * no M_k -> EL_k' with k' > k */
-	  if((cp9->flags & CPLAN9_EL) && (cp9->has_el[k]))
-	    elmx[cur][k] = ILogsum(elmx[cur][k], elmx[prv][k] + cp9->el_selfsc);
-
-	  mmx[cur][k]  = ILogsum(ILogsum((mmx[prv][k+1] + CP9TSC(cp9O_MM,k)),  
-					 (imx[prv][k]   + CP9TSC(cp9O_MI,k))),
-				 (dmx[cur][k+1] + CP9TSC(cp9O_MD,k)));
-	  if((cp9->flags & CPLAN9_EL) && (cp9->has_el[k]))
-	    mmx[cur][k] = ILogsum(mmx[cur][k], elmx[cur][k] + CP9TSC(cp9O_MEL,k)); /* penalty for entering EL */
-	  mmx[cur][k] += cp9->msc[dsq[i]][k];
-	  
-	  imx[cur][k]  = ILogsum(ILogsum((mmx[prv][k+1] + CP9TSC(cp9O_IM,k)),
-					 (imx[prv][k]   + CP9TSC(cp9O_II,k))),
-				 (dmx[cur][k+1] + CP9TSC(cp9O_ID,k)));
-	  imx[cur][k] += cp9->isc[dsq[i]][k];
-	  
-	  if(do_scan) { /* add possibility of ending at this position from this state */
-	    mmx[cur][k] = 
-	      ILogsum(mmx[cur][k], 
-		      (CP9TSC(cp9O_ME,k) +                  /* M_k<-E + (only in scanner)     */ 
-		       0));                               /* all parses end in E, 2^0 = 1.0;*/
-	    /* DO NOT add contribution of emitting i from M, it's been added above */
-	    /* No EL contribution here b/c we'd be looking for M_k<-EL_k<-E, but EL_k<-E is impossible 
-	     * for k != cp9->M; */
-	  }	      
-	  dmx[cur][k]  = ILogsum(ILogsum((mmx[prv][k+1] + CP9TSC(cp9O_DM,k)),
-					 (imx[prv][k]   + CP9TSC(cp9O_DI,k))),
-				 (dmx[cur][k+1] + CP9TSC(cp9O_DD,k)));
-	}
-      /* Case when k == 0 */
-      /* imx[cur][0] is filled same as imx[cur][1..k] in the loop above */
-      imx[cur][0] = ILogsum(ILogsum((mmx[prv][1] + CP9TSC(cp9O_IM,0)),
-				    (imx[prv][0] + CP9TSC(cp9O_II,0))),
-			    (dmx[cur][1] + CP9TSC(cp9O_ID,k)));
-      imx[cur][0] += cp9->isc[dsq[i]][k];
-      dmx[cur][0]   = -INFTY; /* D_0 does not exist */
-      elmx[cur][0]  = -INFTY; /* EL_0 does not exist */
-
-      /*M_0 is the B state, it doesn't emit, and can be reached from any match via a begin transition */
-      mmx[cur][0] = -INFTY;
-      for (k = cp9->M; k >= 1; k--) 
-	mmx[cur][0] = ILogsum(mmx[cur][0], (mmx[prv][k] + CP9TSC(cp9O_BM,k)));
-      mmx[cur][0] = ILogsum(mmx[cur][0], (imx[prv][0] + CP9TSC(cp9O_MI,0)));
-      mmx[cur][0] = ILogsum(mmx[cur][0], (dmx[cur][1] + CP9TSC(cp9O_MD,0)));     /* B->D_1 */
-      /* No EL contribution here, can't go B->EL_* */
-      
-      /* determine isc, the int score of all possible parses starting at the current
-       * position (i) of the target sequence. */
-      scA[ip] = mmx[cur][0]; /* all parses must start in M_0, the B state */
-      fsc = Scorify(scA[ip]);
-
-      /* Update best_sc, the little semi-Markov model that deals with multihit parsing:
-       * There's a 'backwards-specific' off-by-one here, that only occurs b/c we're going backwards,
-       * this is probably implementation specific (meaning getting rid of it is possible, but
-       * I can't figure it out), but we deal with it (albeit confusingly) as follows:
-       * 
-       * '*off-by-one*' marked comments below refers to this issue:
-       * All Backward hits are rooted in M_O, the B (begin) state, which is a non-emitter.
-       * let i = ip+i0-1 => ip = i-i0+1;
-       * so scA[ip] = backward->mmx[ip][0] = summed log prob of all parses that end at j0, 
-       * and start at position i+1 of the sequence (because i+1 is the last residue
-       * whose emission has been accounted for).
-       */
-
-      if(fsc > best_sc) { best_sc = fsc; best_pos= i+1; } /* *off-by-one* */
-    }
-  /*******************************************************************/
-  /* Special case: ip == 0, i = i0-1; */
-  ip = i-i0+1;		/* ip is relative index in dsq (0 to L-1) */
-  if(be_efficient) {
-    cur = (j0-i)  %2;
-    prv = (j0-i+1)%2;
-  }	  
-  else {
-    cur = ip;
-    prv = ip+1;
+  /* Recursion; rows L-1..1. The off-by-one in best_pos: B->M[ip][0]
+   * is the score of parses that start at (whose first emitted residue
+   * is) position i+1. */
+  for (i = j0-1; i >= i0-1; i--) {
+    ip = i-i0+1;
+    if(be_efficient) { cur = (j0-i)%2; prv = (j0-i+1)%2; }
+    else             { cur = ip;       prv = ip+1; }
+    cp9_fmx_row(mx, prv, &rp);
+    cp9_fmx_row(mx, cur, &rc);
+    if(ip >= 1) cp9_BckRow (cp9, S, dsq[i], do_scan, &rp, &rc);
+    else        cp9_BckRow0(cp9, S, do_scan, &rp, &rc);
+    scA[ip] = rc.m[0];
+    if(scA[ip] > best_sc) { best_sc = scA[ip]; best_pos = i+1; }
   }
 
-  /* init EL mx to -INFTY */
-  for (k = 1; k <= cp9->M; k++) elmx[cur][k] = -INFTY;
-
-  mmx[cur][cp9->M] = -INFTY;  /* need seq to get here */
-  imx[cur][cp9->M] = -INFTY;  /* need seq to get here */
-  elmx[cur][cp9->M]= -INFTY;  /* first emitted res can't be from an EL, need to see >= 1 matches */
-  dmx[cur][cp9->M]  = imx[prv][cp9->M] + CP9TSC(cp9O_DI,cp9->M); 
-  /* A main difference between a Backward scanner and 
-   * regular Backward: a scanner can end at the END 
-   * state at any position, regular can only end at
-   * the final position j0. */
-  if(do_scan)
-    {	
-      dmx[cur][cp9->M] =  
-	ILogsum(dmx[cur][cp9->M],
-		(CP9TSC(cp9O_DM,cp9->M) +            /* D_M<-E + (only in scanner)     */
-		 0));                                        /* all parses end in E, 2^0 = 1.0;*/
-    }
-  for (k = cp9->M-1; k >= 1; k--)
-    {
-      mmx[cur][k] = -INFTY; /* need seq to get here, unless we come from E in a scanner (below) */
-      imx[cur][k] = -INFTY; /* need seq to get here */
-      elmx[cur][k]= -INFTY;  /* first emitted res can't be from an EL, need to see >= 1 matches */
-      dmx[cur][k]  = ILogsum(ILogsum((mmx[prv][k+1] + CP9TSC(cp9O_DM,k)),
-				     (imx[prv][k]   + CP9TSC(cp9O_DI,k))),
-			     (dmx[cur][k+1] + CP9TSC(cp9O_DD,k)));
-    }
-
-  /* Case when k == 0 */
-  /* imx[cur][0] is filled same as imx[cur][1..k] in the loop above */
-  imx[cur][0] = -INFTY; /* need seq to get here */
-  dmx[cur][0]   = -INFTY; /* D_0 does not exist */
-  elmx[cur][0]  = -INFTY; /* EL_0 does not exist */
-
-  /*M_0 is the B state, it doesn't emit, and can be reached from any match via a begin transition */
-  mmx[cur][0] = -INFTY;
-  for (k = cp9->M; k >= 1; k--) 
-    mmx[cur][0] = ILogsum(mmx[cur][0], (mmx[prv][k] + CP9TSC(cp9O_BM,k)));
-  mmx[cur][0] = ILogsum(mmx[cur][0], (imx[prv][0] + CP9TSC(cp9O_MI,0)));
-  mmx[cur][0] = ILogsum(mmx[cur][0], (dmx[cur][1] + CP9TSC(cp9O_MD,0)));     /* B->D_1 */
-  /* No EL contribution here, can't go B->EL_* */
-      
-  scA[ip] = mmx[cur][0]; /* all parses must start in M_0, the B state */
-  fsc = Scorify(scA[ip]);
-
-  /* Update best_sc for special case of ip == 0, '* off-by-one *' explained above still applies */
-  if(fsc > best_sc) { best_sc = fsc; best_pos= i+1; } /* *off-by-one* */
-
-  /* end of special case, ip == 0 */
-  /**********************************************************************************/
-  /* End of Backward recursion */
-  
   if(doing_align) { /* best_sc is the alignment score */
-    best_sc  = Scorify(scA[0]); 
+    best_sc  = scA[0];
     best_pos = i0;
   }
+  cp9_FScDestroy(S);
   if(ret_sc != NULL)     *ret_sc     = best_sc;
   if(ret_maxres != NULL) *ret_maxres = best_pos;
   if(ret_psc != NULL)    *ret_psc    = scA;
-  else                    free(scA);
-  ESL_DPRINTF1(("#DEBUG: cp9_Backward() return score: %10.4f\n", best_sc));
-
+  else                   free(scA);
   return eslOK;
 
  ERROR:
+  cp9_FScDestroy(S);
+  if(scA) free(scA);
   ESL_FAIL(eslEMEM, errbuf, "Memory allocation error.");
 }
 
 /* Function: cp9_CheckFB()
  * 
- * Purpose:  Debugging function to make sure CP9Forward() and 
- *           CP9Backward are working by checking:
- *           For all positions i, and states k:
- *             sum_k f[i][k] * b[i][k] = P(x|hmm)
+ * Purpose:  Debugging function to make sure cp9_Forward() and 
+ *           cp9_Backward() (alignment mode, full matrices) agree:
+ *           for every position i, the summed Forward*Backward
+ *           product of the ways residue i is emitted (match, insert,
+ *           EL self loop; see cp9_PostRowMass()) must equal the total
+ *           score <sc> to within 0.1 bits.
  *           
  * Args:     fmx    - forward dp matrix, already filled
  *           bmx    - backward dp matrix, already filled
  *           hmm    - the model
- *           sc     - P(x|hmm) the probability of the entire
- *                    seq given the model
+ *           errbuf - for error messages
+ *           sc     - total score (bits)
  *           i0     - start of target subsequence (often 1, beginning of dsq)
  *           j0     - end of target subsequence (often L, end of dsq)
  *           dsq    - the digitized sequence
  *           
- * Note about sequence position indexing: although this function
- * works on a subsequence from i0 to j0, fmx and bmx have offset indices,
- * from 1 to W, with W = j0-i0+1.
- * 
  * Return:   eslOK on success;
  *           eslFAIL if any residue fails check
  */
 int
-cp9_CheckFB(CP9_MX *fmx, CP9_MX *bmx, CP9_t *hmm, char *errbuf, float sc, int i0, int j0, ESL_DSQ *dsq)
+cp9_CheckFB(CP9_FMX *fmx, CP9_FMX *bmx, CP9_t *hmm, char *errbuf, float sc, int i0, int j0, ESL_DSQ *dsq)
 {
+  CP9_FSC *S = NULL;
+  CP9_FROW Fp, F, B;
+  int      ip;
+  double   mass;
+  double   max_diff = 0.1;  /* bits */
+
   if(fmx == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_CheckFB(), fmx is NULL.\n");
   if(bmx == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_CheckFB(), bmx is NULL.\n");
   if(dsq == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_CheckFB(), dsq is NULL.");
+  if((S = cp9_FScCreate(hmm)) == NULL) ESL_FAIL(eslEMEM, errbuf, "cp9_CheckFB(), out of memory");
 
-  int k, i;
-  float max_diff;  /* maximum allowed difference between sc and 
-		    * sum_k f[i][k] * b[i][k] for any i */
-  float diff;
-  int fb_sum;
-  float fb_sc;
-  int   W;		/* subsequence length */
-  int   ip;		/* i': relative position in the subsequence  */
-  int to_add;
-
-  W  = j0-i0+1;		/* the length of the subsequence */
-  max_diff = 0.1;       /* tolerance, must be within .1 bits of original score */
-
-  /* In all possible paths through the model, each residue of the sequence must have 
-   * been emitted by exactly 1 insert, match or EL state. */
-  for (ip = 1; ip <= W; ip++) {
-    i = i0+ip-1;		/* e.g. i is actual index in dsq, runs from i0 to j0 */
-    fb_sum = -INFTY;
-    for (k = 0; k <= hmm->M; k++) {
-      if     (fmx->mmx[ip][k] == -INFTY) to_add = -INFTY;
-      else if(bmx->mmx[ip][k] == -INFTY) to_add = -INFTY;
-      else {
-	to_add = fmx->mmx[ip][k] + bmx->mmx[ip][k];
-	if(k > 0) to_add -= hmm->msc[dsq[i]][k];
-      }
-      /* hmm->msc[dsq[i]][k] will have been counted in both fmx->mmx and bmx->mmx
-       * unless, we're talking about M_0, the B state, it doesn't emit */
-      fb_sum = ILogsum(fb_sum, to_add);
-      
-      /*printf("fmx->mmx[ip:%d][k:%d]: %d\n", ip, k, fmx->mmx[ip][k]);
-	printf("bmx->mmx[ip:%d][k:%d]: %d sum: %d\n", ip, k, (bmx->mmx[ip][k]-hmm->msc[dsq[i]][k]), fb_sum);
-      */
-      if     (fmx->imx[ip][k] == -INFTY) to_add = -INFTY;
-      else if(bmx->imx[ip][k] == -INFTY) to_add = -INFTY;
-      else  {
-	to_add  = fmx->imx[ip][k] + bmx->imx[ip][k]; 
-	to_add -= hmm->isc[dsq[i]][k];
-      }
-      /*hmm->isc[dsq[i]][k] will have been counted in both fmx->mmx and bmx->mmx*/
-      fb_sum = ILogsum(fb_sum, to_add);
-
-      /*printf("fmx->imx[ip:%d][k:%d]: %d\n", ip, k, fmx->imx[ip][k]);
-	printf("bmx->imx[ip:%d][k:%d]: %d sum: %d\n", ip, k, (bmx->imx[ip][k]-hmm->isc[dsq[i]][k]), fb_sum);
-      */
-      if     (fmx->elmx[ip][k] == -INFTY) to_add = -INFTY;
-      else if(bmx->elmx[ip][k] == -INFTY) to_add = -INFTY;
-      else  {
-	to_add  = fmx->elmx[ip][k] + bmx->elmx[ip][k]; 
-	/* EL emissions are by definition zero scoring */
-      }
-      fb_sum = ILogsum(fb_sum, to_add);
-      
-      /*printf("fmx->elmx[ip:%d][k:%d]: %d\n", ip, k, fmx->elmx[ip][k]);
-	printf("bmx->elmx[ip:%d][k:%d]: %d sum: %d\n", ip, k, bmx->elmx[ip][k], fb_sum);
-      */
+  for (ip = 1; ip <= j0-i0+1; ip++) {
+    cp9_fmx_row(fmx, ip-1, &Fp);
+    cp9_fmx_row(fmx, ip,   &F);
+    cp9_fmx_row(bmx, ip,   &B);
+    mass = cp9_PostRowMass(hmm, S, dsq[i0+ip-1], &Fp, &F, &B, (double) sc);
+    if(! (mass > 0.) || fabs(log2(mass)) > max_diff) {
+      cp9_FScDestroy(S);
+      ESL_FAIL(eslFAIL, errbuf, "cp9_CheckFB(), residue at posn i:%d violates sum_k f[i][k]*b[i][k]=P(x|hmm), sum_k = %.4f bits (should be %.4f)\n", i0+ip-1, (mass > 0.) ? sc + log2(mass) : -eslINFINITY, sc);
     }
-    fb_sc  = Scorify(fb_sum);
-    diff = fabs(fb_sc - sc);
-    if((fabs(diff) > max_diff)) 
-      ESL_FAIL(eslFAIL, errbuf, "cp9_CheckFB(), residue at posn i:%d violates sum_k f[i][k]*b[i][k]=P(x|hmm), sum_k = %.4f bits (should be %.4f)\n", i, fb_sc, sc);
   }
-  ESL_DPRINTF1(("#DEBUG: cp9_CheckFB() passed, Forward/Backward matrices pass check.\n"));
+  cp9_FScDestroy(S);
   return eslOK;
 }
+
+#undef FTSC
 
 
 /*****************************************************************
@@ -1555,7 +1568,7 @@ main(int argc, char **argv)
       if (esl_opt_GetBoolean(go, "-f")) 
 	{ 
 	  esl_stopwatch_Start(w);
-	  if((status = cp9_Forward(cm->cp9, errbuf, cm->cp9_mx, dsq, 1, L, 
+	  if((status = cp9_Forward(cm->cp9, errbuf, cm->cp9_fmx, dsq, 1, L, 
 				   do_scan,   /* are we scanning? */
 				   do_align,  /* are we aligning? */
 				   (! esl_opt_GetBoolean(go, "--full")),  /* memory efficient ? */
@@ -1713,386 +1726,3 @@ main(int argc, char **argv)
   return 0;
 }
 #endif /*DEBUG_CP9_DP*/
-
-/*****************************************************************
- * Float-precision CP9 F/B/Posterior path.
- *
- * Mechanical mirrors of cp9_Forward and cp9_Backward above. Used by the
- * truncated cmalign --p7band band derivation path (via cp9_ForwardP7BF /
- * cp9_BackwardP7BF / cp9_PosteriorP7BF; this unbanded triple is provided
- * for parity / potential future callers and test fixtures).
- *
- * Differences from int versions:
- *   - cells, transition/emission scores, scA[] are float in log space
- *   - ILogsum -> p7_FLogsum
- *   - -INFTY -> -eslINFINITY
- *   - emission/transition ints from the cp9 model are read on the fly via
- *     Scorify(...) per cell. No precomputed float tables in v1.
- *****************************************************************/
-
-int
-cp9_ForwardF(CP9_t *cp9, char *errbuf, CP9_FMX *mx, ESL_DSQ *dsq, int i0, int j0, int do_scan, int doing_align,
-	     int be_efficient, float **ret_psc, int *ret_maxres, float *ret_sc)
-{
-  int          status;
-  int          j;           /*     actual   position in the subsequence                     */
-  int          jp;          /* j': relative position in the subsequence                     */
-  int          cur, prv;    /* rows in DP matrix 0 or 1                                     */
-  int          k;           /* CP9 HMM node position                                        */
-  int          L;           /* j0-i0+1: subsequence length                                  */
-  float      **mmx;
-  float      **imx;
-  float      **dmx;
-  float      **elmx;
-  float       *erow;
-  float       *scA;         /* log-prob (seq from j0..jp | HMM) [0..jp..L]                  */
-  float        fsc;
-  float        best_sc;
-  float        best_pos;
-  int          nrows = 2;
-  int          c;
-  int          M;
-
-  if(cp9 == NULL)                  ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_ForwardF, cp9 is NULL.\n");
-  if(dsq == NULL)                  ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_ForwardF, dsq is NULL.");
-  if(mx == NULL)                   ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_ForwardF, mx is NULL.\n");
-
-  best_sc     = -eslINFINITY;
-  best_pos    = -1;
-  L = j0-i0+1;
-  M = cp9->M;
-
-  int const *tsc = cp9->otsc;
-
-  if(be_efficient) nrows = 1;
-  else             nrows = L;
-  if((status = GrowCP9FMatrix(mx, errbuf, nrows, M, NULL, NULL, &mmx, &imx, &dmx, &elmx, &erow)) != eslOK) return status;
-
-  ESL_ALLOC(scA, sizeof(float) * (j0-i0+2));
-
-  /* Initialization of the zero row. */
-  mmx[0][0] = 0.;
-  imx[0][0] = -eslINFINITY;
-  dmx[0][0] = -eslINFINITY;
-  elmx[0][0]= -eslINFINITY;
-  erow[0]   = -eslINFINITY;
-
-  float sc;
-  for (k = 1; k <= M; k++) {
-    mmx[0][k] = imx[0][k] = elmx[0][k] = -eslINFINITY;
-    sc = FLogsum(FLogsum(mmx[0][k-1] + Scorify(CP9TSC(cp9O_MD,k-1)),
-			       imx[0][k-1] + Scorify(CP9TSC(cp9O_ID,k-1))),
-		    dmx[0][k-1] + Scorify(CP9TSC(cp9O_DD,k-1)));
-    dmx[0][k] = sc;
-  }
-  erow[0]  = dmx[0][M] + Scorify(CP9TSC(cp9O_DM,M));
-  scA[0]   = erow[0];
-  fsc      = scA[0];
-  if(fsc > best_sc) { best_sc = fsc; best_pos = i0-1; }
-
-  for (j = i0; j <= j0; j++) {
-      int const *isc_i = cp9->isc[dsq[j]];
-      int const *msc_i = cp9->msc[dsq[j]];
-      float endsc      = -eslINFINITY;
-      float el_selfsc  = Scorify(cp9->el_selfsc);
-      float sc;
-
-      jp = j-i0+1;
-      cur = (j-i0+1);
-      prv = (j-i0);
-      if(be_efficient) { cur %= 2; prv %= 2; }
-
-      mmx[cur][0]  = (do_scan == TRUE) ? 0. : -eslINFINITY;
-      dmx[cur][0]  = -eslINFINITY;
-      elmx[cur][0] = -eslINFINITY;
-
-      sc = FLogsum(FLogsum(mmx[prv][0] + Scorify(CP9TSC(cp9O_MI,0)),
-				 imx[prv][0] + Scorify(CP9TSC(cp9O_II,0))),
-		      dmx[prv][0] + Scorify(CP9TSC(cp9O_DI,0)));
-      imx[cur][0] = sc + Scorify(isc_i[0]);
-
-      for (k = 1; k <= M; k++) {
-	  /* match */
-	  sc = FLogsum(FLogsum(mmx[prv][k-1] + Scorify(CP9TSC(cp9O_MM,k-1)),
-				     imx[prv][k-1] + Scorify(CP9TSC(cp9O_IM,k-1))),
-			  FLogsum(dmx[prv][k-1] + Scorify(CP9TSC(cp9O_DM,k-1)),
-				     mmx[prv][0]   + Scorify(CP9TSC(cp9O_BM,k))));
-	  for(c = 0; c < cp9->el_from_ct[k]; c++)
-	    sc = FLogsum(sc, elmx[prv][cp9->el_from_idx[k][c]]);
-	  mmx[cur][k] = sc + Scorify(msc_i[k]);
-
-	  endsc = FLogsum(endsc, mmx[cur][k] + Scorify(CP9TSC(cp9O_ME,k)));
-
-	  /* insert */
-	  sc = FLogsum(FLogsum(mmx[prv][k] + Scorify(CP9TSC(cp9O_MI,k)),
-				     imx[prv][k] + Scorify(CP9TSC(cp9O_II,k))),
-			  dmx[prv][k] + Scorify(CP9TSC(cp9O_DI,k)));
-	  imx[cur][k] = sc + Scorify(isc_i[k]);
-
-	  /* delete */
-	  sc = FLogsum(FLogsum(mmx[cur][k-1] + Scorify(CP9TSC(cp9O_MD,k-1)),
-				     imx[cur][k-1] + Scorify(CP9TSC(cp9O_ID,k-1))),
-			  dmx[cur][k-1] + Scorify(CP9TSC(cp9O_DD,k-1)));
-	  dmx[cur][k] = sc;
-
-	  /* el */
-	  sc = -eslINFINITY;
-	  if((cp9->flags & CPLAN9_EL) && cp9->has_el[k]) {
-	    sc = FLogsum(mmx[cur][k]  + Scorify(CP9TSC(cp9O_MEL,k)),
-			    elmx[prv][k] + el_selfsc);
-	  }
-	  elmx[cur][k] = sc;
-      }
-      endsc = FLogsum(FLogsum(endsc, dmx[cur][M] + Scorify(CP9TSC(cp9O_DM,M))),
-			 imx[cur][M] + Scorify(CP9TSC(cp9O_IM,M)));
-      for(c = 0; c < cp9->el_from_ct[M+1]; c++)
-	endsc = FLogsum(endsc, elmx[cur][cp9->el_from_idx[M+1][c]]);
-
-      erow[cur] = endsc;
-      scA[jp]   = endsc;
-      fsc = endsc;
-      if(fsc > best_sc) { best_sc = fsc; best_pos = j; }
-  }
-
-  if(doing_align) {
-    best_sc  = scA[(j0-i0+1)];
-    best_pos = i0;
-  }
-  if(ret_sc != NULL)     *ret_sc     = best_sc;
-  if(ret_maxres != NULL) *ret_maxres = best_pos;
-  if(ret_psc != NULL)    *ret_psc    = scA;
-  else                    free(scA);
-  return eslOK;
-
- ERROR:
-  ESL_FAIL(eslEMEM, errbuf, "Memory allocation error.");
-}
-
-
-int
-cp9_BackwardF(CP9_t *cp9, char *errbuf, CP9_FMX *mx, ESL_DSQ *dsq, int i0, int j0, int do_scan, int doing_align,
-	      int be_efficient, float **ret_psc, int *ret_maxres, float *ret_sc)
-{
-  int          status;
-  int          i;
-  int          ip;
-  int          cur, prv;
-  int          k;
-  int          L;
-  float      **mmx;
-  float      **imx;
-  float      **dmx;
-  float      **elmx;
-  float       *erow;
-  float       *scA;
-  float        fsc;
-  float        best_sc;
-  float        best_pos;
-  int          nrows;
-  int          c;
-  int          M;
-
-  if(cp9 == NULL)                  ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_BackwardF, cp9 is NULL.\n");
-  if(dsq == NULL)                  ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_BackwardF, dsq is NULL.");
-  if(mx == NULL)                   ESL_FAIL(eslEINCOMPAT, errbuf, "cp9_BackwardF, mx is NULL.\n");
-
-  int const *tsc = cp9->otsc;
-
-  best_sc     = -eslINFINITY;
-  best_pos    = -1;
-  L = j0-i0+1;
-  M = cp9->M;
-
-  if(be_efficient) nrows = 1;
-  else             nrows = L;
-  if((status = GrowCP9FMatrix(mx, errbuf, nrows, M, NULL, NULL, &mmx, &imx, &dmx, &elmx, &erow)) != eslOK) return status;
-
-  ESL_ALLOC(scA, sizeof(float) * (j0-i0+3));
-
-  if(be_efficient) cur = 0;
-  else cur = j0-i0+1;
-  ip = j0-i0+1;
-  i  = j0;
-
-  /* Init EL row */
-  for (k = 1; k <= cp9->M; k++) elmx[cur][k] = -eslINFINITY;
-  if(cp9->flags & CPLAN9_EL) {
-    for(c = 0; c < cp9->el_from_ct[cp9->M+1]; c++)
-      elmx[cur][cp9->el_from_idx[cp9->M+1][c]] = 0.;
-  }
-
-  mmx[cur][cp9->M]  = 0. + FLogsum(elmx[cur][cp9->M] + Scorify(CP9TSC(cp9O_MEL,cp9->M)),
-				      Scorify(CP9TSC(cp9O_ME,cp9->M)));
-  mmx[cur][cp9->M] += Scorify(cp9->msc[dsq[i]][cp9->M]);
-  imx[cur][cp9->M]  = 0. + Scorify(CP9TSC(cp9O_IM,cp9->M));
-  imx[cur][cp9->M] += Scorify(cp9->isc[dsq[i]][cp9->M]);
-  dmx[cur][cp9->M]  = Scorify(CP9TSC(cp9O_DM,cp9->M));
-
-  for (k = cp9->M-1; k >= 1; k--) {
-      mmx[cur][k]  = 0 + Scorify(CP9TSC(cp9O_ME,k));
-      mmx[cur][k]  = FLogsum(mmx[cur][k], dmx[cur][k+1] + Scorify(CP9TSC(cp9O_MD,k)));
-      if(cp9->flags & CPLAN9_EL)
-	mmx[cur][k]  = FLogsum(mmx[cur][k], elmx[cur][k] + Scorify(CP9TSC(cp9O_MEL,k)));
-      mmx[cur][k] += Scorify(cp9->msc[dsq[i]][k]);
-
-      imx[cur][k]  = dmx[cur][k+1] + Scorify(CP9TSC(cp9O_ID,k));
-      imx[cur][k] += Scorify(cp9->isc[dsq[i]][k]);
-
-      dmx[cur][k]  = dmx[cur][k+1] + Scorify(CP9TSC(cp9O_DD,k));
-  }
-
-  mmx[cur][0]  = dmx[cur][1] + Scorify(CP9TSC(cp9O_MD,0));
-  imx[cur][0]  = dmx[cur][1] + Scorify(CP9TSC(cp9O_ID,0));
-  imx[cur][0] += Scorify(cp9->isc[dsq[i]][0]);
-
-  dmx[cur][0]   = -eslINFINITY;
-  elmx[cur][0]  = -eslINFINITY;
-
-  scA[ip] = mmx[cur][0];
-  fsc = scA[ip];
-
-  /* Recursion */
-  for (i = j0-1; i >= i0; i--) {
-      ip = i-i0+1;
-      if(be_efficient) { cur = (j0-i)%2; prv = (j0-i+1)%2; }
-      else { cur = ip; prv = ip+1; }
-
-      for (k = 0; k <= cp9->M; k++) elmx[cur][k] = -eslINFINITY;
-
-      if((cp9->flags & CPLAN9_EL) && (cp9->has_el[cp9->M]))
-	elmx[cur][cp9->M] = elmx[cur][cp9->M] + Scorify(cp9->el_selfsc);
-
-      mmx[cur][cp9->M]  = imx[prv][cp9->M] + Scorify(CP9TSC(cp9O_MI,cp9->M));
-      mmx[cur][cp9->M] += Scorify(cp9->msc[dsq[i]][cp9->M]);
-
-      if((cp9->flags & CPLAN9_EL) && (cp9->has_el[cp9->M]))
-	mmx[cur][cp9->M] = FLogsum(mmx[cur][cp9->M],
-				      elmx[cur][cp9->M] + Scorify(CP9TSC(cp9O_MEL,cp9->M)));
-
-      imx[cur][cp9->M]  = imx[prv][cp9->M] + Scorify(CP9TSC(cp9O_II,cp9->M));
-      imx[cur][cp9->M] += Scorify(cp9->isc[dsq[i]][cp9->M]);
-
-      dmx[cur][cp9->M]  = imx[prv][cp9->M] + Scorify(CP9TSC(cp9O_DI,cp9->M));
-
-      if(cp9->flags & CPLAN9_EL) {
-	for(c = 0; c < cp9->el_from_ct[cp9->M]; c++)
-	  elmx[cur][cp9->el_from_idx[cp9->M][c]] = FLogsum(elmx[cur][cp9->el_from_idx[cp9->M][c]],
-							      mmx[prv][cp9->M]);
-      }
-
-      if(do_scan) {
-	  if(cp9->flags & CPLAN9_EL) {
-	    for(c = 0; c < cp9->el_from_ct[cp9->M+1]; c++)
-	      elmx[cur][cp9->el_from_idx[cp9->M+1][c]] = 0.;
-	  }
-	  mmx[cur][cp9->M]  = FLogsum(mmx[cur][cp9->M],
-					 FLogsum(elmx[cur][cp9->M] + Scorify(CP9TSC(cp9O_MEL,cp9->M)),
-						    Scorify(CP9TSC(cp9O_ME,cp9->M))));
-	  imx[cur][cp9->M]  = FLogsum(imx[cur][cp9->M],
-					 (Scorify(CP9TSC(cp9O_IM,cp9->M)) + 0));
-	  dmx[cur][cp9->M]  = FLogsum(dmx[cur][cp9->M],
-					 (Scorify(CP9TSC(cp9O_DM,cp9->M)) + 0));
-      }
-
-      for (k = cp9->M-1; k >= 1; k--) {
-	  if(cp9->flags & CPLAN9_EL) {
-	    for(c = 0; c < cp9->el_from_ct[k]; c++)
-	      elmx[cur][cp9->el_from_idx[k][c]] = FLogsum(elmx[cur][cp9->el_from_idx[k][c]],
-							     mmx[prv][k]);
-	  }
-
-	  if((cp9->flags & CPLAN9_EL) && (cp9->has_el[k]))
-	    elmx[cur][k] = FLogsum(elmx[cur][k], elmx[prv][k] + Scorify(cp9->el_selfsc));
-
-	  mmx[cur][k]  = FLogsum(FLogsum((mmx[prv][k+1] + Scorify(CP9TSC(cp9O_MM,k))),
-					       (imx[prv][k]   + Scorify(CP9TSC(cp9O_MI,k)))),
-				    (dmx[cur][k+1] + Scorify(CP9TSC(cp9O_MD,k))));
-	  if((cp9->flags & CPLAN9_EL) && (cp9->has_el[k]))
-	    mmx[cur][k] = FLogsum(mmx[cur][k], elmx[cur][k] + Scorify(CP9TSC(cp9O_MEL,k)));
-	  mmx[cur][k] += Scorify(cp9->msc[dsq[i]][k]);
-
-	  imx[cur][k]  = FLogsum(FLogsum((mmx[prv][k+1] + Scorify(CP9TSC(cp9O_IM,k))),
-					       (imx[prv][k]   + Scorify(CP9TSC(cp9O_II,k)))),
-				    (dmx[cur][k+1] + Scorify(CP9TSC(cp9O_ID,k))));
-	  imx[cur][k] += Scorify(cp9->isc[dsq[i]][k]);
-
-	  if(do_scan) {
-	    mmx[cur][k] = FLogsum(mmx[cur][k],
-				     (Scorify(CP9TSC(cp9O_ME,k)) + 0));
-	  }
-	  dmx[cur][k]  = FLogsum(FLogsum((mmx[prv][k+1] + Scorify(CP9TSC(cp9O_DM,k))),
-					       (imx[prv][k]   + Scorify(CP9TSC(cp9O_DI,k)))),
-				    (dmx[cur][k+1] + Scorify(CP9TSC(cp9O_DD,k))));
-      }
-      /* k == 0 */
-      imx[cur][0] = FLogsum(FLogsum((mmx[prv][1] + Scorify(CP9TSC(cp9O_IM,0))),
-					  (imx[prv][0] + Scorify(CP9TSC(cp9O_II,0)))),
-			       (dmx[cur][1] + Scorify(CP9TSC(cp9O_ID,k))));
-      imx[cur][0] += Scorify(cp9->isc[dsq[i]][k]);
-      dmx[cur][0]   = -eslINFINITY;
-      elmx[cur][0]  = -eslINFINITY;
-
-      mmx[cur][0] = -eslINFINITY;
-      for (k = cp9->M; k >= 1; k--)
-	mmx[cur][0] = FLogsum(mmx[cur][0], (mmx[prv][k] + Scorify(CP9TSC(cp9O_BM,k))));
-      mmx[cur][0] = FLogsum(mmx[cur][0], (imx[prv][0] + Scorify(CP9TSC(cp9O_MI,0))));
-      mmx[cur][0] = FLogsum(mmx[cur][0], (dmx[cur][1] + Scorify(CP9TSC(cp9O_MD,0))));
-
-      scA[ip] = mmx[cur][0];
-      fsc = scA[ip];
-
-      if(fsc > best_sc) { best_sc = fsc; best_pos = i+1; }
-  }
-
-  /* Special case: ip == 0 */
-  ip = i-i0+1;
-  if(be_efficient) { cur = (j0-i)%2; prv = (j0-i+1)%2; }
-  else { cur = ip; prv = ip+1; }
-
-  for (k = 1; k <= cp9->M; k++) elmx[cur][k] = -eslINFINITY;
-
-  mmx[cur][cp9->M] = -eslINFINITY;
-  imx[cur][cp9->M] = -eslINFINITY;
-  elmx[cur][cp9->M]= -eslINFINITY;
-  dmx[cur][cp9->M]  = imx[prv][cp9->M] + Scorify(CP9TSC(cp9O_DI,cp9->M));
-  if(do_scan) {
-      dmx[cur][cp9->M] = FLogsum(dmx[cur][cp9->M],
-				    (Scorify(CP9TSC(cp9O_DM,cp9->M)) + 0));
-  }
-  for (k = cp9->M-1; k >= 1; k--) {
-      mmx[cur][k] = -eslINFINITY;
-      imx[cur][k] = -eslINFINITY;
-      elmx[cur][k]= -eslINFINITY;
-      dmx[cur][k]  = FLogsum(FLogsum((mmx[prv][k+1] + Scorify(CP9TSC(cp9O_DM,k))),
-					   (imx[prv][k]   + Scorify(CP9TSC(cp9O_DI,k)))),
-				(dmx[cur][k+1] + Scorify(CP9TSC(cp9O_DD,k))));
-  }
-
-  imx[cur][0] = -eslINFINITY;
-  dmx[cur][0]   = -eslINFINITY;
-  elmx[cur][0]  = -eslINFINITY;
-
-  mmx[cur][0] = -eslINFINITY;
-  for (k = cp9->M; k >= 1; k--)
-    mmx[cur][0] = FLogsum(mmx[cur][0], (mmx[prv][k] + Scorify(CP9TSC(cp9O_BM,k))));
-  mmx[cur][0] = FLogsum(mmx[cur][0], (imx[prv][0] + Scorify(CP9TSC(cp9O_MI,0))));
-  mmx[cur][0] = FLogsum(mmx[cur][0], (dmx[cur][1] + Scorify(CP9TSC(cp9O_MD,0))));
-
-  scA[ip] = mmx[cur][0];
-  fsc = scA[ip];
-
-  if(fsc > best_sc) { best_sc = fsc; best_pos = i+1; }
-
-  if(doing_align) {
-    best_sc  = scA[0];
-    best_pos = i0;
-  }
-  if(ret_sc != NULL)     *ret_sc     = best_sc;
-  if(ret_maxres != NULL) *ret_maxres = best_pos;
-  if(ret_psc != NULL)    *ret_psc    = scA;
-  else                    free(scA);
-  return eslOK;
-
- ERROR:
-  ESL_FAIL(eslEMEM, errbuf, "Memory allocation error.");
-}

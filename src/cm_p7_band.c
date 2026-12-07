@@ -3043,10 +3043,13 @@ cp9_FBMatrices2BandsP7B(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *fmx, CP9_MX 
  *           do_post     - TRUE if we'll do posterior alignment
  *           maxtau      - max allowed cm->tau value
  *           do_pnmono, do_pnmono_print - pnmono flags
+ *           rp          - ratchet policy (CP9-envelope builder, brief 26_0821-219), or NULL
  *           ret_Mb      - RETURN: matrix Mb for final bands (can be NULL)
  *
  * Returns:  eslOK on success.
- *           eslERANGE if matrix still exceeds size_limit at maxtau.
+ *           eslERANGE if matrix still exceeds size_limit at maxtau, or
+ *           if <rp> kept the soft cap step's bands for tier (b)
+ *           (rp->capkept).
  *
  * NATURAL PLACE FOR A P7-BAND RATCHET -- deliberately NOT implemented.
  *
@@ -3105,7 +3108,7 @@ int
 cp9_IterateSeq2BandsP7B(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, int *kmin, int *kmax,
 			int i0, int j0, int pass_idx, float size_limit,
 			int doing_search, int do_sample, int do_post,
-			double maxtau, int do_pnmono, int do_pnmono_print, float *ret_Mb)
+			double maxtau, int do_pnmono, int do_pnmono_print, P7B_RATCHET *rp, float *ret_Mb)
 {
   int      status;
   int      do_trunc = cm_pli_PassAllowsTruncation(pass_idx);
@@ -3161,7 +3164,7 @@ cp9_IterateSeq2BandsP7B(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, int *kmin, 
     status = cp9_IterateSeq2BandsP7BF_chk_multi(cm, errbuf, cp9, dsq, L, kmin, kmax, i0, j0,
                                                 pass_idx, size_limit, doing_search, do_sample,
                                                 do_post, maxtau, do_pnmono, do_pnmono_print,
-                                                &nbump, &hbmx_Mb);
+                                                rp, &nbump, &hbmx_Mb);
     if(status != eslOK && status != eslERANGE) goto ERROR;
     if(ret_Mb != NULL) *ret_Mb = hbmx_Mb;
     return status; /* eslOK or eslERANGE, exactly as the old loop returned */
@@ -3191,7 +3194,7 @@ cp9_IterateSeq2BandsP7B(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, int *kmin, 
     status = cp9_IterateSeq2BandsP7BF_chk_multi(cm, errbuf, cp9, dsq, L, kmin, kmax, i0, j0,
                                                 pass_idx, size_limit, doing_search, do_sample,
                                                 do_post, maxtau, do_pnmono, do_pnmono_print,
-                                                &nbump, &hbmx_Mb);
+                                                rp, &nbump, &hbmx_Mb);
     if(status != eslOK && status != eslERANGE) goto ERROR;
     if(ret_Mb != NULL) *ret_Mb = hbmx_Mb;
     return status;

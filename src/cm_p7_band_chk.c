@@ -156,8 +156,14 @@ cp9_chk_dlogsum(double a, double b)
 #ifdef CM_P7_BAND_CHK_TESTDRIVE
   if(cp9_chk_dlogsum_exact) return max + log2(1. + exp2(min - max));
 #endif
+  /* Rounded table index (brief 26_0821-219). Truncating it, as before, read
+   * the table at or below (max - min), so every sum came out low, by up to
+   * ~0.5e-3 bit; summed over a sequence this biased the posteriors low, and
+   * at the alignment start/end threshold 0.999 (brief 26_0821-218) the end
+   * nodes' occupancy fell under it, widening the CM bands up to 45x on some
+   * CP9-envelope alignments. Rounded, the error is unbiased and half as large. */
   return ((max - min) >= CP9_DLOGSUM_CUTOFF) ? max
-         : max + cp9_dlogsum_tbl[(int)((max - min) * CP9_DLOGSUM_SCALE)];
+         : max + cp9_dlogsum_tbl[(int)((max - min) * CP9_DLOGSUM_SCALE + 0.5)];
 }
 
 /* Forward row 0 (init). Verbatim from cp9_ForwardP7BF i=0 block.
@@ -1160,6 +1166,7 @@ cp9_chk_noparse_check(char *errbuf, const char *where, int L, int M,
 static const char *
 cp9_chk_band_deriver_name(CM_t *cm)
 {
+  if(cm->p7_use_cp9env)    return "--p7cp9env";    /* brief 26_0821-219 */
   if(cm->p7_use_kmerchain) return "--p7kmerchain";
   if(cm->p7_use_ibv)       return "--p7ibv";
   return "default p7 Viterbi-trace";
@@ -1587,6 +1594,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
 {
   int   k;
   double pocc;
+  double thresh1 = cp9_AlignThresh1(cp9b->thresh1); /* this path is alignment only */
+  double thresh2 = cp9_AlignThresh2(cp9b->thresh2);
 
   /* Part 1: sp1/sp2 — leftmost nodes with significant occupancy. */
   k = 1;
@@ -1595,8 +1604,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
     if(pocc_arr[k] < 0.0) { k++; }
     else {
       pocc = pocc_arr[k];
-      if((cp9b->sp1 == -1) && (pocc > cp9b->thresh1)) cp9b->sp1 = k;
-      if((cp9b->sp2 == -1) && (pocc > cp9b->thresh2)) cp9b->sp2 = k;
+      if((cp9b->sp1 == -1) && (pocc > thresh1)) cp9b->sp1 = k;
+      if((cp9b->sp2 == -1) && (pocc > thresh2)) cp9b->sp2 = k;
       k++;
     }
   }
@@ -1618,8 +1627,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
       if(pocc_arr[k] < 0.0) { k--; }
       else {
         pocc = pocc_arr[k];
-        if((cp9b->ep1 == -1) && (pocc > cp9b->thresh1)) cp9b->ep1 = k;
-        if((cp9b->ep2 == -1) && (pocc > cp9b->thresh2)) cp9b->ep2 = k;
+        if((cp9b->ep1 == -1) && (pocc > thresh1)) cp9b->ep1 = k;
+        if((cp9b->ep2 == -1) && (pocc > thresh2)) cp9b->ep2 = k;
         k--;
       }
     }
@@ -1929,13 +1938,22 @@ cp9_FBMatrices2BandsP7BF_chk(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *dsq, C
  * Returns eslOK with bands fitting size_limit, or eslERANGE if even the
  * all-capped final step still exceeds it (byte-identical terminal behavior to
  * the old loop). *ret_nbump = selected step index (0 = no bump).
+ *
+ * <rp> (brief 26_0821-219): the CP9-envelope band builder's ratchet policy
+ * (see P7B_RATCHET), or NULL. With a policy the ratchet runs even under
+ * CM_ALIGN_MXESC_FIXEDTAU, sizes the EL deck banded
+ * (cm_[Tr]AlignSizeNeededHBELBanded(), the --mxsize tier selector's
+ * estimate), and with rp->taucap > 0 stops at the cap step when tier (b)
+ * fits its bands: eslERANGE with rp->capkept TRUE and cp9b holding the cap
+ * step. Otherwise it continues past the cap, as without a cap. Search
+ * (doing_search) never uses a policy.
  */
 int
 cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *dsq, int L,
                                    int *kmin, int *kmax, int i0, int j0, int pass_idx,
                                    float size_limit, int doing_search, int do_sample, int do_post,
                                    double maxtau, int do_pnmono, int do_pnmono_print,
-                                   int *ret_nbump, float *ret_Mb)
+                                   P7B_RATCHET *rp, int *ret_nbump, float *ret_Mb)
 {
   int status;
   CP9Bands_t *cp9b = cm->cp9b;
@@ -1947,6 +1965,12 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
   double *tau_grid = NULL, *t1_grid = NULL, *t2_grid = NULL, *p_thresh = NULL;
   int **pnmm = NULL, **pnxm = NULL, **pnmi = NULL, **pnxi = NULL, **pnmd = NULL, **pnxd = NULL;
   double **pocc = NULL;
+  int    elb   = (rp != NULL && ! doing_search) ? TRUE : FALSE;          /* brief 26_0821-219: EL deck sized banded */
+  double cap   = (elb && rp->taucap > 0.) ? rp->taucap : -1.;          /* brief 26_0821-219: soft cap on tau, or none */
+  int    s_cap = -1;                                                    /* last grid slot with tau <= cap */
+  int    tb_fits;
+
+  if(rp != NULL) { rp->capkept = FALSE; rp->nbump = 0; }
 
   /* ---- Phase 1: step 0 (current tau/thresh1/thresh2). ---- */
   if((status = cp9_FBMatrices2BandsP7BF_chk(cm, errbuf, cp9, dsq, cp9b, kmin, kmax, L, i0, j0,
@@ -1962,6 +1986,11 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
     if(do_trunc) { if((status = cm_tr_hb_mx_SizeNeeded(cm, errbuf, cp9b, j0-i0+1, NULL, NULL, NULL, NULL, &hbmx_Mb)) != eslOK) return status; }
     else         { if((status = cm_hb_mx_SizeNeeded   (cm, errbuf, cp9b, j0-i0+1, NULL, &hbmx_Mb)) != eslOK) return status; }
   }
+  else if(elb) { /* brief 26_0821-219: the EL deck banded, as the tier selector sizes it */
+    if(do_trunc) status = cm_TrAlignSizeNeededHBELBanded(cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
+    else         status = cm_AlignSizeNeededHBELBanded  (cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
+    if(status != eslOK && status != eslERANGE) return status;
+  }
   else {
     if(do_trunc) status = cm_TrAlignSizeNeededHB(cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
     else         status = cm_AlignSizeNeededHB  (cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
@@ -1976,7 +2005,7 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
    * keeps valid-but-wide bands and lets mxesc per-seq engine escalation (tier b/c)
    * carry the memory instead of band-tightening. Byte-identical to the pre-271
    * ratchet when the flag is unset (the default). */
-  if(cm->align_opts & CM_ALIGN_MXESC_FIXEDTAU) {
+  if(rp == NULL && (cm->align_opts & CM_ALIGN_MXESC_FIXEDTAU)) { /* a ratchet policy always ratchets (brief 26_0821-219) */
     if(ret_Mb != NULL) *ret_Mb = hbmx_Mb;
     return eslERANGE;
   }
@@ -2000,6 +2029,20 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
       if(NS >= cap) ESL_XFAIL(eslEINCONCEIVABLE, errbuf, "cp9_IterateSeq2BandsP7BF_chk_multi: ratchet grid overflow (NS=%d).", NS);
       tau_grid[NS] = tau; t1_grid[NS] = th1; t2_grid[NS] = th2;
       NS++;
+    }
+  }
+  /* brief 26_0821-219 soft cap: find the cap step. If no grid slot is under
+   * the cap but step 0 is, step 0 is the cap step; cp9b still holds it (the
+   * grid build above does not touch cp9b), so its tier (b) test is here. */
+  if(cap > 0.) {
+    for(s = 0; s < NS; s++) if(tau_grid[s] <= cap) s_cap = s;
+    if(s_cap < 0 && cm->tau <= cap) {
+      if((status = cm_mxesc_TierBFits(cm, errbuf, j0-i0+1, rp->do_trunc, rp->est_trmode, size_limit, NULL, NULL, &tb_fits)) != eslOK) goto DONE;
+      if(tb_fits) {
+        rp->capkept = TRUE;
+        if(ret_Mb != NULL) *ret_Mb = hbmx_Mb;
+        status = eslERANGE; goto DONE;
+      }
     }
   }
   if(NS == 0) { /* step 0 was already all-capped: old loop would break -> eslERANGE */
@@ -2059,18 +2102,28 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
       if(do_trunc) { if((status = cm_tr_hb_mx_SizeNeeded(cm, errbuf, cp9b, j0-i0+1, NULL, NULL, NULL, NULL, &hbmx_Mb)) != eslOK) goto DONE; }
       else         { if((status = cm_hb_mx_SizeNeeded   (cm, errbuf, cp9b, j0-i0+1, NULL, &hbmx_Mb)) != eslOK) goto DONE; }
     }
+    else if(elb) { /* brief 26_0821-219, as at step 0 */
+      if(do_trunc) status = cm_TrAlignSizeNeededHBELBanded(cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
+      else         status = cm_AlignSizeNeededHBELBanded  (cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
+      if(status != eslOK && status != eslERANGE) goto DONE;
+    }
     else {
       if(do_trunc) status = cm_TrAlignSizeNeededHB(cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
       else         status = cm_AlignSizeNeededHB  (cm, errbuf, j0-i0+1, size_limit, do_sample, do_post, NULL, NULL, NULL, &cp9mx_Mb, &hbmx_Mb, &tot_Mb);
       if(status != eslOK && status != eslERANGE) goto DONE;
     }
     if(ret_nbump != NULL) *ret_nbump = s + 1; /* grid slot s == ratchet step s+1 */
+    if(rp != NULL) rp->nbump = s + 1;
     if(hbmx_Mb < size_limit) break; /* first fit; cp9b now holds this step */
+    if(s == s_cap) { /* brief 26_0821-219 soft cap: nothing up to the cap fits tier (a) */
+      if((status = cm_mxesc_TierBFits(cm, errbuf, j0-i0+1, rp->do_trunc, rp->est_trmode, size_limit, NULL, NULL, &tb_fits)) != eslOK) goto DONE;
+      if(tb_fits) { rp->capkept = TRUE; break; } /* cp9b holds the cap step */
+    }
   }
   /* If no step fit, cp9b holds the final all-capped step (s == NS-1). */
 
   if(ret_Mb != NULL) *ret_Mb = hbmx_Mb;
-  status = (hbmx_Mb > size_limit) ? eslERANGE : eslOK;
+  status = (hbmx_Mb > size_limit || (rp != NULL && rp->capkept)) ? eslERANGE : eslOK;
 
  ERROR:  /* ESL_ALLOC failures land here; fall through to the same guarded cleanup. */
  DONE:
@@ -2106,10 +2159,10 @@ cp9_IterateSeq2BandsP7BF_chk_multi(CM_t *cm, char *errbuf, CP9_t *cp9, ESL_DSQ *
  * double with an exact log-sum, with every cell outside kmin[i]..kmax[i] set
  * to -inf as soon as it is computed. Its in-band cells therefore sum exactly
  * the parses that stay inside the band, which is what the banded kernels must
- * compute. With a full band it is the unbanded F/B. One deliberate departure
- * from cp9_Backward(): EL_M keeps its self-loop there too (cp9_Backward()
- * adds el_selfsc to a cell it has just set to -INFTY), so that Forward and
- * Backward use the same transitions. */
+ * compute. With a full band it is the unbanded F/B. EL_M keeps its self-loop
+ * in Backward too, as cp9_Backward() does since brief 26_0821-218 (up to
+ * 1.1.5 it added el_selfsc to a cell it had just set to -INFTY), so that
+ * Forward and Backward use the same transitions. */
 typedef struct {
   int     L, M;
   double *fm, *fi, *fd, *fe;
@@ -2413,15 +2466,15 @@ utest_narrow_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int 
  * must equal the unbanded F/B: cell by cell and in both totals to 1e-6 bits
  * against the exact reference (exact log-sum), and in both totals to 0.01
  * bits with the production log-sum table. The reference itself is checked
- * against the production unbanded int cp9_Forward()/cp9_Backward() totals,
- * to 2e-4 bits per row and column (those accumulate integer log-sum error,
- * ~5e-5 bits per row and column observed). */
+ * against the production unbanded float cp9_Forward()/cp9_Backward() totals,
+ * to 2e-4 bits per row and column (those accumulate FLogsum() table error;
+ * the int versions they replaced, ~5e-5 bits per row and column observed). */
 static void
 utest_full_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int N, int be_verbose)
 {
   char     errbuf[eslERRBUFSIZE], what[128];
   int      M = cp9->M;
-  CP9_MX  *mx = CreateCP9Matrix(1, M);
+  CP9_FMX *mx = CreateCP9FMatrix(1, M);
   ESL_DSQ *dsq;
   int     *kmin, *kmax;
   refFB_t *r;
@@ -2445,8 +2498,8 @@ utest_full_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int N,
     if(cp9_Forward (cp9, errbuf, mx, dsq, 1, L, FALSE, TRUE, FALSE, NULL, NULL, &ifsc) != eslOK) esl_fatal("%s: cp9_Forward failed", what);
     if(cp9_Backward(cp9, errbuf, mx, dsq, 1, L, FALSE, TRUE, FALSE, NULL, NULL, &ibsc) != eslOK) esl_fatal("%s: cp9_Backward failed", what);
     worst_int = ESL_MAX(worst_int, ESL_MAX(fabs(ifsc - r->fsc), fabs(ibsc - r->bsc)));
-    if(fabs(ifsc - r->fsc) > 2e-4 * (L+M)) esl_fatal("%s: int cp9_Forward %.4f vs reference %.4f", what, ifsc, r->fsc);
-    if(! cp9->has_el[M] && fabs(ibsc - r->bsc) > 2e-4 * (L+M)) esl_fatal("%s: int cp9_Backward %.4f vs reference %.4f", what, ibsc, r->bsc);
+    if(fabs(ifsc - r->fsc) > 2e-4 * (L+M)) esl_fatal("%s: cp9_Forward %.4f vs reference %.4f", what, ifsc, r->fsc);
+    if(fabs(ibsc - r->bsc) > 2e-4 * (L+M)) esl_fatal("%s: cp9_Backward %.4f vs reference %.4f", what, ibsc, r->bsc);
 
     cp9_chk_dlogsum_exact = TRUE;
     if(chk_vs_ref(cp9, dsq, L, kmin, kmax, r, TRUE, 1e-6, 1e-6, NULL, NULL, &maxd, what, be_verbose)) nfail++;
@@ -2459,8 +2512,8 @@ utest_full_band(ESL_RANDOMNESS *rng, CP9_t *cp9, char *cp9name, int abcK, int N,
     }
     ref_Destroy(r); free(dsq); free(kmin); free(kmax);
   }
-  FreeCP9Matrix(mx);
-  if(be_verbose) printf("utest_full_band: %s: %d trials, %d failed; max exact cell/total diff %.3g bits; reference vs int unbanded totals %.3g bits\n",
+  FreeCP9FMatrix(mx);
+  if(be_verbose) printf("utest_full_band: %s: %d trials, %d failed; max exact cell/total diff %.3g bits; reference vs unbanded cp9_Forward/Backward totals %.3g bits\n",
                         cp9name, N, nfail, worst, worst_int);
   if(nfail) esl_fatal("utest_full_band: %s: %d of %d trials failed (run with -v)", cp9name, nfail, N);
 }
@@ -2639,7 +2692,8 @@ main(int argc, char **argv)
   CM_t           *cm   = NULL;
   char            errbuf[eslERRBUFSIZE];
 
-  init_ilogsum();   /* the int unbanded cp9_Forward()/cp9_Backward() need it */
+  init_ilogsum();   /* the int banded kernels need it */
+  FLogsumInit();    /* the float unbanded cp9_Forward()/cp9_Backward() need it */
   if(cm_file_Open(esl_opt_GetArg(go, 1), NULL, FALSE, &cmfp, errbuf) != eslOK) esl_fatal("failed to open CM file: %s", errbuf);
   if(cm_file_Read(cmfp, TRUE, &abc, &cm) != eslOK) esl_fatal("failed to read CM: %s", cmfp->errbuf);
   cm_file_Close(cmfp);
