@@ -111,6 +111,9 @@ sub write_lines { my ($f, @l) = @_; open(my $fh, ">", $f) || die "FAIL: couldn't
 sub normalized {
     my ($f, $nocom) = @_;
     my @l = grep { ! /^(INFERNAL1|HMMER3)\// } read_lines($f);
-    if ($nocom) { @l = grep { ! /^COM / } @l; }
+    # COM lines differ; F1F2F3CUT (no longer written) and EVSOURCE (1/a
+    # can't store it; --upgrade records Infernal 1.1's cmcalibrate) don't
+    # round-trip through 1/a (brief 26_0821-223)
+    if ($nocom) { @l = grep { ! /^(COM|F1F2F3CUT|EVSOURCE) / } @l; }
     return join("", map { s/[ \t]+/ /gr } @l);
 }
