@@ -369,6 +369,12 @@ static const double gfcalib_shrink_coef[5] = {
  * for the h3pri block, the tau_raw*lambda coefficient is fixed at 0 (fit
  * freely, it extrapolates badly to clen > 1000 models); the mu/sd entries
  * for that slot are the training values and are unused.
+ * The shrinkage depends on the number of sampled scores N (--EgfN) only
+ * through its intercept, which is a + b/sqrt(N): brief 26_0824-101 refit
+ * the block at N = 4, 10, 20 and 50 (the other three coefficients moved
+ * by < 0.01), and a, b are the least-squares line through those four
+ * intercepts (residuals <= 0.003; brief 26_0824-106). At N=4 it gives
+ * 0.9503, against 0.9515 fit at N=4 alone.
  */
 #define GFCALIB_EFFN_CAP       20.0    /* eff_nseq feature cap, default coefficients */
 #define GFCALIB_P7ML_EFFN_CAP  1000.0   /* eff_nseq feature cap, --p7ml coefficients  */
@@ -405,11 +411,15 @@ static const double gfcalib_p7ml_shrink_sd[4] = {
    4.790158107614321
 };
 static const double gfcalib_p7ml_shrink_coef[5] = {
-   0.9514899803126972,   /* intercept */
+   1.1541923845003343,   /* intercept: a, of a + b/sqrt(N) (gfcalib_p7ml_shrink_coefb) */
    0.1377075531998984,   /* z0 */
   -0.004377423254517349, /* z1 */
    0.028990444156758048, /* z2 */
    0.0                   /* z3: fixed at 0, see above */
+};
+static const double gfcalib_p7ml_shrink_coefb[5] = {
+  -0.407864918663076,    /* intercept: b, of a + b/sqrt(N) */
+   0.0, 0.0, 0.0, 0.0
 };
 
 /* ML-HMM filter glocal-Forward lambda predictor and tau shrinkage for an
@@ -606,7 +616,9 @@ static const double gfcalib_lowre_hi[4] = { 1.5297445,  2.3882609202006333, 0.43
  * coefficient is fixed at 0: fit freely, it is strongly negative and
  * extrapolates badly to clen > 1000 models (25-700x conservative at P=1e-8
  * on SSU/LSU rRNA). The mu/sd entries for that slot are the training values
- * and are unused.
+ * and are unused. As for the --p7ml block, the intercept is a + b/sqrt(N)
+ * (briefs 26_0824-101/26_0824-106; residuals at N = 4, 10, 20, 50
+ * <= 0.0004; at N=4 it gives 1.0368, against 1.0367 fit at N=4 alone).
  * Clan-grouped 5-fold CV, deployed fold at P=1e-8 (lambda and tau),
  * median over models: 1.02x (the --p7ml block on these HMMs: 13.9x
  * conservative); 15/792 models over 10x permissive (the --p7ml block on the
@@ -644,11 +656,15 @@ static const double gfcalib_h3pri_shrink_sd[4] = {
    3.061801665232784
 };
 static const double gfcalib_h3pri_shrink_coef[5] = {
-   1.0366915585908993,   /* intercept */
+   1.2446458823093187,   /* intercept: a, of a + b/sqrt(N) (gfcalib_h3pri_shrink_coefb) */
    0.19548268124706814,  /* z0 */
    0.02529982569732728,  /* z1 */
   -0.001734425516458377, /* z2 */
    0.0                   /* z3: fixed at 0, see above */
+};
+static const double gfcalib_h3pri_shrink_coefb[5] = {
+  -0.415706331771774,    /* intercept: b, of a + b/sqrt(N) */
+   0.0, 0.0, 0.0, 0.0
 };
 
 /* GFCALIB_BLOCK: one coefficient block and the eff_nseq feature cap it was
@@ -659,6 +675,8 @@ typedef struct {
   const double *mu;
   const double *sd;
   const double *coef;
+  const double *coefb;  /* tau shrinkage only: optional 1/sqrt(N) terms, see gfcalib_shrink_tau() */
+  const double *coefe;  /* tau shrinkage only: optional 1/N terms, see gfcalib_shrink_tau()       */
   double        cap;
 } GFCALIB_BLOCK;
 
@@ -666,6 +684,7 @@ static GFCALIB_BLOCK
 gfcalib_lambda_block(int gfpred)
 {
   GFCALIB_BLOCK b;
+  b.coefb = b.coefe = NULL;
   switch (gfpred) {
   case CM_P7_GFPRED_P7ML:  b.mu = gfcalib_p7ml_feat_mu;  b.sd = gfcalib_p7ml_feat_sd;  b.coef = gfcalib_p7ml_coef;  b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   case CM_P7_GFPRED_P7MLEMOD: b.mu = gfcalib_p7mlemod_feat_mu; b.sd = gfcalib_p7mlemod_feat_sd; b.coef = gfcalib_p7mlemod_coef; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
@@ -679,12 +698,13 @@ static GFCALIB_BLOCK
 gfcalib_shrink_block(int gfpred)
 {
   GFCALIB_BLOCK b;
+  b.coefb = b.coefe = NULL;
   switch (gfpred) {
-  case CM_P7_GFPRED_P7ML:  b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.cap = GFCALIB_P7ML_EFFN_CAP; break;
-  case CM_P7_GFPRED_P7MLLOWRE: /* the --p7ml tau shrinkage, unchanged (brief 26_0824-100) */
-                           b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.cap = GFCALIB_P7ML_EFFN_CAP; break;
+  case CM_P7_GFPRED_P7ML:  b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.coefb = gfcalib_p7ml_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
+  case CM_P7_GFPRED_P7MLLOWRE: /* the --p7ml tau shrinkage, unchanged (brief 26_0824-100), with its law in N (brief 26_0824-106) */
+                           b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.coefb = gfcalib_p7ml_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   case CM_P7_GFPRED_P7MLEMOD: b.mu = gfcalib_p7mlemod_shrink_mu; b.sd = gfcalib_p7mlemod_shrink_sd; b.coef = gfcalib_p7mlemod_shrink_coef; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
-  case CM_P7_GFPRED_H3PRI: b.mu = gfcalib_h3pri_shrink_mu; b.sd = gfcalib_h3pri_shrink_sd; b.coef = gfcalib_h3pri_shrink_coef; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
+  case CM_P7_GFPRED_H3PRI: b.mu = gfcalib_h3pri_shrink_mu; b.sd = gfcalib_h3pri_shrink_sd; b.coef = gfcalib_h3pri_shrink_coef; b.coefb = gfcalib_h3pri_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   default:                 b.mu = gfcalib_shrink_mu;       b.sd = gfcalib_shrink_sd;       b.coef = gfcalib_shrink_coef;       b.cap = GFCALIB_EFFN_CAP;      break;
   }
   return b;
@@ -878,15 +898,23 @@ predict_glocal_lambda_lowre(const P7_HMM *hmm, double mean_H)
  *
  * Deterministic in (features, sorted sample), so GFMU stays byte-identical
  * across --cpu.
+ *
+ * The bias of tau_raw, and so the correction, depends on <N>, the number
+ * of sampled scores tau_raw averages (--EgfN). Each coefficient is
+ *     coef[j] + coefb[j]/sqrt(N) + coefe[j]/N
+ * where a block's coefb/coefe may be NULL (no such terms). For the blocks
+ * with the tau_raw*lambda coefficient fixed at 0, only the intercept
+ * depends on N (brief 26_0824-101; implemented by brief 26_0824-106).
  */
 static double
-gfcalib_shrink_tau(double tau_raw, double lambda, int clen, double mean_H, double eff_nseq, int gfpred)
+gfcalib_shrink_tau(double tau_raw, double lambda, int clen, double mean_H, double eff_nseq, int N, int gfpred)
 {
   GFCALIB_BLOCK b    = gfcalib_shrink_block(gfpred);
   const double *mu   = b.mu;
   const double *sd   = b.sd;
-  const double *coef = b.coef;
+  double        coef[5];
   double        cap  = b.cap;
+  int           j;
   double x0 = log((double) clen);
   double x1 = mean_H;
   double x2 = gfcalib_effn_feature(eff_nseq, cap);
@@ -895,7 +923,14 @@ gfcalib_shrink_tau(double tau_raw, double lambda, int clen, double mean_H, doubl
   double z1 = (x1 - mu[1]) / sd[1];
   double z2 = (x2 - mu[2]) / sd[2];
   double z3 = (x3 - mu[3]) / sd[3];
-  double d_hat = coef[0] + coef[1] * z0
+  double d_hat;
+
+  for (j = 0; j < 5; j++) {
+    coef[j] = b.coef[j];
+    if (b.coefb != NULL) coef[j] += b.coefb[j] / sqrt((double) N);
+    if (b.coefe != NULL) coef[j] += b.coefe[j] / (double) N;
+  }
+  d_hat = coef[0] + coef[1] * z0
                          + coef[2] * z1
                          + coef[3] * z2
                          + coef[4] * z3;
@@ -1086,7 +1121,7 @@ cm_p7_Calibrate(P7_HMM *hmm, char *errbuf,
       predict_glocal_lambda(hmm->M, mean_H, hmm->eff_nseq, gfpred);
     if ((status = p7_ProfileConfig(hmm, bg, gm, EgfL, p7_GLOCAL)) != eslOK) goto ERROR;
     if ((status = cm_p7_Tau(r, errbuf, NULL, gm, bg, EgfL, EgfN, gflambda, EgfT, ncpus, &tau_raw)) != eslOK) ESL_XFAIL(status,  errbuf, "failed to determine fwd tau");
-    gfmu = gfcalib_shrink_tau(tau_raw, gflambda, hmm->M, mean_H, hmm->eff_nseq, gfpred);
+    gfmu = gfcalib_shrink_tau(tau_raw, gflambda, hmm->M, mean_H, hmm->eff_nseq, EgfN, gfpred);
   }
 
   esl_randomness_Destroy(r); 
@@ -1965,13 +2000,41 @@ cm_p7_AttachDerivedFilterHMMs(CM_t *cm, char *errbuf)
   return eslOK;
 }
 
+/* Function: cm_p7_DefaultGfwdN()
+ * Incept:   EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:  Return the default number of random sequences whose
+ *           glocal Forward scores set the mu of a CM's filter and
+ *           HMM-only HMMs (cmbuild --EgfN), for a CM of consensus
+ *           length <clen>: CM_P7_GFWDN_SHORT (48) if <clen> is below
+ *           CM_P7_GFWDN_LONG_CLEN (4000), else CM_P7_GFWDN_LONG (8).
+ *
+ *           Each build's mu carries the random error of its N-score
+ *           sample, which falls as 1/sqrt(N); at the old default N=4
+ *           it was 89-98% of the error at the filter thresholds
+ *           (P~1e-3) (brief 26_0824-101). Sampling runs in rounds of
+ *           --cpu sequences (default 4), so N is a multiple of 4.
+ *           Above clen 4000 (in practice zero-basepair genome-scale
+ *           models) each round is expensive, and 8 is one round more
+ *           than N=4. N depends only on clen, never on measured time,
+ *           so a CM's parameters do not depend on the machine.
+ *           (brief 26_0824-106; Eric's decision in brief 26_0824-101)
+ */
+int
+cm_p7_DefaultGfwdN(int clen)
+{
+  return (clen < CM_P7_GFWDN_LONG_CLEN) ? CM_P7_GFWDN_SHORT : CM_P7_GFWDN_LONG;
+}
+
 /* Function: cm_p7_CalOptsSetDefaults()
  * Incept:   EPN, Fri Oct 30 2026 (w/Claude)
  *
  * Purpose:  Set <co> to the default calibration settings for a CM's
  *           derived filter and HMM-only HMMs (cmbuild's defaults for
  *           --ElL etc.; its option table shows the same values) for a
- *           CM of consensus length <clen>. If <do_sim>, the glocal
+ *           CM of consensus length <clen>; the glocal Forward sample
+ *           size is cm_p7_DefaultGfwdN(<clen>) (brief 26_0824-106).
+ *           If <do_sim>, the glocal
  *           Forward parameters are simulated, not predicted, with
  *           5000 sequences and a 5% tail (brief 26_0824-086).
  *           (brief 26_0821-165) The same two settings are kept in
@@ -1990,7 +2053,7 @@ cm_p7_CalOptsSetDefaults(CM_P7_CALOPTS *co, int clen, int do_sim)
   co->lmsvN   = co->lvitN = co->lfwdN = 200;
   co->sim_gfwdN   = 5000;
   co->sim_gftailp = 0.05;
-  co->gfwdN   = do_sim ? co->sim_gfwdN   : 4;
+  co->gfwdN   = do_sim ? co->sim_gfwdN   : cm_p7_DefaultGfwdN(clen);
   co->lftailp = 0.055;
   co->gftailp = do_sim ? co->sim_gftailp : 0.065;
   co->seed    = 42;

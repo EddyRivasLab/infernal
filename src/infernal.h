@@ -2174,6 +2174,14 @@ typedef struct cm_s {
  * brief 26_0821-165). */
 #define EFORCE_MAX_NEFF 1e6
 
+/* Default number of random sequences scored to set the glocal Forward
+ * mu of a CM's filter and HMM-only HMMs (cmbuild --EgfN), from the CM's
+ * consensus length: CM_P7_GFWDN_SHORT below CM_P7_GFWDN_LONG_CLEN,
+ * else CM_P7_GFWDN_LONG. See cm_p7_DefaultGfwdN() (brief 26_0824-106). */
+#define CM_P7_GFWDN_SHORT     48
+#define CM_P7_GFWDN_LONG      8
+#define CM_P7_GFWDN_LONG_CLEN 4000
+
 /* Settings for calibrating a CM's derived filter and HMM-only HMMs
  * with cm_p7_Calibrate(): see cm_p7_CalOptsSetDefaults() and
  * cm_p7_CalibrateDerivedFilterHMMs(). (brief 26_0821-165) */
@@ -3845,6 +3853,7 @@ extern int          cm_p7_HMMOnlyTransform(const P7_HMM *mlp7, int xform, const 
 extern void         cm_p7_DefaultHMMOnlyAlpha(double *alpha);
 extern int          cm_p7_DeriveFilterHMMs(CM_t *cm, int xform, P7_HMM **ret_fp7, P7_HMM **ret_hp7, char *errbuf);
 extern int          cm_p7_AttachDerivedFilterHMMs(CM_t *cm, char *errbuf);
+extern int          cm_p7_DefaultGfwdN(int clen);
 extern void         cm_p7_CalOptsSetDefaults(CM_P7_CALOPTS *co, int clen, int do_sim);
 extern int          cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7_HMM **ret_hp7, int *ret_emod, double *opt_ret_relent, double *opt_ret_target, char *errbuf);
 extern int          cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, int *opt_ret_lowre_sim, double *opt_ret_relent, double *opt_ret_target, int *opt_ret_emod, char *errbuf);
