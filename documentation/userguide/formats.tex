@@ -88,14 +88,13 @@ filter HMM, in HMMER3 format: it starts with its own format version
 identifier (\prog{HMMER3/f}) and also ends with \prog{//} on a line by
 itself. In Infernal 1.2, only \prog{cmconvert} reads
 \prog{INFERNAL1/a} files; every other program refuses them and asks
-for them to be converted once with \prog{cmconvert --upgrade}, which
+for them to be converted once with \prog{cmconvert}, which
 leaves the CM's parameters and its \prog{cmcalibrate} E-value
 parameters unchanged and derives the filter and HMM-only HMMs as
 \prog{cmbuild} does. A pressed database made by Infernal 1.1's
 \prog{cmpress} is refused too: convert its CM file, then press it
 again. \prog{cmconvert} can still write \prog{INFERNAL1/a}, so that
-Infernal 1.1 can read a model (\prog{cmconvert --outfmt 1/a}, or
-plain \prog{cmconvert} of an \prog{INFERNAL1/a} file).
+Infernal 1.1 can read a model (\prog{cmconvert --outfmt 1/a}).
 \prog{INFERNAL1/a} can't store the \prog{P7NODEPAD}, \prog{PKNOT},
 \prog{EVSOURCE} and \prog{NONULL3\_xx} data described below:
 \prog{cmconvert --outfmt 1/a} leaves them out (pseudoknot annotation
@@ -393,7 +392,7 @@ found by searches during preparation of the Rfam database.
   \prog{ml} if the HMM-only search HMM is the filter HMM itself: for
   CMs with zero basepairs built by a \prog{cmbuild} older than version
   1.2 with its default prior for them (which mimicked HMMER's), and
-  upgraded with \prog{cmconvert --upgrade}; and for CMs built with a
+  converted with \prog{cmconvert}; and for CMs built with a
   \prog{--prior} file whose
   transition priors out of \prog{MATL} states into \prog{MATL} nodes
   are mixtures, which can't be backed out. \textbf{Mandatory} in
@@ -450,7 +449,7 @@ found by searches during preparation of the Rfam database.
   determine the calibration (\prog{-L}, the random number seed it
   used, the tail-fit settings, \prog{--beta} or \prog{--nonbanded},
   and \prog{--random}, \prog{--gc} or \prog{--merge} if used); for a
-  CM converted from \prog{INFERNAL1/a} by \prog{cmconvert --upgrade},
+  CM converted from \prog{INFERNAL1/a} by \prog{cmconvert},
   \prog{1.1 (settings not recorded)}. Each \prog{EVSOURCE} line
   directly precedes the lines of its set, and a set has at most one.
   \prog{cmcalibrate} reads it to avoid replacing E-value parameters by

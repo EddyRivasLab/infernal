@@ -81,7 +81,7 @@ is not allowed.
 .B cmpress
 refuses a model file written by Infernal 1.1 (INFERNAL1/a): convert
 it once with
-.B cmconvert --upgrade
+.B cmconvert
 (see
 .BR cmconvert (1)),
 then press the converted file. A database pressed by Infernal 1.1

@@ -6,12 +6,12 @@
 ## Notable changes from 1.1.5:
 
  * **Infernal 1.2 reads only Infernal 1.2 model files: convert each
-   Infernal 1.1 CM file once, with `cmconvert --upgrade`, before using
+   Infernal 1.1 CM file once, with `cmconvert`, before using
    it.** Every program except `cmconvert` refuses a CM file written by
    Infernal 1.1 (format `INFERNAL1/a`) and says to convert it, as
    Infernal 1.1 did for Infernal 1.0 files. This includes the CM files
    of current Rfam releases.
-   - `cmconvert --upgrade old.cm > new.cm` writes the current format,
+   - `cmconvert old.cm > new.cm` writes the current format,
      `INFERNAL1/e` (see the next item). For a model built with
      `cmbuild --prior <f>`, add `--prior <f>`, or `--noprior` to
      convert it without that prior file. Converting takes seconds for
@@ -28,13 +28,13 @@
      probabilities can change slightly, and sequences that match the
      model poorly can align differently. This is because `cmalign`
      computes its alignment bands from the filter HMM, which
-     `cmconvert --upgrade` recomputes from the model.
+     `cmconvert` recomputes from the model.
    - Press `cmscan` databases again: a database pressed by Infernal
      1.1 is refused too. Convert its CM file, then run `cmpress -F` on
      the converted file.
    - To write a model that Infernal 1.1 can read, use
-     `cmconvert --outfmt 1/a`. Plain `cmconvert` of an `INFERNAL1/a`
-     file writes it back in `INFERNAL1/a`.
+     `cmconvert --outfmt 1/a`. (In 1.1, as now, plain `cmconvert`
+     writes the current format.)
 
  * The `cmsearch`/`cmscan` per-hit alignment display's base-pair-quality
    trailer line, previously labeled `NC`, is now labeled `PS` ("Pair
@@ -82,7 +82,7 @@
    parameters above and consensus pseudoknot annotation (`PKNOT`).
    Each set of CM E-value parameters records where it came from, on
    an `EVSOURCE` line (`cmcalibrate` and its settings, or `cmbuild`'s
-   fast calibration); `cmconvert --upgrade` records Infernal 1.1's
+   fast calibration); `cmconvert` records Infernal 1.1's
    `cmcalibrate` for a calibrated 1.1 model. A CM may carry E-value
    parameters for only some of the four search modes (local/glocal,
    CYK/Inside); `cmsearch` and `cmscan` then refuse a search that
@@ -91,7 +91,7 @@
    format error rather than misreading them.
 
    Only `cmconvert` reads Infernal 1.1 (`INFERNAL1/a`) CM files (see
-   the previous item); `cmconvert --upgrade` converts them to
+   the previous item); `cmconvert` converts them to
    `INFERNAL1/e`, deriving and calibrating the HMMs as `cmbuild`
    would. Infernal v1.0 CM files must still be converted with
    `cmconvert`, which now writes them in `INFERNAL1/e`. The `cmbuild` options

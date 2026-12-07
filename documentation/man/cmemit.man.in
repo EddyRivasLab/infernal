@@ -65,7 +65,7 @@ must be in the model file format of Infernal 1.2 (INFERNAL1/e).
 .B cmemit
 refuses a model file written by Infernal 1.1 (INFERNAL1/a):
 convert it once with
-.B cmconvert --upgrade
+.B cmconvert
 (see
 .BR cmconvert (1)).
 

@@ -13,7 +13,7 @@
 #     fastcal's need --replace-fastcal; another program's need either;
 #     --nonull3 checks the null3-off set only; a CM without E-value
 #     parameters needs neither. A refused run leaves the file as it was.
-#  3. cmconvert --upgrade of a calibrated INFERNAL1/a file records
+#  3. cmconvert of a calibrated INFERNAL1/a file records
 #     cmcalibrate as the source.
 #  4. Round trips: ASCII -> binary -> ASCII, and cmpress's .i1m read
 #     back, keep every present mode of both sets, the EVSOURCE records,
@@ -113,9 +113,9 @@ run("cmcalibrate $L $raw > $out", "subtest 2f: cmcalibrate of a CM without E-val
 # --forecast writes nothing, so isn't refused
 run("cmcalibrate --forecast $c2 > $out", "subtest 2g: cmcalibrate --forecast was refused");
 
-# 3. cmconvert --upgrade of a calibrated INFERNAL1/a file
+# 3. cmconvert of a calibrated INFERNAL1/a file
 my $up = tmp("up.cm");
-run("cmconvert --upgrade $lib1a > $up", "subtest 3: cmconvert --upgrade failed");
+run("cmconvert --cpu 1 $lib1a > $up", "subtest 3: cmconvert of a 1/a file failed");
 my $nup = scalar(grep { /^EVSOURCE ECM cmcalibrate 1\.1 \(settings not recorded\)$/ } read_lines($up));
 my $nm  = scalar(grep { /^INFERNAL1\/e/ } read_lines($up));
 if ($nm < 1 || $nup != $nm) { die "FAIL: subtest 3: $nup of $nm upgraded CMs record cmcalibrate\n"; }

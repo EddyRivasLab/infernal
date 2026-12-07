@@ -8,21 +8,22 @@
 #
 # 1. An ASCII file with a 1/b, 1/c or 1/d format tag: every program that
 #    reads CMs fails (nonzero exit, no crash) with a message naming the
-#    format, saying it was never in a release and to use cmconvert
-#    --upgrade.
+#    format, saying it was never in a release and to use an earlier
+#    development version's cmconvert --upgrade.
 # 2. The same for binary files with the 1/b, 1/c and 1/d magic numbers,
 #    and for a pressed database with them (cmscan, and cmsearch, which
 #    reads a CM file's pressed index if it has one), which asks for the
 #    file to be pressed again.
 # 3. cmconvert --outfmt 1/b and --outfmt 1/d are rejected.
-# 4. cmconvert --p7pad of a 1/a file (no --upgrade), --outfmt 1/a
-#    --p7pad, and --outfmt 1/e of a 1/a file fail, writing no CM.
+# 4. cmconvert --outfmt 1/a --p7pad of a 1/a file fails, writing no CM;
+#    cmconvert --p7pad and --outfmt 1/e of it convert it to INFERNAL1/e
+#    (converting is cmconvert's default: brief 26_0821-223).
 #
 # Usage:    ./itest25-removed-formats.pl <builddir> <srcdir> <tmpfile prefix>
 # Example:  ./itest25-removed-formats.pl ..         ..       tmpfoo
 #
 # EPN, Fri Nov  6 2026 (w/Claude)
-# briefs 26_0821-185/26_0821-186
+# briefs 26_0821-185/26_0821-186/26_0821-223
 
 BEGIN {
     $builddir = shift;
@@ -107,15 +108,20 @@ foreach my $x ("b", "d") {
 
 # 4.
 my $out = tmp("conv.cm");
-foreach my $t (["--p7pad --p7pad-N 50",              qr/INFERNAL1\/a.*p7 band pads.*cmconvert --upgrade/s],
-               ["--outfmt 1/a --p7pad --p7pad-N 50", qr/--p7pad.*INFERNAL1\/a/s],
-               ["--outfmt 1/e",                      qr/--upgrade/]) {
+foreach my $t (["--outfmt 1/a --p7pad --p7pad-N 50", qr/--p7pad.*INFERNAL1\/a/s]) {
     my ($opts, $re) = @{$t};
     `$builddir/src/cmconvert $opts $lib > $out 2> $err`;
     if ($? == 0)         { die "FAIL: subtest 4: cmconvert $opts of a 1/a file didn't fail\n"; }
     if (($? & 127) != 0) { die "FAIL: subtest 4: cmconvert $opts of a 1/a file crashed\n"; }
     if (slurp($err) !~ $re) { die "FAIL: subtest 4: cmconvert $opts: unexpected error:\n" . slurp($err); }
     if (grep { /^INFERNAL1/ } read_lines($out)) { die "FAIL: subtest 4: cmconvert $opts wrote a CM\n"; }
+}
+
+foreach my $opts ("--p7pad --p7pad-N 50 --p7pad-cpu 0", "--outfmt 1/e") {
+    `$builddir/src/cmconvert --cpu 1 $opts $lib > $out 2> $err`;
+    if ($? != 0) { die "FAIL: subtest 4: cmconvert $opts of a 1/a file failed:\n" . slurp($err); }
+    if (grep { /^INFERNAL1/ && ! /^INFERNAL1\/e/ } read_lines($out)) { die "FAIL: subtest 4: cmconvert $opts of a 1/a file didn't write INFERNAL1/e\n"; }
+    if ($opts =~ /p7pad/ && ! grep { /^P7NODEPAD yes/ } read_lines($out)) { die "FAIL: subtest 4: cmconvert $opts didn't add pads\n"; }
 }
 
 foreach my $f (@tmpfiles) { unlink $f if -e $f; }

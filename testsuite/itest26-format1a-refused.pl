@@ -1,8 +1,8 @@
 #! /usr/bin/perl
 
 # Test that every program except cmconvert refuses an INFERNAL1/a
-# (Infernal 1.1) CM file cleanly, saying to convert it with cmconvert
-# --upgrade, as Infernal 1.1 refused v1.0 files outside cmconvert:
+# (Infernal 1.1) CM file cleanly, saying to convert it with cmconvert,
+# as Infernal 1.1 refused v1.0 files outside cmconvert:
 #
 # 1. An ASCII 1/a file: every program that reads CMs, except cmconvert,
 #    fails (nonzero exit, no crash) with that message.
@@ -10,7 +10,8 @@
 #    (cmscan, and cmsearch, which reads a CM file's pressed index if it
 #    has one), which asks for the model file to be converted and then
 #    pressed again.
-# 3. cmconvert reads the ASCII and binary 1/a files.
+# 3. cmconvert reads the ASCII and binary 1/a files: it converts them
+#    to INFERNAL1/e by default, and writes them back with --outfmt 1/a.
 #
 # Usage:    ./itest26-format1a-refused.pl <builddir> <srcdir> <tmpfile prefix>
 # Example:  ./itest26-format1a-refused.pl ..         ..       tmpfoo
@@ -94,12 +95,12 @@ check_rejected("cmsearch $db $seqs", "subtest 2", 1);
 # 3.
 foreach my $f ($asc, $bin) {
     my $out = tmp("conv.cm");
+    `$builddir/src/cmconvert --outfmt 1/a $f > $out 2> $err`;
+    if ($? != 0) { die "FAIL: subtest 3: cmconvert --outfmt 1/a of a 1/a file failed:\n" . slurp($err); }
+    if (first_line($out) !~ /^INFERNAL1\/a/) { die "FAIL: subtest 3: cmconvert --outfmt 1/a of a 1/a file didn't write INFERNAL1/a\n"; }
     `$builddir/src/cmconvert $f > $out 2> $err`;
     if ($? != 0) { die "FAIL: subtest 3: cmconvert of a 1/a file failed:\n" . slurp($err); }
-    if (first_line($out) !~ /^INFERNAL1\/a/) { die "FAIL: subtest 3: cmconvert of a 1/a file didn't write INFERNAL1/a\n"; }
-    `$builddir/src/cmconvert --upgrade $f > $out 2> $err`;
-    if ($? != 0) { die "FAIL: subtest 3: cmconvert --upgrade of a 1/a file failed:\n" . slurp($err); }
-    if (first_line($out) !~ /^INFERNAL1\/e/) { die "FAIL: subtest 3: cmconvert --upgrade of a 1/a file didn't write INFERNAL1/e\n"; }
+    if (first_line($out) !~ /^INFERNAL1\/e/) { die "FAIL: subtest 3: cmconvert of a 1/a file didn't write INFERNAL1/e\n"; }
 }
 
 foreach my $f (@tmpfiles) { unlink $f if -e $f; }
@@ -113,8 +114,8 @@ sub check_rejected {
     my $msg = slurp($err);
     if ($rc == 0)         { die "FAIL: $subtest: '$cmd' of a 1/a file didn't fail\n"; }
     if (($rc & 127) != 0) { die "FAIL: $subtest: '$cmd' of a 1/a file crashed\n"; }
-    my $ok = $pressed ? ($msg =~ /INFERNAL1\/a \(Infernal 1\.1\) pressed file: convert the model file with cmconvert --upgrade, then rerun cmpress\./)
-                      : ($msg =~ /INFERNAL1\/a \(Infernal 1\.1\) model file: convert it with cmconvert --upgrade first\./);
+    my $ok = $pressed ? ($msg =~ /INFERNAL1\/a \(Infernal 1\.1\) pressed file: convert the model file with cmconvert, then rerun cmpress\./)
+                      : ($msg =~ /INFERNAL1\/a \(Infernal 1\.1\) model file: convert it with cmconvert first\./);
     if (! $ok) { die "FAIL: $subtest: '$cmd' of a 1/a file: unexpected error:\n$msg\n"; }
 }
 sub read_lines { my ($f) = @_; open(my $fh, "<", $f) || die "FAIL: couldn't open $f\n"; my @l = <$fh>; close $fh; return @l; }

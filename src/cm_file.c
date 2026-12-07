@@ -61,11 +61,11 @@ static uint32_t  v1d_magic  = 0xe3edb0b5;
 #define CM_FILE_DEVFMT_MSG(x) "INFERNAL1/" x ": a development format, never released.\nConvert it with an earlier 1.2 development version's cmconvert --upgrade."
 /* a pressed .i1m file can be 1/b etc. when its CM file is 1/a: an earlier
  * development cmpress wrote such a file as 1/b (both fit in eslERRBUFSIZE) */
-#define CM_FILE_DEVFMT_PRESSED_MSG(x) "Pressed file in INFERNAL1/" x ", a never-released development format.\nRerun cmpress -F (and cmconvert --upgrade first, if needed)."
+#define CM_FILE_DEVFMT_PRESSED_MSG(x) "Pressed file in INFERNAL1/" x ", a never-released development format.\nRerun cmpress -F (and cmconvert first, if needed)."
 /* INFERNAL1/a, Infernal 1.1's format: only cmconvert reads it, to
  * convert it (brief 26_0821-186). Short enough for eslERRBUFSIZE. */
-#define CM_FILE_1A_MSG         "INFERNAL1/a (Infernal 1.1) model file: convert it with cmconvert --upgrade first."
-#define CM_FILE_1A_PRESSED_MSG "INFERNAL1/a (Infernal 1.1) pressed file: convert the model file with cmconvert --upgrade, then rerun cmpress."
+#define CM_FILE_1A_MSG         "INFERNAL1/a (Infernal 1.1) model file: convert it with cmconvert first."
+#define CM_FILE_1A_PRESSED_MSG "INFERNAL1/a (Infernal 1.1) pressed file: convert the model file with cmconvert, then rerun cmpress."
 static uint32_t  v1a_fmagic = 0xb1e1e6f3; /* 1/a binary MSV/SSV file: "1afs" = 0x 31 61 66 73  + 0x80808080 */
 /* Note: 's' at end of 1afs is arbitrary. It is consistent with H3's
  * trailing 's' iforSSE binary files, but in Infernal this is used
@@ -118,7 +118,7 @@ static int open_engine(char *filename, char *env, CM_FILE **ret_cmfp, int do_asc
  *            (Infernal 1.1) and the Infernal v1.0 to v1.0.2 ascii
  *            format. Otherwise a 1/a file (ASCII, binary or pressed)
  *            fails here with a message saying to convert it with
- *            cmconvert --upgrade, as Infernal 1.1 refused v1.0 files
+ *            cmconvert, as Infernal 1.1 refused v1.0 files
  *            outside cmconvert (brief 26_0821-186).
  *            
  *            We look for <filename> relative to the current working
