@@ -207,6 +207,12 @@ main(int argc, char **argv)
                   "Convert it to the current format first, with cmconvert --upgrade, and rerun.", cm->name, errbuf);
       }
 
+      /* INFERNAL1/a needs all four E-value modes or none: a CM with
+       * only some can't be written in it (brief 26_0821-223). */
+      if ((esl_opt_GetBoolean(go, "-a") || esl_opt_GetBoolean(go, "-b")) && wfmt == CM_FILE_1a &&
+          (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != (1 << EXP_NMODES) - 1)
+        cm_Fail("CM %s has E-value parameters for only some search modes, which the INFERNAL1/a format can't store.", cm->name);
+
       /* Some old CM files (e.g. Infernal v1.0 models converted during
        * 1.1 development) carry a garbage E-value database size, which
        * a reader accepts but the writers refuse (the same limit as

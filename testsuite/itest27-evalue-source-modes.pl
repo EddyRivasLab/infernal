@@ -20,7 +20,8 @@
 #     and the absence of the missing modes; full, partial and empty sets.
 #  5. Odd files: a duplicate EVSOURCE or ECM line is a format error; an
 #     EVSOURCE line for an unknown set is skipped; a record for a set the
-#     CM doesn't carry is dropped.
+#     CM doesn't carry is dropped; a CM with only some modes can't be
+#     written as INFERNAL1/a.
 #  6. Searches: cmsearch and cmscan need the modes the search uses and
 #     name the first missing one; --nonull3 uses the null3-off set only
 #     if it has every mode the search needs, else falls back with a note.
@@ -152,6 +153,8 @@ if (stripped($out) ne stripped_conv($c2)) { die "FAIL: subtest 5: an EVSOURCE li
 write_lines($odd, grep { ! /^(ECM|NONULL3_)/ } read_lines($c2));
 run("cmconvert -a $odd > $out", "subtest 5: a CM with records but no E-value lines wasn't read");
 if (grep { /^EVSOURCE/ } read_lines($out)) { die "FAIL: subtest 5: a record for a set the CM doesn't carry was written\n"; }
+
+fails("cmconvert --outfmt 1/a $part", "subtest 5", "only some search modes, which the INFERNAL1/a format can't store");
 
 # 6. searches need the modes they use
 run("cmsearch -Z 1 $part $seqs > $out", "subtest 6: local cmsearch with local-only E-values failed");
