@@ -447,6 +447,11 @@ static const double gfcalib_p7ml_shrink_coefb[5] = {
  * P=1e-8, median over models: +0.12 log10 (the default-build --p7ml
  * block: -0.48), 49/741 models over 10x permissive (--p7ml block: 11),
  * 56/741 over 10x conservative (--p7ml block: 151).
+ * As for the --p7ml block, the tau shrinkage intercept is a + b/sqrt(N)
+ * in the sample size N (brief 26_0824-106): the same data and draws
+ * refit at N = 4, 8, 10, 20, 48 and 50 give intercepts on that line to
+ * within 0.0008, and the other three coefficients move by < 0.006. At N=4
+ * it gives 0.9891, against 0.9892 fit at N=4 alone.
  * Builds with a lower relative entropy than the default (--ere below
  * 0.59) are entropy-modified too, but were in neither training set;
  * this block is up to 56,000x conservative on them (brief 26_0824-097),
@@ -486,11 +491,15 @@ static const double gfcalib_p7mlemod_shrink_sd[4] = {
    18.658146975482538
 };
 static const double gfcalib_p7mlemod_shrink_coef[5] = {
-   0.9892299962822545,    /* intercept */
+   1.2002664402245498,    /* intercept: a, of a + b/sqrt(N) (gfcalib_p7mlemod_shrink_coefb) */
    0.1311165933432739,    /* z0 */
   -0.05584079030324559,   /* z1 */
    0.038052970602297814,  /* z2 */
    0.0                    /* z3: fixed at 0, as for the --p7ml block */
+};
+static const double gfcalib_p7mlemod_shrink_coefb[5] = {
+  -0.4223385643267584,    /* intercept: b, of a + b/sqrt(N) */
+   0.0, 0.0, 0.0, 0.0
 };
 
 /* ML-HMM filter glocal-Forward lambda predictor for a lower-entropy
@@ -703,7 +712,7 @@ gfcalib_shrink_block(int gfpred)
   case CM_P7_GFPRED_P7ML:  b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.coefb = gfcalib_p7ml_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   case CM_P7_GFPRED_P7MLLOWRE: /* the --p7ml tau shrinkage, unchanged (brief 26_0824-100), with its law in N (brief 26_0824-106) */
                            b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.coefb = gfcalib_p7ml_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
-  case CM_P7_GFPRED_P7MLEMOD: b.mu = gfcalib_p7mlemod_shrink_mu; b.sd = gfcalib_p7mlemod_shrink_sd; b.coef = gfcalib_p7mlemod_shrink_coef; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
+  case CM_P7_GFPRED_P7MLEMOD: b.mu = gfcalib_p7mlemod_shrink_mu; b.sd = gfcalib_p7mlemod_shrink_sd; b.coef = gfcalib_p7mlemod_shrink_coef; b.coefb = gfcalib_p7mlemod_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   case CM_P7_GFPRED_H3PRI: b.mu = gfcalib_h3pri_shrink_mu; b.sd = gfcalib_h3pri_shrink_sd; b.coef = gfcalib_h3pri_shrink_coef; b.coefb = gfcalib_h3pri_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   default:                 b.mu = gfcalib_shrink_mu;       b.sd = gfcalib_shrink_sd;       b.coef = gfcalib_shrink_coef;       b.cap = GFCALIB_EFFN_CAP;      break;
   }
