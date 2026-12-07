@@ -12,7 +12,6 @@ CONS     yes
 MAP      yes
 P7NODEPAD no
 PKNOT    no
-F1F2F3CUT no
 DATE     Mon Nov 30 12:22:11 2020
 COM      [1] cmbuild 5S_rRNA.cm tutorial/5S_rRNA.sto
 COM      [2] cmcalibrate 5S_rRNA.cm
@@ -37,6 +36,7 @@ EFP7L    -9.5642 0.72612 -10.9238 0.72612 -3.5043 0.72612
 EFP7GF   -10.0904 0.46850
 EHP7L    -9.5642 0.72612 -11.2975 0.72612 -3.2926 0.72612
 EHP7GF   -7.2227 0.46850
+EVSOURCE ECM cmcalibrate 1.1 (settings not recorded)
 ECMLC    0.68300    -7.18118     1.00321     1600000      321259  0.003735
 ECMGC    0.39764   -17.25909    -7.60331     1600000       18601  0.021504
 ECMLI    0.60472    -5.23536     3.42289     1600000      225458  0.005322

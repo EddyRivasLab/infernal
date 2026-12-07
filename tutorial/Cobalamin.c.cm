@@ -12,7 +12,6 @@ CONS     yes
 MAP      yes
 P7NODEPAD no
 PKNOT    no
-F1F2F3CUT no
 DATE     Mon Nov 30 12:22:25 2020
 COM      [1] cmbuild Cobalamin.cm tutorial/Cobalamin.sto
 COM      [2] cmcalibrate Cobalamin.cm
@@ -38,6 +37,7 @@ EFP7L    -10.0802 0.71104 -11.6110 0.71104 -4.4258 0.71104
 EFP7GF   -26.1412 0.39236
 EHP7L    -10.0802 0.71104 -11.8905 0.71104 -4.2317 0.71104
 EHP7GF   -18.7181 0.39236
+EVSOURCE ECM cmcalibrate 1.1 (settings not recorded)
 ECMLC    0.72496    -9.10455    -0.82630     1600000      484775  0.002475
 ECMGC    0.32753   -32.03787   -22.56903     1600000        8891  0.044989
 ECMLI    0.68350    -8.03764     0.23697     1600000      343101  0.003498

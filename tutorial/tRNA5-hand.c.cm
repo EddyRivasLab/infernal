@@ -10,7 +10,6 @@ CONS     yes
 MAP      yes
 P7NODEPAD no
 PKNOT    no
-F1F2F3CUT no
 DATE     Sat Nov 16 19:13:43 2019
 COM      [1] ../infernal/src/cmbuild --hand tRNA5-hand.cm ../infernal/tutorial/tRNA5-hand.sto
 COM      [2] ../infernal/src/cmcalibrate tRNA5-hand.cm
@@ -33,6 +32,7 @@ EFP7L    -8.6626 0.73400 -9.7261 0.73400 -2.8306 0.73400
 EFP7GF   -7.3171 0.50365
 EHP7L    -8.6626 0.73400 -10.2495 0.73400 -2.5442 0.73400
 EHP7GF   -4.8507 0.50365
+EVSOURCE ECM cmcalibrate 1.1 (settings not recorded)
 ECMLC    0.84516    -4.23836     2.27702     1600000      295548  0.004060
 ECMGC    0.39580   -16.01485    -3.83753     1600000       49575  0.008069
 ECMLI    0.72112    -3.86660     3.49333     1600000      242197  0.004955

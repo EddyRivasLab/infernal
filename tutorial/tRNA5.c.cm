@@ -10,7 +10,6 @@ CONS     yes
 MAP      yes
 P7NODEPAD no
 PKNOT    no
-F1F2F3CUT no
 DATE     Mon Nov 30 12:13:44 2020
 COM      [1] cmbuild tRNA5.cm tutorial/tRNA5.sto
 COM      [2] cmcalibrate tRNA5.cm
@@ -33,6 +32,7 @@ EFP7L    -8.6107 0.73406 -9.6548 0.73406 -2.8540 0.73406
 EFP7GF   -8.9419 0.50195
 EHP7L    -8.6107 0.73406 -10.1452 0.73406 -2.5651 0.73406
 EHP7GF   -6.0991 0.50195
+EVSOURCE ECM cmcalibrate 1.1 (settings not recorded)
 ECMLC    0.85463    -4.02610     2.43529     1600000      300199  0.003997
 ECMGC    0.39488   -17.39027    -4.06373     1600000       77177  0.005183
 ECMLI    0.73029    -3.71128     3.57687     1600000      245858  0.004881
