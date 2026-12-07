@@ -543,15 +543,29 @@ static const double gfcalib_p7mlemod_shrink_coefb[5] = {
  * 10x conservative, none over 50x/100x. On 58 builds of 13 held-out
  * families, 1 over 10x permissive (17x) and 1 over 10x conservative.
  *
- * Domain (GFCALIB_LOWRE_MIN_MEANH, GFCALIB_LOWRE_MAX_CLEN): below a
- * filter mean_H of 0.10 bits no form tried was safe (up to 2,000x
- * permissive on single draws), and above clen 807 there were no
- * references to validate against. Lower-entropy models outside the
- * domain have their glocal Forward stats simulated
+ * Domain: filter mean_H >= GFCALIB_LOWRE_MIN_MEANH, AND clen <=
+ * GFCALIB_LOWRE_MAX_CLEN or cshare < GFCALIB_LOWRE_MAX_CSHARE.
+ * Below a filter mean_H of 0.10 bits no form tried was safe (up to
+ * 2,000x permissive on single draws). Above clen 807, the training
+ * maximum, references for the in-domain filters of every non-rRNA
+ * Rfam model with clen > 807 (AsrC, snR86, Sacc_telomerase,
+ * Telomerase_Asco) and of SSU and LSU rRNA and MISL (briefs
+ * 26_0824-103/26_0824-104/26_0824-105) showed that the lambda error
+ * there grows with mean_H and with cshare: all of them were within
+ * 10x at P=1e-8 except Sacc_telomerase (cshare 0.06-0.09), whose
+ * lambda is overpredicted by 9-16%, 14-18x permissive at P=1e-8 on
+ * the real cmbuild draw. So above clen 807 a filter is in the domain
+ * only if its cshare is below 0.04. That threshold was chosen after
+ * seeing Sacc_telomerase; brief 26_0824-105 then confirmed the
+ * direction (error rising with cshare, slope as before) out of sample
+ * on AsrC, snR86 and Telomerase_Asco, but no failing model has tested
+ * the 0.04 value itself. Lower-entropy models outside the domain have
+ * their glocal Forward stats simulated
  * (cm_p7_CalibrateDerivedFilterHMMs()).
  */
-#define GFCALIB_LOWRE_MIN_MEANH  0.10  /* lower-entropy block domain: filter mean_H >= this (bits) */
-#define GFCALIB_LOWRE_MAX_CLEN   807   /* lower-entropy block domain: clen <= this               */
+#define GFCALIB_LOWRE_MIN_MEANH  0.10  /* lower-entropy block domain: filter mean_H >= this (bits)      */
+#define GFCALIB_LOWRE_MAX_CLEN   807   /* lower-entropy block domain: clen <= this, or ...              */
+#define GFCALIB_LOWRE_MAX_CSHARE 0.04  /*   ... cshare < this (brief 26_0824-106; see above)            */
 
 static const double gfcalib_lowre_feat_mu[8] = {
    5.012472030538394,     /* ln clen                  */
@@ -2158,10 +2172,12 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7
  *           and both are often over 10x conservative on them, up to
  *           56,000x at P=1e-8 (brief 26_0824-097). If its filter's
  *           mean match relative entropy is at least
- *           GFCALIB_LOWRE_MIN_MEANH and its clen at most
- *           GFCALIB_LOWRE_MAX_CLEN, the filter gets the lower-entropy
- *           lambda block (brief 26_0824-100; deployed by brief
- *           26_0824-102). Otherwise the glocal Forward parameters of
+ *           GFCALIB_LOWRE_MIN_MEANH, and either its clen is at most
+ *           GFCALIB_LOWRE_MAX_CLEN or its composition share (cshare,
+ *           lowre_lambda_features()) is below GFCALIB_LOWRE_MAX_CSHARE,
+ *           the filter gets the lower-entropy lambda block (brief
+ *           26_0824-100; deployed by brief 26_0824-102; cshare rule
+ *           by brief 26_0824-106). Otherwise the glocal Forward parameters of
  *           both HMMs are simulated, as with co->do_sim, with
  *           co->sim_gfwdN sequences and tail co->sim_gftailp (brief
  *           26_0824-099), and <*opt_ret_lowre_sim> says so, so the
@@ -2221,7 +2237,18 @@ cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, i
   /* a lower-entropy CM: the lower-entropy block in its domain (brief
    * 26_0824-102), else simulate, don't predict (brief 26_0824-099) */
   if(! do_sim && gfpred == CM_P7_GFPRED_P7MLEMOD && relent < target) {
-    if(fhmm->M <= GFCALIB_LOWRE_MAX_CLEN && mean_relentropy_bits(fhmm) >= GFCALIB_LOWRE_MIN_MEANH) {
+    double fmean_H = mean_relentropy_bits(fhmm);
+    double cshare  = 0.;
+    double tMM;
+    int    in_domain = FALSE;
+    if(fmean_H >= GFCALIB_LOWRE_MIN_MEANH) {
+      if(fhmm->M <= GFCALIB_LOWRE_MAX_CLEN) in_domain = TRUE;
+      else { /* above the training clens only with a low composition share (brief 26_0824-106) */
+        lowre_lambda_features(fhmm, fmean_H, &cshare, &tMM);
+        if(cshare < GFCALIB_LOWRE_MAX_CSHARE) in_domain = TRUE;
+      }
+    }
+    if(in_domain) {
       gfpred = CM_P7_GFPRED_P7MLLOWRE;
     }
     else {
