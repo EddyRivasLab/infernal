@@ -440,8 +440,9 @@ static const double gfcalib_p7ml_shrink_coef[5] = {
  * Builds with a lower relative entropy than the default (--ere below
  * 0.59) are entropy-modified too, but were in neither training set;
  * this block is up to 56,000x conservative on them (brief 26_0824-097),
- * so their glocal Forward stats are simulated instead
- * (cm_p7_CalibrateDerivedFilterHMMs(); brief 26_0824-099).
+ * so they get the lower-entropy block below or, outside its domain,
+ * simulated glocal Forward stats (cm_p7_CalibrateDerivedFilterHMMs();
+ * briefs 26_0824-099/26_0824-102).
  */
 static const double gfcalib_p7mlemod_feat_mu[4] = {
    4.809867461044248,     /* log(clen) */
@@ -481,6 +482,92 @@ static const double gfcalib_p7mlemod_shrink_coef[5] = {
    0.038052970602297814,  /* z2 */
    0.0                    /* z3: fixed at 0, as for the --p7ml block */
 };
+
+/* ML-HMM filter glocal-Forward lambda predictor for a lower-entropy
+ * model (fit by brief 26_0824-100 on brief 26_0824-098's references,
+ * deployed by brief 26_0824-102).
+ *
+ * A model with base pairs that cm_IsEntropyModified() calls
+ * entropy-modified, and whose relative entropy is below the default
+ * target (e.g. cmbuild --ere 0.4, --eset 1), was in neither the --p7ml
+ * nor the entropy-modified training set, and both of those blocks are
+ * often over 10x conservative on it at P=1e-8 (up to 56,000x; brief
+ * 26_0824-097). This block is fit on such builds. It has its own,
+ * larger form:
+ *     ln lambda = c0 + sum_j c_j (x_j - mu_j) / sd_j
+ * over the 8 terms
+ *     ln clen, ln mean_H, ln clen * ln mean_H, (ln mean_H)^2,
+ *     ln min(eff_nseq, 1000), cshare, cshare * ln mean_H, t_MM
+ * where mean_H is mean_relentropy_bits(); cshare is the relative entropy
+ * (bits, uniform background) of the mean match emission vector over
+ * nodes 1..M, divided by mean_H (the share of the filter's information
+ * that is overall composition bias); t_MM is the mean M->M transition
+ * probability over nodes 1..M (lowre_lambda_features()). Before the
+ * terms are formed, mean_H, ln min(eff_nseq, 1000), cshare and t_MM are
+ * clamped to their training ranges (gfcalib_lowre_lo/hi); ln clen is
+ * NOT clamped: the form is linear in it, and clamping it at the
+ * training maximum made predictions for clen 1533 models 20% too high.
+ * mu is the --p7ml block's tau shrinkage, unchanged, fed this lambda.
+ *
+ * Training set: 1,334 unique filters from 300 real basepaired models,
+ * each built with 10 lowered-entropy settings (--ere, --eset), clen <=
+ * 807 (brief 26_0824-098). Reference lambda/tau as for the --p7ml
+ * blocks: N=500,000 sampled scores, an exponential tail fit to the top
+ * 7,500 (tailp 0.015). Plain OLS on ln(lambda_ref), one row per filter;
+ * t_MM was the only transition feature that clan-grouped nested forward
+ * selection kept (5/5 folds).
+ * Clan-grouped 5-fold CV (rms 0.039 in ln lambda), deployed lambda and
+ * tau at P=1e-8 on the 1,394 builds in the domain below: per-model
+ * median over 200 N=4 draws, 9 over 10x permissive (99.4% within), 2
+ * over 10x conservative, none over 50x permissive or 100x conservative;
+ * one real cmbuild draw, 21 over 10x permissive (98.5% within), 13 over
+ * 10x conservative, none over 50x/100x. On 58 builds of 13 held-out
+ * families, 1 over 10x permissive (17x) and 1 over 10x conservative.
+ *
+ * Domain (GFCALIB_LOWRE_MIN_MEANH, GFCALIB_LOWRE_MAX_CLEN): below a
+ * filter mean_H of 0.10 bits no form tried was safe (up to 2,000x
+ * permissive on single draws), and above clen 807 there were no
+ * references to validate against. Lower-entropy models outside the
+ * domain have their glocal Forward stats simulated
+ * (cm_p7_CalibrateDerivedFilterHMMs()).
+ */
+#define GFCALIB_LOWRE_MIN_MEANH  0.10  /* lower-entropy block domain: filter mean_H >= this (bits) */
+#define GFCALIB_LOWRE_MAX_CLEN   807   /* lower-entropy block domain: clen <= this               */
+
+static const double gfcalib_lowre_feat_mu[8] = {
+   5.012472030538394,     /* ln clen                  */
+  -1.5630031805447857,    /* ln mean_H                */
+  -8.03281313381421,      /* ln clen * ln mean_H      */
+   2.8466290179654106,    /* (ln mean_H)^2            */
+  -0.1652186110887821,    /* ln min(eff_nseq, 1000)   */
+   0.03607130943449407,   /* cshare                   */
+  -0.06176032053545916,   /* cshare * ln mean_H       */
+   0.9648990044977535     /* t_MM                     */
+};
+static const double gfcalib_lowre_feat_sd[8] = {
+   0.7447548931023772,
+   0.6353346170108278,
+   3.7683104402348158,
+   2.1470170337960446,
+   0.8927305231909521,
+   0.03492860652790043,
+   0.08270730813969887,
+   0.009062843325657073
+};
+static const double gfcalib_lowre_coef[9] = {
+  -0.4734812932286218,    /* intercept */
+  -0.15005295801554883,   /* ln clen */
+  -0.3781872529979473,    /* ln mean_H */
+   0.25095447029719775,   /* ln clen * ln mean_H */
+   0.15389176940441107,   /* (ln mean_H)^2 */
+  -0.021354922128864032,  /* ln min(eff_nseq, 1000) */
+   0.0030038115344062613, /* cshare */
+   0.02702318170533396,   /* cshare * ln mean_H */
+  -0.0223413098909292     /* t_MM */
+};
+/* clamps on the raw inputs: mean_H, ln min(eff_nseq, 1000), cshare, t_MM */
+static const double gfcalib_lowre_lo[4] = { 0.0353005, -2.3028251217986546, 0.00027154958469992064, 0.902018 };
+static const double gfcalib_lowre_hi[4] = { 1.5297445,  2.3882609202006333, 0.43130023222639147,    0.980574 };
 
 /* HMM-only search HMM (h3pri) glocal-Forward lambda predictor and tau
  * shrinkage (brief 26_0824-093).
@@ -594,6 +681,8 @@ gfcalib_shrink_block(int gfpred)
   GFCALIB_BLOCK b;
   switch (gfpred) {
   case CM_P7_GFPRED_P7ML:  b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.cap = GFCALIB_P7ML_EFFN_CAP; break;
+  case CM_P7_GFPRED_P7MLLOWRE: /* the --p7ml tau shrinkage, unchanged (brief 26_0824-100) */
+                           b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   case CM_P7_GFPRED_P7MLEMOD: b.mu = gfcalib_p7mlemod_shrink_mu; b.sd = gfcalib_p7mlemod_shrink_sd; b.coef = gfcalib_p7mlemod_shrink_coef; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   case CM_P7_GFPRED_H3PRI: b.mu = gfcalib_h3pri_shrink_mu; b.sd = gfcalib_h3pri_shrink_sd; b.coef = gfcalib_h3pri_shrink_coef; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   default:                 b.mu = gfcalib_shrink_mu;       b.sd = gfcalib_shrink_sd;       b.coef = gfcalib_shrink_coef;       b.cap = GFCALIB_EFFN_CAP;      break;
@@ -686,6 +775,86 @@ predict_glocal_lambda(int clen, double mean_H, double eff_nseq, int gfpred)
   double z3 = (x3 - mu[3]) / sd[3];
   return exp(coef[0] + coef[1] * z0 + coef[2] * z1
                      + coef[3] * z2 + coef[4] * z3);
+}
+
+/* lowre_lambda_features()
+ * Incept:   EPN, Wed Nov 25 2026 (w/Claude)
+ *
+ * The two features of the lower-entropy lambda block that the other
+ * blocks don't use, from <hmm> (brief 26_0824-100):
+ *   <*ret_cshare>: the relative entropy (bits) vs a uniform 1/K
+ *     background of c, the mean over match states 1..M of the match
+ *     emission vectors (each renormalized, as in mean_relentropy_bits()),
+ *     divided by <mean_H>;
+ *   <*ret_tMM>: the mean of t(M_k -> M_k+1) over nodes 1..M (node M's
+ *     is its M->E transition), as brief 26_0824-098's feature table
+ *     computed it.
+ */
+static void
+lowre_lambda_features(const P7_HMM *hmm, double mean_H, double *ret_cshare, double *ret_tMM)
+{
+  int    k, a;
+  int    K  = hmm->abc->K;
+  double bg = 1.0 / (double) K;
+  double c[p7_MAXABET];
+  double cre = 0.;
+  double tMM = 0.;
+
+  for (a = 0; a < K; a++) c[a] = 0.;
+  for (k = 1; k <= hmm->M; k++) {
+    double s = 0.;
+    for (a = 0; a < K; a++) s += hmm->mat[k][a];
+    if (s > 0.) for (a = 0; a < K; a++) c[a] += hmm->mat[k][a] / s;
+    tMM += hmm->t[k][p7H_MM];
+  }
+  for (a = 0; a < K; a++) {
+    c[a] /= (double) hmm->M;
+    if (c[a] > 0.) cre += c[a] * (log(c[a] / bg) / eslCONST_LOG2);
+  }
+  *ret_cshare = cre / mean_H;
+  *ret_tMM    = tMM / (double) hmm->M;
+}
+
+/* predict_glocal_lambda_lowre()
+ * Incept:   EPN, Wed Nov 25 2026 (w/Claude)
+ *
+ * The glocal Forward lambda of a lower-entropy model's filter <hmm>,
+ * from the lower-entropy block (gfcalib_lowre_*; briefs
+ * 26_0824-100/26_0824-102). <mean_H> is mean_relentropy_bits(<hmm>).
+ * mean_H, ln min(eff_nseq, 1000), cshare and t_MM are clamped to the
+ * training ranges before the terms are formed; ln clen is not.
+ */
+static double
+predict_glocal_lambda_lowre(const P7_HMM *hmm, double mean_H)
+{
+  const double *mu   = gfcalib_lowre_feat_mu;
+  const double *sd   = gfcalib_lowre_feat_sd;
+  const double *coef = gfcalib_lowre_coef;
+  double cshare, tMM;
+  double x[8];
+  double mh, le, lc, lh, cs;
+  double lnlam;
+  int    j;
+
+  lowre_lambda_features(hmm, mean_H, &cshare, &tMM);
+  mh  = ESL_MIN(ESL_MAX(mean_H, gfcalib_lowre_lo[0]), gfcalib_lowre_hi[0]);
+  le  = ESL_MIN(ESL_MAX(gfcalib_effn_feature(hmm->eff_nseq, GFCALIB_P7ML_EFFN_CAP), gfcalib_lowre_lo[1]), gfcalib_lowre_hi[1]);
+  cs  = ESL_MIN(ESL_MAX(cshare, gfcalib_lowre_lo[2]), gfcalib_lowre_hi[2]);
+  tMM = ESL_MIN(ESL_MAX(tMM,    gfcalib_lowre_lo[3]), gfcalib_lowre_hi[3]);
+  lc  = log((double) hmm->M);   /* not clamped */
+  lh  = log(mh);
+
+  x[0] = lc;
+  x[1] = lh;
+  x[2] = lc * lh;
+  x[3] = lh * lh;
+  x[4] = le;
+  x[5] = cs;
+  x[6] = cs * lh;
+  x[7] = tMM;
+  lnlam = coef[0];
+  for (j = 0; j < 8; j++) lnlam += coef[j+1] * (x[j] - mu[j]) / sd[j];
+  return exp(lnlam);
 }
 
 /* gfcalib_shrink_tau()
@@ -813,7 +982,9 @@ cm_p7_HMMOnlyPredictor(CM_t *cm)
  *           gfpred    - which glocal lambda/tau coefficients to use, CM_P7_GFPRED_*:
  *                       for a CM's filter HMM get it from cm_p7_UseP7mlPredictor()
  *                       (briefs 26_0824-085/26_0824-096), for its HMM-only search HMM from
- *                       cm_p7_HMMOnlyPredictor() (brief 26_0824-093)
+ *                       cm_p7_HMMOnlyPredictor() (brief 26_0824-093); the lower-entropy
+ *                       block, CM_P7_GFPRED_P7MLLOWRE, is chosen only by
+ *                       cm_p7_CalibrateDerivedFilterHMMs() (brief 26_0824-102)
  *           do_sim    - TRUE to simulate glocal Forward stats instead of predicting
  *                       them: fit an exponential to the top <EgfT> fraction of
  *                       <EgfN> sampled scores (cm_p7_GlocalFwdSimFit()); no
@@ -910,7 +1081,9 @@ cm_p7_Calibrate(P7_HMM *hmm, char *errbuf,
     double mean_H  = mean_relentropy_bits(hmm);
     double tau_raw;
 
-    gflambda = predict_glocal_lambda(hmm->M, mean_H, hmm->eff_nseq, gfpred);
+    gflambda = (gfpred == CM_P7_GFPRED_P7MLLOWRE) ?
+      predict_glocal_lambda_lowre(hmm, mean_H) :  /* brief 26_0824-102 */
+      predict_glocal_lambda(hmm->M, mean_H, hmm->eff_nseq, gfpred);
     if ((status = p7_ProfileConfig(hmm, bg, gm, EgfL, p7_GLOCAL)) != eslOK) goto ERROR;
     if ((status = cm_p7_Tau(r, errbuf, NULL, gm, bg, EgfL, EgfN, gflambda, EgfT, ncpus, &tau_raw)) != eslOK) ESL_XFAIL(status,  errbuf, "failed to determine fwd tau");
     gfmu = gfcalib_shrink_tau(tau_raw, gflambda, hmm->M, mean_H, hmm->eff_nseq, gfpred);
@@ -1908,17 +2081,22 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7
  *           Unless co->do_sim already says to simulate, an entropy-
  *           modified <cm> with base pairs whose relative entropy is
  *           below the default target (e.g. cmbuild --ere 0.4, or
- *           --eset 1) has the glocal Forward parameters of both HMMs
- *           simulated, as with co->do_sim, with co->sim_gfwdN
- *           sequences and tail co->sim_gftailp: neither glocal
- *           lambda/tau block was trained on such filters, and both
- *           are often over 10x conservative on them, up to 56,000x
- *           at P=1e-8 (brief 26_0824-097). <*opt_ret_lowre_sim> says
- *           whether this happened, so the caller can say so. The
- *           decision is made from <cm> as written, so cmbuild and
- *           cmconvert --upgrade make the same one, and with the same
- *           co->seed they write the same parameters. (brief
- *           26_0824-099)
+ *           --eset 1) is a lower-entropy CM: neither the --p7ml nor
+ *           the entropy-modified block was trained on such filters,
+ *           and both are often over 10x conservative on them, up to
+ *           56,000x at P=1e-8 (brief 26_0824-097). If its filter's
+ *           mean match relative entropy is at least
+ *           GFCALIB_LOWRE_MIN_MEANH and its clen at most
+ *           GFCALIB_LOWRE_MAX_CLEN, the filter gets the lower-entropy
+ *           lambda block (brief 26_0824-100; deployed by brief
+ *           26_0824-102). Otherwise the glocal Forward parameters of
+ *           both HMMs are simulated, as with co->do_sim, with
+ *           co->sim_gfwdN sequences and tail co->sim_gftailp (brief
+ *           26_0824-099), and <*opt_ret_lowre_sim> says so, so the
+ *           caller can say so too. The decision is made from <cm> as
+ *           written, so cmbuild and cmconvert --upgrade make the same
+ *           one, and with the same co->seed they write the same
+ *           parameters.
  *
  *           Any filter HMM <cm> carries (and its E-value parameters)
  *           is discarded first.
@@ -1927,7 +2105,8 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7
  *           co                - calibration settings
  *           ncpus             - number of worker threads (0: serial)
  *           opt_ret_lowre_sim - optRETURN: TRUE if simulation was forced
- *                               for a lower-entropy <cm>, else FALSE
+ *                               for a lower-entropy <cm> (outside the
+ *                               lower-entropy block's domain), else FALSE
  *           opt_ret_relent    - optRETURN: <cm>'s mean match relative entropy
  *                               (cm_IsEntropyModified(), as written)
  *           opt_ret_target    - optRETURN: the default target it was compared to
@@ -1967,12 +2146,18 @@ cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, i
   if((status = cm_p7_DeriveFilterHMMsAsWritten(cm, co->etarget_rule, &fhmm, &hhmm, &emod, &relent, &target, errbuf)) != eslOK) return status;
   gfpred = cm_p7_UseP7mlPredictor(cm, TRUE, emod);
 
-  /* a lower-entropy CM: simulate, don't predict (brief 26_0824-099) */
+  /* a lower-entropy CM: the lower-entropy block in its domain (brief
+   * 26_0824-102), else simulate, don't predict (brief 26_0824-099) */
   if(! do_sim && gfpred == CM_P7_GFPRED_P7MLEMOD && relent < target) {
-    lowre_sim = TRUE;
-    do_sim    = TRUE;
-    gfwdN     = co->sim_gfwdN;
-    gftailp   = co->sim_gftailp;
+    if(fhmm->M <= GFCALIB_LOWRE_MAX_CLEN && mean_relentropy_bits(fhmm) >= GFCALIB_LOWRE_MIN_MEANH) {
+      gfpred = CM_P7_GFPRED_P7MLLOWRE;
+    }
+    else {
+      lowre_sim = TRUE;
+      do_sim    = TRUE;
+      gfwdN     = co->sim_gfwdN;
+      gftailp   = co->sim_gftailp;
+    }
   }
 
   /* calibrate the filter HMM, then the HMM-only HMM the same way (as
@@ -1984,7 +2169,7 @@ cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, i
                                gftailp,                                    /* fraction of tail mass to fit for glocal Fwd */
                                co->seed,                                   /* RNG seed for calibration */
                                ncpus,
-                               gfpred,                                     /* the filter is the ML HMM: --p7ml lambda/tau coefficients, by weighting (briefs 26_0824-085/26_0824-096) */
+                               gfpred,                                     /* the filter is the ML HMM: --p7ml lambda/tau coefficients, by weighting (briefs 26_0824-085/26_0824-096/26_0824-102) */
                                do_sim,                                     /* simulate, don't predict, glocal Fwd stats? (briefs 26_0824-087/26_0824-099) */
                                &fgfmu, &fgflambda))
      != eslOK) { ESL_XFAIL(status, errbuf, "Error calibrating the filter p7 HMM"); }

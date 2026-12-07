@@ -477,9 +477,10 @@ etarget_rule_of_format(int format)
  *              them: --Esim, a --prior build, --eset 0, an EFFN at
  *              EFORCE_MAX_NEFF (a missed --eforce target), or an
  *              entropy-modified CM with base pairs whose relative
- *              entropy is below the default target, which
+ *              entropy is below the default target and that is outside
+ *              the lower-entropy predictor's domain, which
  *              cm_p7_CalibrateDerivedFilterHMMs() decides from the CM
- *              (brief 26_0824-099). That last case is reported with a
+ *              (briefs 26_0824-099/26_0824-102). That last case is reported with a
  *              NOTE on stderr (stdout may be the CM file), as cmbuild
  *              reports it, after the simulation; with the same seed
  *              (cmbuild's default, or --Eseed on the COM line) the
