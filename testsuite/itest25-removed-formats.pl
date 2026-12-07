@@ -70,7 +70,7 @@ sub readers {
 
 # 1. ASCII
 my $bin1a = tmp("1a.bin");
-`$builddir/src/cmconvert -b $lib > $bin1a 2> /dev/null`;
+`$builddir/src/cmconvert -b --outfmt 1/a $lib > $bin1a 2> /dev/null`;
 if ($? != 0) { die "FAIL: cmconvert -b failed\n"; }
 foreach my $x ("b", "c", "d") {
     my $asc = tmp("1$x.cm");

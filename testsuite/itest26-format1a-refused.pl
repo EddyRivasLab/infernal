@@ -73,7 +73,7 @@ foreach my $sfx ("i1m", "i1i", "i1f", "i1p", "i1hf", "i1hp", "xxx") {
 
 # 2. binary, and a pressed database
 my $bin = tmp("1a.bin");
-`$builddir/src/cmconvert -b $lib > $bin 2> /dev/null`;
+`$builddir/src/cmconvert -b --outfmt 1/a $lib > $bin 2> /dev/null`;
 if ($? != 0) { die "FAIL: subtest 2: cmconvert -b of the 1/a file failed\n"; }
 if (unpack("L", substr(slurp_bin($bin), 0, 4)) != $v1a_magic) { die "FAIL: subtest 2: cmconvert -b didn't write a binary 1/a file\n"; }
 foreach my $cmd (readers($bin)) {
