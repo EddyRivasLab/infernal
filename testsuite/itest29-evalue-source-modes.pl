@@ -26,8 +26,8 @@
 #     name the first missing one; --nonull3 uses the null3-off set only
 #     if it has every mode the search needs, else falls back with a note.
 #
-# Usage:    ./itest27-evalue-source-modes.pl <builddir> <srcdir> <tmpfile prefix>
-# Example:  ./itest27-evalue-source-modes.pl ..         ..       tmpfoo
+# Usage:    ./itest29-evalue-source-modes.pl <builddir> <srcdir> <tmpfile prefix>
+# Example:  ./itest29-evalue-source-modes.pl ..         ..       tmpfoo
 #
 # EPN, Mon Dec  7 2026 (w/Claude)
 # brief 26_0821-223
