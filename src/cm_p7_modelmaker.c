@@ -300,6 +300,20 @@ static const double gfcalib_coef[5]    = {
  * brief055_run/shrinkage_spec_combined.json -> spec_all, fit by
  * scripts/fit_task055_shrinkage_combined.py on the combined
  * {1097 multi-seq + 64 nseq=1} pool.
+ *
+ * That fit was for N=4 sampled scores. Unlike the other blocks, this one
+ * fits the tau_raw*lambda coefficient freely, and every coefficient
+ * moves with N: refit on the same pool and recipe at N = 4, 8, 10, 20,
+ * 48 and 50 (brief 26_0824-106), the tau_raw*lambda coefficient goes
+ * -0.543 (N=4), -0.274 (8), -0.059 (48), i.e. the slope on tau_raw from
+ * 0.946 to 0.994, and the ln(clen) one changes sign. So each coefficient
+ * is a_j + b_j/sqrt(N) + e_j/N, fit to the refits at N = 4, 10, 20 and
+ * 50; at N = 8 and 48, which were not used, it is within 0.009 of the
+ * direct refit (0.0003 at N=4). The mu/sd standardization is the N=4
+ * fit's at every N. The training pool's clen is 19..3449: on genome-scale
+ * models (clen 7,500-29,000; zero-basepair, N=8) both the lambda and the
+ * tau_raw*lambda feature are far outside it (brief 26_0824-106 found
+ * lambda ~65% too high on dengue, clen 10,723, against simulation).
  */
 static const double gfcalib_shrink_mu[4] = {
    5.109825312361632,    /* log(clen)                */
@@ -313,12 +327,26 @@ static const double gfcalib_shrink_sd[4] = {
    0.9871147041905497,
   10.076412813149693
 };
-static const double gfcalib_shrink_coef[5] = {
-   1.092634838132801,    /* intercept */
-  -0.3867448779584632,   /* z0 */
-  -0.2187994840669399,   /* z1 */
-  -0.19904086095964266,  /* z2 */
-  -0.5429849757828361    /* z3 */
+static const double gfcalib_shrink_coef[5] = {   /* a_j of a_j + b_j/sqrt(N) + e_j/N */
+   1.308409004150161,    /* intercept */
+   0.1468983926669381,   /* z0 */
+  -0.009701587714251357, /* z1 */
+  -0.07454546841723339,  /* z2 */
+  -0.0051114229607728    /* z3 */
+};
+static const double gfcalib_shrink_coefb[5] = {  /* b_j */
+  -0.5118266619630357,
+  -0.06123572953712242,
+   0.002997556716772487,
+  -0.030123622271715028,
+  -0.07602288593990181
+};
+static const double gfcalib_shrink_coefe[5] = {  /* e_j */
+   0.15985911639317338,
+  -2.0127557417953663,
+  -0.8422515493049105,
+  -0.43798008784278725,
+  -2.000524502179229
 };
 
 /* ML-HMM filter (--p7ml) glocal-Forward lambda predictor and tau shrinkage
@@ -728,7 +756,7 @@ gfcalib_shrink_block(int gfpred)
                            b.mu = gfcalib_p7ml_shrink_mu;  b.sd = gfcalib_p7ml_shrink_sd;  b.coef = gfcalib_p7ml_shrink_coef;  b.coefb = gfcalib_p7ml_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   case CM_P7_GFPRED_P7MLEMOD: b.mu = gfcalib_p7mlemod_shrink_mu; b.sd = gfcalib_p7mlemod_shrink_sd; b.coef = gfcalib_p7mlemod_shrink_coef; b.coefb = gfcalib_p7mlemod_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
   case CM_P7_GFPRED_H3PRI: b.mu = gfcalib_h3pri_shrink_mu; b.sd = gfcalib_h3pri_shrink_sd; b.coef = gfcalib_h3pri_shrink_coef; b.coefb = gfcalib_h3pri_shrink_coefb; b.cap = GFCALIB_P7ML_EFFN_CAP; break;
-  default:                 b.mu = gfcalib_shrink_mu;       b.sd = gfcalib_shrink_sd;       b.coef = gfcalib_shrink_coef;       b.cap = GFCALIB_EFFN_CAP;      break;
+  default:                 b.mu = gfcalib_shrink_mu;       b.sd = gfcalib_shrink_sd;       b.coef = gfcalib_shrink_coef;       b.coefb = gfcalib_shrink_coefb; b.coefe = gfcalib_shrink_coefe; b.cap = GFCALIB_EFFN_CAP; break;
   }
   return b;
 }
