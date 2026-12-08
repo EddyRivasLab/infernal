@@ -213,6 +213,10 @@ would have written, without needing the CM's training alignment.
 The CM itself and its own E-value parameters (from
 .BR cmcalibrate )
 are unchanged.
+A calibrated INFERNAL1/a CM also gains E-value parameters for searches
+with
+.BR --nonull3 ,
+computed from its own; an Infernal v1.0 CM does not.
 CMs already in the current format are written unchanged.
 
 .IP
