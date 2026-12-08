@@ -106,6 +106,16 @@
    controlled how the separate filter HMM was built, have been
    removed; `--p7ml` is still accepted and has no effect.
 
+ * **`cmbuild` scores more random sequences to set the glocal Forward
+   E-value parameters of the filter and HMM-only HMMs**: 48 by
+   default, or 8 for models of 4000 or more consensus positions (it was
+   4; set it with `--EgfN`). With 4, the random error of each model's
+   estimate was about 2.4-fold in E-value, most of the error at the
+   filter thresholds. The new defaults make the filter thresholds more
+   accurate, so the numbers of windows that pass each filter stage
+   change slightly. Building is slower for large models (about 15 s
+   instead of 3.4 s for eukaryotic LSU rRNA at the default `--cpu 4`).
+
  * **Known limitations of the new analytically-predicted E-values:**
    - Predicted `--nonull3` E-values are accurate for local-mode search
      of most models, but can be over-confident (too low, by up to
