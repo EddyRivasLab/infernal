@@ -4482,7 +4482,185 @@ main(int argc, char **argv)
 
 
 /*****************************************************************
- * 9. Example.
+ * 9. Unit tests.
+ *****************************************************************/
+#ifdef CM_FILE_TESTDRIVE
+
+/* binary_roundtrip()
+ * Write <cm> in binary format <wfmt> to a tmp file and read it back;
+ * return the new CM, and in <*ret_abc> its new alphabet, which the
+ * caller frees after the CM. Exits on any failure.
+ */
+static CM_t *
+binary_roundtrip(CM_t *cm, int wfmt, const char *tag, ESL_ALPHABET **ret_abc)
+{
+  char          tmpfile[32] = "cmfileutestXXXXXX";
+  char          errbuf[eslERRBUFSIZE];
+  FILE         *fp    = NULL;
+  CM_FILE      *cmfp  = NULL;
+  ESL_ALPHABET *abc   = esl_alphabet_Create(cm->abc->type);
+  CM_t         *cm2   = NULL;
+
+  if (esl_tmpfile_named(tmpfile, &fp)                  != eslOK) esl_fatal("%s: failed to open tmp file", tag);
+  if (cm_file_WriteBinary(fp, wfmt, cm, NULL, NULL)    != eslOK) esl_fatal("%s: failed to write CM %s", tag, cm->name);
+  fclose(fp);
+  if (cm_file_Open(tmpfile, NULL, TRUE, &cmfp, errbuf) != eslOK) esl_fatal("%s: failed to open %s: %s", tag, tmpfile, errbuf);
+  if (! cmfp->is_binary)                                  esl_fatal("%s: %s was not read as binary", tag, tmpfile);
+  if (cm_file_Read(cmfp, TRUE, &abc, &cm2)             != eslOK) esl_fatal("%s: failed to read CM back: %s", tag, cmfp->errbuf);
+  cm_file_Close(cmfp);
+  remove(tmpfile);
+  *ret_abc = abc;
+  return cm2;
+}
+
+/* check_expsets()
+ * Check that <cm2>, read back from a binary file of format <wfmt>,
+ * carries exactly the E-value modes <cm> carries in each set that
+ * <wfmt> can store (the null3-off set only in 1/e), each marked valid
+ * with the parameters written, and (1/e) the same E-value source
+ * records (brief 26_0821-223). Returns the number of modes checked.
+ */
+static int
+check_expsets(CM_t *cm, CM_t *cm2, int wfmt, const char *tag)
+{
+  int evset, x;
+  int nmodes = 0;
+
+  for (evset = 0; evset < CM_EVSET_N; evset++) {
+    ExpInfo_t **e1 = cm_ExpSet(cm,  evset);
+    ExpInfo_t **e2 = cm_ExpSet(cm2, evset);
+    int         m1 = (evset == CM_EVSET_NONULL3 && wfmt < CM_FILE_1e) ? 0 : cm_ExpModeMask(cm, evset);
+    if (cm_ExpModeMask(cm2, evset) != m1) esl_fatal("%s: %s: %s modes %d written, %d read back", tag, cm->name, cm_EvsetTag(evset), m1, cm_ExpModeMask(cm2, evset));
+    for (x = 0; x < EXP_NMODES; x++) {
+      if (! (m1 & (1 << x))) continue;
+      if (! e2[x]->is_valid) esl_fatal("%s: %s: %s not marked valid after binary read", tag, cm->name, cm_ExpModeTag(evset, x));
+      if (e2[x]->lambda    != e1[x]->lambda    ||
+          e2[x]->mu_extrap != e1[x]->mu_extrap ||
+          e2[x]->mu_orig   != e1[x]->mu_orig   ||
+          e2[x]->nrandhits != e1[x]->nrandhits ||
+          e2[x]->tailp     != e1[x]->tailp     ||
+          (long) (e2[x]->dbsize + 0.5) != (long) (e1[x]->dbsize + 0.5))
+        esl_fatal("%s: %s: %s changed in binary round trip", tag, cm->name, cm_ExpModeTag(evset, x));
+      nmodes++;
+    }
+    if (wfmt >= CM_FILE_1e && m1 != 0) {
+      const char *r1 = cm->evsrc[evset];
+      const char *r2 = cm2->evsrc[evset];
+      if ((r1 == NULL) != (r2 == NULL) || (r1 != NULL && strcmp(r1, r2) != 0))
+        esl_fatal("%s: %s: EVSOURCE %s record \"%s\" read back as \"%s\"", tag, cm->name, cm_EvsetTag(evset), r1 ? r1 : "(none)", r2 ? r2 : "(none)");
+    }
+  }
+  return nmodes;
+}
+
+/* utest_binary_expinfo()
+ * Write <cm> in binary and read it back, and check that every stored
+ * E-value mode (null3-on <expA>, and null3-off <expA_nonull3> in 1/e)
+ * is marked valid and holds the parameters that were written. The
+ * binary reader used to leave the null3-on sets' <is_valid> FALSE
+ * (brief 26_0821-222). The format is the one the binary writer can
+ * use without converting <cm>: 1/a for a CM whose filter HMM was read
+ * from a 1/a file (cmconvert converts such a CM to 1/e before writing
+ * it, unless --outfmt 1/a), else 1/e.
+ *
+ * In 1/e, a second round trip checks a partial set and E-value source
+ * records: the null3-on set without its glocal modes, the null3-off set
+ * (if any) with its local CYK mode only, and an EVSOURCE record for each
+ * (brief 26_0821-223). This modifies <cm>.
+ */
+static void
+utest_binary_expinfo(CM_t *cm, int be_verbose)
+{
+  int    wfmt = ((cm->flags & CMH_FP7) && ! (cm->flags & CMH_FP7_DERIVED)) ? CM_FILE_1a : CM_FILE_1e;
+  CM_t  *cm2;
+  ESL_ALPHABET *abc2 = NULL;
+  int    n1, n2 = 0;
+
+  if (! (cm->flags & CMH_EXPTAIL_STATS) || cm->expA == NULL) esl_fatal("utest_binary_expinfo: CM %s is not calibrated", cm->name);
+
+  cm2 = binary_roundtrip(cm, wfmt, "utest_binary_expinfo", &abc2);
+  n1  = check_expsets(cm, cm2, wfmt, "utest_binary_expinfo");
+  FreeCM(cm2);
+  esl_alphabet_Destroy(abc2);
+
+  if (wfmt >= CM_FILE_1e) {
+    if (cm_SetEvalueSource(cm, CM_EVSET_NULL3, CM_EVSRC_CMCALIBRATE, "utest -L 0.01 --seed 7") != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
+    cm_ExpRemoveMode(cm, CM_EVSET_NULL3, EXP_CM_GC);
+    cm_ExpRemoveMode(cm, CM_EVSET_NULL3, EXP_CM_GI);
+    if (cm->flags & CMH_EXPTAIL_NONULL3_STATS) {
+      if (cm_SetEvalueSource(cm, CM_EVSET_NONULL3, CM_EVSRC_FASTCAL, "utest-predictor v0") != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
+      cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_GC);
+      cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_GI);
+      cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_LI);
+    }
+    cm2 = binary_roundtrip(cm, wfmt, "utest_binary_expinfo (partial)", &abc2);
+    n2  = check_expsets(cm, cm2, wfmt, "utest_binary_expinfo (partial)");
+    if (cm_ExpModeMask(cm2, CM_EVSET_NULL3) != ((1 << EXP_CM_LC) | (1 << EXP_CM_LI))) esl_fatal("utest_binary_expinfo: %s: partial null3-on set read back wrong", cm->name);
+    if (cm_GetEvalueSource(cm2, CM_EVSET_NULL3, NULL) != CM_EVSRC_CMCALIBRATE)          esl_fatal("utest_binary_expinfo: %s: EVSOURCE program read back wrong", cm->name);
+    FreeCM(cm2);
+    esl_alphabet_Destroy(abc2);
+  }
+  if (be_verbose) printf("utest_binary_expinfo %-20s format %s: %d modes valid%s\n", cm->name,
+                         (wfmt == CM_FILE_1a) ? "1/a" : "1/e", n1,
+                         (wfmt >= CM_FILE_1e) ? "; partial sets + EVSOURCE round trip ok" : "");
+  (void) n2;
+}
+#endif /*CM_FILE_TESTDRIVE*/
+/*---------------------- end, unit tests ------------------------*/
+
+
+/*****************************************************************
+ * 10. Test driver.
+ *****************************************************************/
+#ifdef CM_FILE_TESTDRIVE
+/* The test driver reads every CM in a calibrated CM file (ASCII or
+ * binary, any format cmconvert reads) and runs the unit tests on each.
+ *   ./cm_file_utest ../testsuite/tmRNA-pknot.cm
+ */
+#include "esl_getopts.h"
+
+static ESL_OPTIONS options[] = {
+  /* name           type      default  env  range toggles reqs incomp  help                       docgroup*/
+  { "-h",        eslARG_NONE,    FALSE, NULL, NULL,  NULL,  NULL, NULL, "show brief help and exit",             0 },
+  { "--version", eslARG_NONE,    FALSE, NULL, NULL,  NULL,  NULL, NULL, "show version info and exit",           0 },
+  { "-v",        eslARG_NONE,    FALSE, NULL, NULL,  NULL,  NULL, NULL, "be verbose",                           0 },
+  {  0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+};
+static char usage[]  = "[-options] <calibrated cmfile>";
+static char banner[] = "unit test driver for CM file input/output (cm_file.c)";
+
+int
+main(int argc, char **argv)
+{
+  ESL_GETOPTS  *go   = cm_CreateDefaultApp("cm_file_utest", options, 1, argc, argv, banner, usage);
+  int           v    = esl_opt_GetBoolean(go, "-v");
+  ESL_ALPHABET *abc  = NULL;
+  CM_FILE      *cmfp = NULL;
+  CM_t         *cm   = NULL;
+  int           ncm  = 0;
+  int           status;
+  char          errbuf[eslERRBUFSIZE];
+
+  if (cm_file_Open(esl_opt_GetArg(go, 1), NULL, TRUE, &cmfp, errbuf) != eslOK) esl_fatal("failed to open CM file: %s", errbuf);
+  while ((status = cm_file_Read(cmfp, TRUE, &abc, &cm)) == eslOK) {
+    utest_binary_expinfo(cm, v);
+    FreeCM(cm);
+    ncm++;
+  }
+  if (status != eslEOF) esl_fatal("failed to read CM: %s", cmfp->errbuf);
+  if (ncm == 0)         esl_fatal("no CMs in %s", esl_opt_GetArg(go, 1));
+  cm_file_Close(cmfp);
+
+  esl_alphabet_Destroy(abc);
+  esl_getopts_Destroy(go);
+  return 0;
+}
+#endif /*CM_FILE_TESTDRIVE*/
+/*--------------------- end, test driver ------------------------*/
+
+
+/*****************************************************************
+ * 11. Example.
  *****************************************************************/
 /* On using the example to test error messages from cm_file_Open():
  *    Message
