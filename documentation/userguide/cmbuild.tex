@@ -611,7 +611,11 @@ Models built with entropy weighting turned down or off
 (\prog{--ere <x>} or \prog{--enone}, described above) are calibrated
 correctly: \prog{cmbuild} dispatches these to an entropy-aware variant
 of the predictor that accounts for the resulting change in model
-information content.
+information content. The HMM-only search HMM of such a model (used
+with \prog{cmsearch --hmmonly}) gets the same correction: its
+predicted glocal Forward $\lambda$ is scaled by the ratio of the
+filter HMM's entropy-aware $\lambda$ to the one the default-build
+predictor would give that filter HMM.
 
 Automatic calibration depends on the CM having been constructed with
 \prog{cmbuild}'s default local begin/end probabilities and null model.
