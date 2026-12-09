@@ -36,6 +36,8 @@
 1 exercise  utest/p7_ibv      @src/p7_ibv_utest@
 1 exercise  utest/hmmband     @src/hmmband_utest@ !testsuite/tRNA.c.cm!
 1 exercise  utest/cp9_env      @src/cp9_env_utest@ !testsuite/tRNA.c.cm!
+1 exercise  utest/cm_file        @src/cm_file_utest@ !testsuite/tmRNA-pknot.cm!
+1 exercise  utest/cm_file-1a     @src/cm_file_utest@ !testsuite/4.1p1.c.cm!
 
 ################################################################
 # Integration tests
