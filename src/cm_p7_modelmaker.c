@@ -1087,6 +1087,10 @@ cm_p7_HMMOnlyPredictor(CM_t *cm)
  * Throws:   eslEINCOMPAT on contract violation
  *           eslEMEM on memory error
  */
+static int cm_p7_calibrate_scaled(P7_HMM *hmm, char *errbuf, int ElmL, int ElvL, int ElfL, int EgfL, int ElmN, int ElvN, int ElfN, int EgfN,
+                                  double ElfT, double EgfT, int seed, int ncpus, int gfpred, int do_sim, double gflambda_scale,
+                                  double *ret_gfmu, double *ret_gflambda);
+
 int
 cm_p7_Calibrate(P7_HMM *hmm, char *errbuf,
 		int ElmL, int ElvL, int ElfL, int EgfL,
@@ -1094,6 +1098,29 @@ cm_p7_Calibrate(P7_HMM *hmm, char *errbuf,
 		double ElfT, double EgfT,
 		int seed, int ncpus, int gfpred, int do_sim,
 		double *ret_gfmu, double *ret_gflambda)
+{
+  return cm_p7_calibrate_scaled(hmm, errbuf, ElmL, ElvL, ElfL, EgfL, ElmN, ElvN, ElfN, EgfN, ElfT, EgfT,
+                                seed, ncpus, gfpred, do_sim, 1.0, ret_gfmu, ret_gflambda);
+}
+
+/* cm_p7_calibrate_scaled()
+ * Incept:   EPN, Wed Dec  9 2026 (w/Claude)
+ *
+ * cm_p7_Calibrate(), with the predicted glocal Forward lambda multiplied
+ * by <gflambda_scale> before the tau sample is drawn, so GFMU follows
+ * from the scaled lambda through the usual tau correction. 1.0 leaves
+ * cm_p7_Calibrate() unchanged; it is ignored with <do_sim>. Only
+ * cm_p7_CalibrateDerivedFilterHMMs() passes anything else, for the
+ * HMM-only search HMM of an entropy-modified CM (brief 26_0824-110;
+ * see h3pri_c1_lambda_scale()).
+ */
+static int
+cm_p7_calibrate_scaled(P7_HMM *hmm, char *errbuf,
+                       int ElmL, int ElvL, int ElfL, int EgfL,
+                       int ElmN, int ElvN, int ElfN, int EgfN,
+                       double ElfT, double EgfT,
+                       int seed, int ncpus, int gfpred, int do_sim, double gflambda_scale,
+                       double *ret_gfmu, double *ret_gflambda)
 {
   int        status;
   P7_OPROFILE    *om = NULL;
@@ -1173,6 +1200,7 @@ cm_p7_Calibrate(P7_HMM *hmm, char *errbuf,
     gflambda = (gfpred == CM_P7_GFPRED_P7MLLOWRE) ?
       predict_glocal_lambda_lowre(hmm, mean_H) :  /* brief 26_0824-102 */
       predict_glocal_lambda(hmm->M, mean_H, hmm->eff_nseq, gfpred);
+    gflambda *= gflambda_scale;                  /* 1.0 except for h3pri_c1_lambda_scale() (brief 26_0824-110) */
     if ((status = p7_ProfileConfig(hmm, bg, gm, EgfL, p7_GLOCAL)) != eslOK) goto ERROR;
     if ((status = cm_p7_Tau(r, errbuf, NULL, gm, bg, EgfL, EgfN, gflambda, EgfT, ncpus, &tau_raw)) != eslOK) ESL_XFAIL(status,  errbuf, "failed to determine fwd tau");
     gfmu = gfcalib_shrink_tau(tau_raw, gflambda, hmm->M, mean_H, hmm->eff_nseq, EgfN, gfpred);
@@ -2178,6 +2206,52 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7
   return status;
 }
 
+/* h3pri_c1_lambda_scale()
+ * Incept:   EPN, Wed Dec  9 2026 (w/Claude)
+ *
+ * The factor by which the HMM-only search HMM's predicted glocal Forward
+ * lambda is multiplied (cm_p7_calibrate_scaled()), given that the filter
+ * HMM <fhmm> of the same CM was calibrated with block <gfpred>, predicted
+ * (not simulated), and got lambda <fgflambda>.
+ *
+ * The h3pri block (CM_P7_GFPRED_H3PRI, brief 26_0824-093) was fit on
+ * default builds only, and it does not know that an entropy-modified
+ * build's weighting moved the tail. On those builds it predicts too
+ * small a lambda, the same way the default-build filter block (--p7ml,
+ * M1) does on the same filters, and its E-values are too conservative:
+ *  - relative entropy at or above the target (--enone, --ere above it),
+ *    51 --enone builds: median 9.7x conservative at P=1e-8 (one real N=4
+ *    draw), 25 builds over 10x, 5 over 100x, growing with the build's
+ *    eff_nseq raise over its default build (brief 26_0824-107);
+ *  - lower-entropy builds in the lower-entropy block's domain, 36 builds:
+ *    median 5.9x conservative, 12 over 10x, 3 over 100x, worse at low
+ *    mean_H (brief 26_0824-109).
+ * The filter of such a build already has a block that accounts for the
+ * weighting (the entropy-modified block, or the lower-entropy one), so
+ * its lambda divided by the --p7ml block's lambda for the same filter
+ * features measures how far the weighting moved the tail. That ratio
+ * corrects the h3pri lambda (no new parameters; "C1"):
+ *     lambda_h3pri = lambda_H3PRI * lambda_filter / lambda_P7ML(filter).
+ * In briefs 26_0824-107/26_0824-109 (at N=4) this took the --enone median
+ * from 9.7x to 1.7x conservative (over 10x conservative: 25 -> 9 builds)
+ * and the lower-entropy median from 5.9x to 2.5x (over 100x conservative:
+ * 3 -> 0), with no new build over 50x permissive. Builds whose eff_nseq is
+ * raised 30x or more over their default build stay about 90x conservative.
+ * Both HMMs have the same match emissions, clen and eff_nseq, so the
+ * filter's features are the h3pri HMM's.
+ *
+ * Returns 1.0 (no change) unless <gfpred> is CM_P7_GFPRED_P7MLEMOD or
+ * CM_P7_GFPRED_P7MLLOWRE, i.e. unless the CM has base pairs, is entropy-
+ * modified, and its filter was predicted; the caller skips the call
+ * when the build is simulated.
+ */
+static double
+h3pri_c1_lambda_scale(const P7_HMM *fhmm, int gfpred, double fgflambda)
+{
+  if (gfpred != CM_P7_GFPRED_P7MLEMOD && gfpred != CM_P7_GFPRED_P7MLLOWRE) return 1.0;
+  return fgflambda / predict_glocal_lambda(fhmm->M, mean_relentropy_bits(fhmm), fhmm->eff_nseq, CM_P7_GFPRED_P7ML);
+}
+
 /* Function: cm_p7_CalibrateDerivedFilterHMMs()
  * Incept:   EPN, Fri Oct 30 2026 (w/Claude)
  *
@@ -2216,6 +2290,13 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, int etarget_rule, P7_HMM **ret_fp7, P7
  *           written, so cmbuild and cmconvert --upgrade make the same
  *           one, and with the same co->seed they write the same
  *           parameters.
+ *
+ *           For an entropy-modified <cm> with base pairs whose filter
+ *           is predicted (by the entropy-modified or the lower-entropy
+ *           block), the HMM-only search HMM's predicted lambda is then
+ *           corrected by the ratio of the filter's lambda to the
+ *           --p7ml block's lambda for the same filter
+ *           (h3pri_c1_lambda_scale(); brief 26_0824-110).
  *
  *           Any filter HMM <cm> carries (and its E-value parameters)
  *           is discarded first.
@@ -2304,7 +2385,7 @@ cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, i
                                &fgfmu, &fgflambda))
      != eslOK) { ESL_XFAIL(status, errbuf, "Error calibrating the filter p7 HMM"); }
   if(hhmm != NULL) {
-    if((status = cm_p7_Calibrate(hhmm, errbuf,
+    if((status = cm_p7_calibrate_scaled(hhmm, errbuf,
                                  co->lmsvL, co->lvitL, co->lfwdL, co->gfwdL,
                                  co->lmsvN, co->lvitN, co->lfwdN, gfwdN,
                                  co->lftailp, gftailp,
@@ -2312,6 +2393,7 @@ cm_p7_CalibrateDerivedFilterHMMs(CM_t *cm, const CM_P7_CALOPTS *co, int ncpus, i
                                  ncpus,
                                  cm_p7_HMMOnlyPredictor(cm),               /* h3pri lambda/tau coefficients if the CM has base pairs (brief 26_0824-093) */
                                  do_sim,
+                                 do_sim ? 1.0 : h3pri_c1_lambda_scale(fhmm, gfpred, fgflambda), /* entropy-modified: the filter block's correction (brief 26_0824-110) */
                                  &hgfmu, &hgflambda))
        != eslOK) { ESL_XFAIL(status, errbuf, "Error calibrating the HMM-only p7 HMM"); }
   }
