@@ -1422,7 +1422,7 @@ int
 cm_pli_ReportNoNull3Fallback(FILE *ofp)
 {
   if(nonull3_fb_state == 1) {
-    fprintf(ofp, "# WARNING: --nonull3, but CM %s has no --nonull3 E-value stats; using default (null3-on) stats (E-values may be inflated for low-GC/AT-rich models; to fix, run cmcalibrate --nonull3; reported once per run)\n",
+    fprintf(ofp, "# WARNING: --nonull3, but CM %s has no --nonull3 E-value stats for this search's modes; using default (null3-on) stats (E-values may be inflated for low-GC/AT-rich models; to fix, run cmcalibrate --nonull3, adding --replace-cmcalibrate or --replace-fastcal if the CM has some; reported once per run)\n",
             nonull3_fb_cmname);
     nonull3_fb_state = 2;
   }

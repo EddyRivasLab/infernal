@@ -564,7 +564,7 @@ cm_ExpModeIsValid(const CM_t *cm, int evset, int exp_mode)
  * Purpose:   Return a bit mask of the modes <cm> carries E-value
  *            parameters for in set <evset>: bit (1 << exp_mode) is
  *            set iff that mode is present. 0 if the set is absent.
- *            All four modes: (1 << EXP_NMODES) - 1.
+ *            All four modes: EXP_MODES_ALL.
  */
 int
 cm_ExpModeMask(const CM_t *cm, int evset)
@@ -752,11 +752,15 @@ UpdateExpsForDBSize(CM_t *cm, char *errbuf, double dbsize)
 {
   int i;
   /* contract checks */
-  if(! (cm->flags & CMH_EXPTAIL_STATS)) ESL_FAIL(eslEINCOMPAT, errbuf, "UpdateExpsForDBSize(), cm does not have Exp stats\nYou may need to run cmcalibrate.");
+  /* either set will do: a CM calibrated only with cmcalibrate --nonull3
+   * has the null3-off set alone (brief 26_0821-223) */
+  if(! (cm->flags & (CMH_EXPTAIL_STATS | CMH_EXPTAIL_NONULL3_STATS))) ESL_FAIL(eslEINCOMPAT, errbuf, "UpdateExpsForDBSize(), cm does not have Exp stats\nYou may need to run cmcalibrate.");
 
   /* only the modes the CM carries (brief 26_0821-223) */
-  for(i = 0; i < EXP_NMODES; i++) {
-    if(cm->expA[i]->is_valid) cm->expA[i]->cur_eff_dbsize = (dbsize / cm->expA[i]->dbsize) * ((double) cm->expA[i]->nrandhits);
+  if(cm->flags & CMH_EXPTAIL_STATS) {
+    for(i = 0; i < EXP_NMODES; i++) {
+      if(cm->expA[i]->is_valid) cm->expA[i]->cur_eff_dbsize = (dbsize / cm->expA[i]->dbsize) * ((double) cm->expA[i]->nrandhits);
+    }
   }
 
   /* If a stored null3-OFF set is present (store-both CMs), update its

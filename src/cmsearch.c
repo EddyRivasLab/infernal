@@ -618,7 +618,11 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
        (   esl_opt_GetBoolean(go, "--nohmm"))      || 
        ((! esl_opt_GetBoolean(go, "--hmmonly"))    && (nbps > 0))) { 
       /* we're NOT running an HMM-only pipeline variant, we need CM E-value stats */
-      if(! (tinfo->cm->flags & CMH_EXPTAIL_STATS)) cm_Fail("no E-value parameters were read for CM: %s.\nYou may need to run cmcalibrate.", tinfo->cm->name);
+      /* (under --nonull3, a null3-off set alone will do; which modes are
+       * needed is checked per model in cm_pli_NewModel(), brief 26_0821-223) */
+      if(! (tinfo->cm->flags & CMH_EXPTAIL_STATS) &&
+         ! (esl_opt_GetBoolean(go, "--nonull3") && (tinfo->cm->flags & CMH_EXPTAIL_NONULL3_STATS)))
+        cm_Fail("no E-value parameters were read for CM: %s.\nYou may need to run cmcalibrate.", tinfo->cm->name);
     }
        
     /* seqfile may need to be rewound (multiquery mode) */
@@ -1256,7 +1260,9 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
        (   esl_opt_GetBoolean(go, "--nohmm"))      || 
        ((! esl_opt_GetBoolean(go, "--hmmonly"))    && (nbps > 0))) { 
       /* we're NOT running an HMM-only pipeline variant, we need CM E-value stats */
-      if(! (info->cm->flags & CMH_EXPTAIL_STATS)) mpi_failure("no E-value parameters were read for CM: %s\n", info->cm->name);
+      if(! (info->cm->flags & CMH_EXPTAIL_STATS) &&
+         ! (esl_opt_GetBoolean(go, "--nonull3") && (info->cm->flags & CMH_EXPTAIL_NONULL3_STATS)))
+        mpi_failure("no E-value parameters were read for CM: %s\n", info->cm->name);
     }
     
     fprintf(ofp, "Query:       %s  [CLEN=%d]\n", info->cm->name, info->cm->clen);

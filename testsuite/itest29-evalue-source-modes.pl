@@ -24,7 +24,8 @@
 #     written as INFERNAL1/a.
 #  6. Searches: cmsearch and cmscan need the modes the search uses and
 #     name the first missing one; --nonull3 uses the null3-off set only
-#     if it has every mode the search needs, else falls back with a note.
+#     if it has every mode the search needs, else falls back with a note;
+#     a CM with only the null3-off set works with --nonull3 alone.
 #
 # Usage:    ./itest29-evalue-source-modes.pl <builddir> <srcdir> <tmpfile prefix>
 # Example:  ./itest29-evalue-source-modes.pl ..         ..       tmpfoo
@@ -169,6 +170,12 @@ run("cmsearch -Z 1 --nonull3 $part $seqs > $out", "subtest 6: --nonull3 cmsearch
 if (! grep { /^# WARNING: --nonull3, but CM \S+ has no --nonull3 E-value stats/ } read_lines($out)) { die "FAIL: subtest 6: no --nonull3 fallback note\n"; }
 run("cmsearch -Z 1 --nonull3 $full $seqs > $out", "subtest 6: --nonull3 cmsearch with both sets failed");
 if (grep { /^# WARNING: --nonull3/ } read_lines($out)) { die "FAIL: subtest 6: --nonull3 fell back with a full null3-off set\n"; }
+# a CM with only the null3-off set (cmcalibrate --nonull3 alone): --nonull3 searches use it; default searches can't
+my $offonly = tmp("offonly.cm");
+write_lines($offonly, grep { ! /^(ECM|EVSOURCE ECM)/ } read_lines($full));
+run("cmsearch -Z 1 --nonull3 $offonly $seqs > $out", "subtest 6: --nonull3 cmsearch of a CM with only null3-off E-values failed");
+if (grep { /^# WARNING: --nonull3/ } read_lines($out)) { die "FAIL: subtest 6: --nonull3 fell back for a CM with only a full null3-off set\n"; }
+fails("cmsearch -Z 1 $offonly $seqs", "subtest 6", "no E-value parameters were read for CM");
 my $scan = tmp("scan.cm");
 `cp $part $scan`;
 run("cmpress -F $scan > $out", "subtest 6: cmpress failed");
