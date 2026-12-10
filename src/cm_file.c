@@ -855,7 +855,7 @@ cm_file_WriteASCII(FILE *fp, int format, CM_t *cm)
    * reader's ECM branch (briefs 26_0422-053/26_0422-068/26_0422-069).
    * INFERNAL1/a can store neither the off-set nor a partial on-set
    * (brief 26_0821-185). */
-  if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != (1 << EXP_NMODES) - 1)
+  if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != EXP_MODES_ALL)
     ESL_EXCEPTION(eslEINVAL, "can't write CM %s in format 1/a: it has E-value parameters for only some search modes", cm->name);
   if ((status = write_asc_expset(fp, format, cm, CM_EVSET_NULL3)) != eslOK) return status;
   if (format >= CM_FILE_1e && (status = write_asc_expset(fp, format, cm, CM_EVSET_NONULL3)) != eslOK) return status;
@@ -1001,7 +1001,7 @@ write_bin_expset(FILE *fp, int format, CM_t *cm, int evset)
      * i31.)
      */
     if(expA[z]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) on %s line", cm_ExpModeTag(evset, z));
-    dbsize_long = (long) expA[z]->dbsize + 0.5;
+    dbsize_long = (long) (expA[z]->dbsize + 0.5); /* round, as the ASCII writer does (the old binary writer truncated) */
     if (fwrite((char *) &(expA[z]->lambda),    sizeof(double), 1, fp) != 1) return eslFAIL;
     if (fwrite((char *) &(expA[z]->mu_extrap), sizeof(double), 1, fp) != 1) return eslFAIL;
     if (fwrite((char *) &(expA[z]->mu_orig),   sizeof(double), 1, fp) != 1) return eslFAIL;
@@ -1129,7 +1129,7 @@ cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t
     if (fwrite((char *) &(cm->fp7_evparam[CM_p7_GFMU]),     sizeof(float), 1, fp) != 1) return eslFAIL;
     if (fwrite((char *) &(cm->fp7_evparam[CM_p7_GFLAMBDA]), sizeof(float), 1, fp) != 1) return eslFAIL;
   }
-  if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != (1 << EXP_NMODES) - 1)
+  if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != EXP_MODES_ALL)
     ESL_EXCEPTION(eslEINVAL, "can't write CM %s in format 1/a: it has E-value parameters for only some search modes", cm->name);
   if ((status = write_bin_expset(fp, format, cm, CM_EVSET_NULL3)) != eslOK) return status;
 
@@ -1194,45 +1194,6 @@ cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t
   return eslOK;
 }
 
-/* Function:  cm_file_Check1aStorable()
- * Incept:    EPN, Fri Nov  6 2026 (w/Claude)
- *
- * Purpose:   Check that <cm>, if it carries a filter HMM read
- *            from an INFERNAL1/a file (cmconvert writes such a CM
- *            as 1/a unless it is upgraded), carries nothing
- *            INFERNAL1/a can't store, counting the CMH_* flags in
- *            <add_flags> as well as <cm>'s own: cmconvert, about to
- *            give <cm> something (--p7pad's band pads), passes its
- *            flag, so that it fails before doing the work, not when
- *            it writes the CM. A CM with derived filter HMMs always
- *            passes. Only cmconvert reads 1/a files (brief
- *            26_0821-186).
- *
- *            The things 1/a can't store are consensus pseudoknot
- *            annotation (CMH_PKNOT), null3-off E-value parameters
- *            (CMH_EXPTAIL_NONULL3_STATS), p7 band pads
- *            (CMH_P7NODEPAD). (brief 26_0821-185)
- *
- * Returns:   <eslOK> if <cm> can be written as cmconvert would by
- *            default.
- *            <eslEINCOMPAT> if not, with a short description of
- *            the first thing 1/a can't store in <errbuf>, if it is
- *            non-NULL, for the caller's message.
- */
-int
-cm_file_Check1aStorable(const CM_t *cm, int add_flags, char *errbuf)
-{
-  int what = (cm->flags | add_flags) & CM_FILE_1E_ONLY_FLAGS;
-
-  if (! ((cm->flags & CMH_FP7) && ! (cm->flags & CMH_FP7_DERIVED))) return eslOK;
-  if (what == 0) return eslOK;
-  if (errbuf != NULL)
-    esl_fail(errbuf, "%s",
-             (what & CMH_EXPTAIL_NONULL3_STATS) ? "E-value parameters for searches with null3 off" :
-             (what & CMH_P7NODEPAD)             ? "p7 band pads"                                    :
-                                                  "consensus pseudoknot annotation");
-  return eslEINCOMPAT;
-}
 /*----------------- end, save file output  ----------------------*/
 
 
@@ -1944,7 +1905,7 @@ static int
 read_bin_expset(CM_FILE *cmfp, CM_t *cm, int evset)
 {
   ExpInfo_t **expA = NULL;
-  int         mask = (1 << EXP_NMODES) - 1;
+  int         mask = EXP_MODES_ALL;
   long        dbsize_long;
   int         x;
   int         status;
@@ -1955,7 +1916,7 @@ read_bin_expset(CM_FILE *cmfp, CM_t *cm, int evset)
   for(x = 0; x < EXP_NMODES; x++) if ((expA[x] = CreateExpInfo()) == NULL) { status = eslEMEM; goto ERROR; }
 
   if (cmfp->format >= CM_FILE_1e && ! fread((char *) &mask, sizeof(int), 1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value mode mask");
-  if (mask == 0 || (mask & ~((1 << EXP_NMODES) - 1)))                                ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "bad CM E-value mode mask %d", mask);
+  if (mask == 0 || (mask & ~EXP_MODES_ALL))                                ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "bad CM E-value mode mask %d", mask);
   for(x = 0; x < EXP_NMODES; x++) {
     if (! (mask & (1 << x))) continue;
     if (! fread((char *) &(expA[x]->lambda),    sizeof(double), 1, cmfp->f)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read CM E-value stats");
@@ -2993,7 +2954,6 @@ read_bin_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
    * flag bit somehow set is never mis-parsed (briefs 26_0422-053/26_0422-069). */
   if (cmfp->format >= CM_FILE_1e && (cm->flags & CMH_EXPTAIL_NONULL3_STATS) &&
       (status = read_bin_expset(cmfp, cm, CM_EVSET_NONULL3)) != eslOK) goto ERROR;
-  if (cmfp->format <  CM_FILE_1e) cm->flags &= ~CMH_EXPTAIL_NONULL3_STATS;
 
   /* E-value source records (1/e; brief 26_0821-223) */
   if (cmfp->format >= CM_FILE_1e) {

@@ -554,6 +554,7 @@ typedef struct expinfo_s {
  * a mode is present iff its <is_valid> is TRUE. A set's flag is up iff
  * at least one of its modes is present.
  */
+#define EXP_MODES_ALL ((1 << EXP_NMODES) - 1) /* a mode mask with all four modes */
 #define CM_EVSET_NULL3   0
 #define CM_EVSET_NONULL3 1
 #define CM_EVSET_N       2
@@ -2177,8 +2178,8 @@ typedef struct cm_s {
 /* cmbuild --eforce's effective sequence number ceiling; this high, the
  * prior is effectively gone (brief 26_0824-088). A CM with this EFFN
  * missed its --eforce target, and its filter HMM E-value parameters are
- * simulated, not predicted (brief 26_0824-089; also cmconvert --upgrade,
- * brief 26_0821-165). */
+ * simulated, not predicted (brief 26_0824-089; also cmconvert's
+ * conversion of older CMs, brief 26_0821-165). */
 #define EFORCE_MAX_NEFF 1e6
 
 /* Settings for calibrating a CM's derived filter and HMM-only HMMs
@@ -3335,7 +3336,6 @@ extern void    cm_file_Close(CM_FILE *cmfp);
 extern int     cm_file_CreateLock(CM_FILE *cmfp);
 extern int     cm_file_WriteASCII(FILE *fp, int format, CM_t *cm);
 extern int     cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t *opt_hp7_offset);
-extern int     cm_file_Check1aStorable(const CM_t *cm, int add_flags, char *errbuf);
 extern int     cm_file_UseHMMOnlyFilters(CM_FILE *cmfp, int which, char *errbuf);
 extern int     cm_file_Read(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_cm);
 extern int     cm_file_PositionByKey(CM_FILE *cmfp, const char *key);

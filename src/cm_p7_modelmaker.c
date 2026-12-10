@@ -1596,7 +1596,7 @@ cm_p7_CalOptsSetDefaults(CM_P7_CALOPTS *co, int clen, int do_sim)
  *           26_0821-143 §8); these don't. <cm> must not carry a
  *           filter HMM read from an older CM file (1/e can't be
  *           written then). (brief 26_0821-162; moved here from
- *           cmbuild for cmconvert --upgrade, brief 26_0821-165)
+ *           cmbuild for cmconvert's conversion of older CMs, brief 26_0821-165)
  *
  * Returns:  eslOK on success, errbuf filled on failure.
  */
@@ -1644,8 +1644,8 @@ cm_p7_DeriveFilterHMMsAsWritten(CM_t *cm, P7_HMM **ret_fp7, P7_HMM **ret_hp7, ch
  *           <co> on <ncpus> threads, and attach them to <cm> as
  *           cm->fp7 and cm->hp7 with their E-value parameters, raising
  *           CMH_FP7_DERIVED. This is how cmbuild gives a CM its
- *           filter HMMs (brief 26_0821-162), and how cmconvert
- *           --upgrade replaces the filter HMM stored in an older CM
+ *           filter HMMs (brief 26_0821-162), and how cmconvert's
+ *           conversion replaces the filter HMM stored in an older CM
  *           file (brief 26_0821-165).
  *
  *           Any filter HMM <cm> carries (and its E-value parameters)
