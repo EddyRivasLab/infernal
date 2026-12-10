@@ -25,7 +25,9 @@
 #  6. Searches: cmsearch and cmscan need the modes the search uses and
 #     name the first missing one; --nonull3 uses the null3-off set only
 #     if it has every mode the search needs, else falls back with a note;
-#     a CM with only the null3-off set works with --nonull3 alone.
+#     a CM with only the null3-off set works with --nonull3 alone;
+#     cmscan fails on a missing mode at model load, from the .i1f file,
+#     whatever the query.
 #
 # Usage:    ./itest29-evalue-source-modes.pl <builddir> <srcdir> <tmpfile prefix>
 # Example:  ./itest29-evalue-source-modes.pl ..         ..       tmpfoo
@@ -182,6 +184,13 @@ run("cmpress -F $scan > $out", "subtest 6: cmpress failed");
 push @tmpfiles, map { "$scan.$_" } ("i1m", "i1i", "i1f", "i1p", "i1hf", "i1hp");
 run("cmscan -Z 1 $scan $seqs > $out", "subtest 6: local cmscan with local-only E-values failed");
 fails("cmscan -Z 1 -g $scan $seqs", "subtest 6", "CM \\S+ has no glocal CYK E-value parameters \\(ECMGC line\\)");
+# ... and it fails before any query reaches the model's CM stages: the
+# .i1f file records each model's E-value modes (cmscan checks them at
+# model load), so a query with no hits fails too
+my $nohit = tmp("nohit.fa");
+write_lines($nohit, ">nohit\n" . ("ACGT" x 25) . "\n");
+fails("cmscan -Z 1 -g $scan $nohit", "subtest 6", "CM \\S+ has no glocal CYK E-value parameters \\(ECMGC line\\)");
+run("cmscan -Z 1 $scan $nohit > $out", "subtest 6: local cmscan of a no-hit query failed");
 run("cmstat -E 1 $part > $out", "subtest 6: cmstat of a partial set failed");
 if (! grep { /^\s+1\s+\S+\s+\S+\s+[-0-9.]+\s+[-0-9.]+\s+-\s+-\s+cm$/ } read_lines($out)) { die "FAIL: subtest 6: cmstat didn't print - for the missing modes\n"; }
 

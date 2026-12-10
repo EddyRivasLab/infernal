@@ -2904,6 +2904,7 @@ typedef struct {
   int           *cm_clenA;    /* consensus length of CMs */
   int           *cm_WA;       /* window length of CMs */
   int           *cm_nbpA;     /* number of basepairs in CMs */
+  int           *cm_expmaskA; /* E-value mode masks of CMs, see cm_p7_oprofile_ReadMSV() */
   float         *gfmuA;       /* glocal forward mu parameter for HMM */
   float         *gflambdaA;   /* glocal forward lambda parameter for HMM */
   int           *clan_idxA;   /* clan index for profile, or -1 for none */
@@ -3341,8 +3342,8 @@ extern int     cm_file_Read(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc,
 extern int     cm_file_PositionByKey(CM_FILE *cmfp, const char *key);
 extern int     cm_file_Position(CM_FILE *cmfp, const off_t offset);
 extern int     cm_p7_hmmfile_Read(CM_FILE *cmfp, ESL_ALPHABET *abc, off_t offset, P7_HMM **ret_hmm, off_t *opt_end_offset);
-extern int     cm_p7_oprofile_Write(FILE *ffp, FILE *pfp, off_t cm_offset, int cm_len, int cm_W, int cm_nbp, float gfmu, float gflambda, P7_OPROFILE *om);
-extern int     cm_p7_oprofile_ReadMSV(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *ret_cm_offset, int *ret_cm_clen, int *ret_cm_W, int *ret_cm_nbp, float *ret_gfmu, float *ret_gflambda, P7_OPROFILE **ret_om);
+extern int     cm_p7_oprofile_Write(FILE *ffp, FILE *pfp, off_t cm_offset, int cm_len, int cm_W, int cm_nbp, float gfmu, float gflambda, int cm_expmask, P7_OPROFILE *om);
+extern int     cm_p7_oprofile_ReadMSV(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *ret_cm_offset, int *ret_cm_clen, int *ret_cm_W, int *ret_cm_nbp, int *ret_cm_expmask, float *ret_gfmu, float *ret_gflambda, P7_OPROFILE **ret_om);
 extern int     cm_p7_oprofile_ReadBlockMSV(CM_FILE *cmfp, int64_t cm_idx, ESL_ALPHABET **byp_abc, CM_P7_OM_BLOCK *hmmBlock);
 extern int     cm_p7_oprofile_Position(CM_FILE *cmfp, off_t offset);
 extern int     cm_p7_oprofile_PositionZeroBP(CM_FILE *cmfp, off_t offset);
@@ -3513,6 +3514,7 @@ extern ExpInfo_t **cm_pli_ExpInfoA    (const CM_PIPELINE *pli, const CM_t *cm);
 extern int        cm_pli_ExpModesNeeded (const CM_PIPELINE *pli);
 extern int        cm_pli_NoNull3SetUsable(const CM_PIPELINE *pli, const CM_t *cm);
 extern int        cm_pli_CheckExpModes  (CM_PIPELINE *pli, const CM_t *cm);
+extern int        cm_pli_CheckExpModeMasks(CM_PIPELINE *pli, const char *cmname, int cm_expmask);
 extern int   cm_pli_NewModel          (CM_PIPELINE *pli, int modmode, CM_t *cm, int cm_clen, int cm_W, int cm_nbp, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, int p7_max_length, int64_t cur_cm_idx, int cur_clan_idx, ESL_KEYHASH *glocal_kh);
 extern int   cm_pli_NewModelThresholds(CM_PIPELINE *pli, CM_t *cm);
 /* max length (incl. NUL) of the CM name kept for the --nonull3 fallback warning */

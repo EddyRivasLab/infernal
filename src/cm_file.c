@@ -67,6 +67,7 @@ static uint32_t  v1d_magic  = 0xe3edb0b5;
 #define CM_FILE_1A_MSG         "INFERNAL1/a (Infernal 1.1) model file: convert it with cmconvert first."
 #define CM_FILE_1A_PRESSED_MSG "INFERNAL1/a (Infernal 1.1) pressed file: convert the model file with cmconvert, then rerun cmpress."
 static uint32_t  v1a_fmagic = 0xb1e1e6f3; /* 1/a binary MSV/SSV file: "1afs" = 0x 31 61 66 73  + 0x80808080 */
+static uint32_t  v1e_fmagic = 0xb1e5e6f3; /* 1/e binary MSV/SSV file: "1efs" + 0x80808080; adds each model's E-value mode masks (brief 26_0821-223) */
 /* Note: 's' at end of 1afs is arbitrary. It is consistent with H3's
  * trailing 's' iforSSE binary files, but in Infernal this is used
  * whether we're building for SSE or VMX (since this code is neither
@@ -1564,16 +1565,17 @@ cm_p7_hmmfile_Read(CM_FILE *cmfp, ESL_ALPHABET *abc, off_t offset, P7_HMM **ret_
  * Throws:    (no abnormal error conditions)
  */
 int
-cm_p7_oprofile_Write(FILE *ffp, FILE *pfp, off_t cm_offset, int cm_clen, int cm_W, int cm_nbp, float gfmu, float gflambda, P7_OPROFILE *om)
+cm_p7_oprofile_Write(FILE *ffp, FILE *pfp, off_t cm_offset, int cm_clen, int cm_W, int cm_nbp, float gfmu, float gflambda, int cm_expmask, P7_OPROFILE *om)
 {
   /* <ffp> is the part of the oprofile that MSVFilter() needs */
-  if (fwrite((char *) &(v1a_fmagic),     sizeof(uint32_t), 1,  ffp) != 1) return eslFAIL;
+  if (fwrite((char *) &(v1e_fmagic),     sizeof(uint32_t), 1,  ffp) != 1) return eslFAIL;
   if (fwrite((char *) &(cm_offset),      sizeof(off_t),    1,  ffp) != 1) return eslFAIL;
   if (fwrite((char *) &(cm_clen),        sizeof(int),      1,  ffp) != 1) return eslFAIL;
   if (fwrite((char *) &(cm_W),           sizeof(int),      1,  ffp) != 1) return eslFAIL;
   if (fwrite((char *) &(cm_nbp),         sizeof(int),      1,  ffp) != 1) return eslFAIL;
   if (fwrite((char *) &(gfmu),           sizeof(float),    1,  ffp) != 1) return eslFAIL;
   if (fwrite((char *) &(gflambda),       sizeof(float),    1,  ffp) != 1) return eslFAIL;
+  if (fwrite((char *) &(cm_expmask),     sizeof(int),      1,  ffp) != 1) return eslFAIL;
 
   /* <pfp> gets the rest of the oprofile, we don't need to write anything extra, so
    * p7_oprofile_Write handles it all */
@@ -1617,8 +1619,9 @@ cm_p7_oprofile_Position(CM_FILE *cmfp, off_t offset)
  * cm_p7_oprofile_ReadMSV(), which wraps it.
  */
 static int
-read_msv_entry(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *ret_cm_offset, int *ret_cm_clen, int *ret_cm_W, int *ret_cm_nbp, float *ret_gfmu, float *ret_gflambda, P7_OPROFILE **ret_om)
+read_msv_entry(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *ret_cm_offset, int *ret_cm_clen, int *ret_cm_W, int *ret_cm_nbp, int *ret_cm_expmask, float *ret_gfmu, float *ret_gflambda, P7_OPROFILE **ret_om)
 {
+  int   cm_expmask;                /* the CM's E-value mode masks, see cm_p7_oprofile_ReadMSV() */
   int status         = eslOK;      /* return status */
   uint32_t magic;                  /* magic number used to verify format */
   off_t cm_offset;                 /* offset of the corresponding CM  in cmfp->mfp */
@@ -1638,7 +1641,8 @@ read_msv_entry(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *re
 
   if (feof(cmfp->ffp))                                           { status = eslEOF; goto ERROR; } /* normal EOF: no more profiles */
   if (! fread( (char *) &magic, sizeof(uint32_t), 1, cmfp->ffp)) { status = eslEOF; goto ERROR; }
-  if (magic != v1a_fmagic)  ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "bad magic; not a CM database?");
+  if (magic == v1a_fmagic)  ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "pressed by an older version of Infernal; rerun cmpress -F");
+  if (magic != v1e_fmagic)  ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "bad magic; not a CM database?");
     
   if (! fread( (char *) &cm_offset,       sizeof(off_t),    1, cmfp->ffp)) ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "failed to read CM offset");
   if (! fread( (char *) &cm_clen,         sizeof(int),      1, cmfp->ffp)) ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "failed to read CM consensus length");
@@ -1646,6 +1650,7 @@ read_msv_entry(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *re
   if (! fread( (char *) &cm_nbp,          sizeof(int),      1, cmfp->ffp)) ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "failed to read CM number of bps");
   if (! fread( (char *) &gfmu,            sizeof(int),      1, cmfp->ffp)) ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "failed to read glocal fwd mu parameter");
   if (! fread( (char *) &gflambda,        sizeof(int),      1, cmfp->ffp)) ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "failed to read glocal fwd lambda parameter");
+  if (! fread( (char *) &cm_expmask,      sizeof(int),      1, cmfp->ffp)) ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "failed to read CM E-value mode masks");
   
   /* move HMM file position (cmfp->hfp->ffp) to where we are in CM file (cmfp->ffp) */
   if (fseeko(cmfp->hfp->ffp, ftello(cmfp->ffp), SEEK_SET) != 0)               ESL_XFAIL(eslEINCOMPAT, cmfp->msv_errbuf, "failed to set position for HMM file parser (MSV)");
@@ -1662,6 +1667,7 @@ read_msv_entry(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *re
   if(ret_cm_clen   != NULL) *ret_cm_clen    = cm_clen; 
   if(ret_cm_W      != NULL) *ret_cm_W       = cm_W; 
   if(ret_cm_nbp    != NULL) *ret_cm_nbp     = cm_nbp;
+  if(ret_cm_expmask!= NULL) *ret_cm_expmask = cm_expmask;
   if(ret_gfmu      != NULL) *ret_gfmu       = gfmu;
   if(ret_gflambda  != NULL) *ret_gflambda   = gflambda;
   if(ret_om        != NULL) *ret_om         = om;         
@@ -1683,7 +1689,13 @@ read_msv_entry(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *re
  *            MSV filter information, and return a pointer to them
  *            in <*ret_om>. Return pointers to additional information
  *            on the model in <*ret_cm_offset>, <*ret_cm_clen> and
- *            <*ret_cm_W>.
+ *            <*ret_cm_W>, and its E-value mode masks in
+ *            <*ret_cm_expmask>: bits 0..EXP_NMODES-1 are
+ *            cm_ExpModeMask(cm, CM_EVSET_NULL3), the next EXP_NMODES
+ *            bits cm_ExpModeMask(cm, CM_EVSET_NONULL3), so that
+ *            cmscan can check, without reading the CM, that a model
+ *            has the E-value parameters a search needs (brief
+ *            26_0821-223).
  *            
  *            Our alphabet may get set by the first HMM we read.  If
  *            <*byp_abc> is <NULL> at start, create a new alphabet and
@@ -1748,11 +1760,11 @@ read_msv_entry(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *re
  * Throws:    <eslEMEM> on allocation error.
  */
 int
-cm_p7_oprofile_ReadMSV(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *ret_cm_offset, int *ret_cm_clen, int *ret_cm_W, int *ret_cm_nbp, float *ret_gfmu, float *ret_gflambda, P7_OPROFILE **ret_om)
+cm_p7_oprofile_ReadMSV(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, off_t *ret_cm_offset, int *ret_cm_clen, int *ret_cm_W, int *ret_cm_nbp, int *ret_cm_expmask, float *ret_gfmu, float *ret_gflambda, P7_OPROFILE **ret_om)
 {
   int          status;
   off_t        cm_offset, z_cm_offset;
-  int          cm_clen, cm_W, cm_nbp;
+  int          cm_clen, cm_W, cm_nbp, cm_expmask;
   float        gfmu, gflambda;
   float        z_gfmu, z_gflambda;
   int          use_z;
@@ -1760,13 +1772,13 @@ cm_p7_oprofile_ReadMSV(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, o
   P7_OPROFILE *zom  = NULL;
 
   if (cmfp->zcmfp == NULL) 
-    return read_msv_entry(cmfp, read_scores, byp_abc, ret_cm_offset, ret_cm_clen, ret_cm_W, ret_cm_nbp, ret_gfmu, ret_gflambda, ret_om);
+    return read_msv_entry(cmfp, read_scores, byp_abc, ret_cm_offset, ret_cm_clen, ret_cm_W, ret_cm_nbp, ret_cm_expmask, ret_gfmu, ret_gflambda, ret_om);
 
-  if ((status = read_msv_entry(cmfp, read_scores, byp_abc, &cm_offset, &cm_clen, &cm_W, &cm_nbp, &gfmu, &gflambda, &om)) != eslOK) goto ERROR;
+  if ((status = read_msv_entry(cmfp, read_scores, byp_abc, &cm_offset, &cm_clen, &cm_W, &cm_nbp, &cm_expmask, &gfmu, &gflambda, &om)) != eslOK) goto ERROR;
 
   /* read (or skip) the same model's entry in the .i1hf file */
   use_z = (read_scores && cm_nbp == 0) ? TRUE : FALSE;
-  status = read_msv_entry(cmfp->zcmfp, use_z, byp_abc, &z_cm_offset, NULL, NULL, NULL, &z_gfmu, &z_gflambda, &zom);
+  status = read_msv_entry(cmfp->zcmfp, use_z, byp_abc, &z_cm_offset, NULL, NULL, NULL, NULL, &z_gfmu, &z_gflambda, &zom);
   if      (status == eslEOF) ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "the .i1hf file has fewer models than the .i1f file; rerun cmpress");
   else if (status != eslOK)  ESL_XFAIL(status,     cmfp->msv_errbuf, "%s", cmfp->zcmfp->msv_errbuf);
   if (z_cm_offset != cm_offset) ESL_XFAIL(eslEFORMAT, cmfp->msv_errbuf, "the .i1f and .i1hf files are out of step for model %s; rerun cmpress", om->name);
@@ -1788,6 +1800,7 @@ cm_p7_oprofile_ReadMSV(CM_FILE *cmfp, int read_scores, ESL_ALPHABET **byp_abc, o
   if(ret_cm_clen   != NULL) *ret_cm_clen    = cm_clen; 
   if(ret_cm_W      != NULL) *ret_cm_W       = cm_W; 
   if(ret_cm_nbp    != NULL) *ret_cm_nbp     = cm_nbp;
+  if(ret_cm_expmask!= NULL) *ret_cm_expmask = cm_expmask;
   if(ret_gfmu      != NULL) *ret_gfmu       = gfmu;
   if(ret_gflambda  != NULL) *ret_gflambda   = gflambda;
   if(ret_om        != NULL) *ret_om         = om;         
@@ -1866,6 +1879,7 @@ cm_p7_oprofile_ReadBlockMSV(CM_FILE *cmfp, int64_t idx0, ESL_ALPHABET **byp_abc,
 				      &(hmmBlock->cm_clenA[i]), 
 				      &(hmmBlock->cm_WA[i]), 
 				      &(hmmBlock->cm_nbpA[i]), 
+				      &(hmmBlock->cm_expmaskA[i]), 
 				      &(hmmBlock->gfmuA[i]), 
 				      &(hmmBlock->gflambdaA[i]), 
 				      &(hmmBlock->list[i]));

@@ -1123,26 +1123,54 @@ cm_pli_NoNull3SetUsable(const CM_PIPELINE *pli, const CM_t *cm)
  *            in the set cm_pli_ExpInfoA() will use: under <--nonull3>
  *            the null3-OFF set if it has them all, else the default
  *            set. A CM may carry only some modes (brief 26_0821-223).
+ *            See cm_pli_CheckExpModeMasks().
  *
- * Returns:   <eslOK> if so. <eslEINCOMPAT> if not, with a message
- *            in <pli->errbuf> naming the first missing mode, or, for
- *            a CM with no E-value parameters at all, the message
- *            cmsearch has always given.
+ * Returns:   <eslOK> if so; <eslEINCOMPAT> if not, with a message in
+ *            <pli->errbuf>.
  */
 int
 cm_pli_CheckExpModes(CM_PIPELINE *pli, const CM_t *cm)
 {
+  return cm_pli_CheckExpModeMasks(pli, cm->name, cm_ExpModeMask(cm, CM_EVSET_NULL3) | (cm_ExpModeMask(cm, CM_EVSET_NONULL3) << EXP_NMODES));
+}
+
+/* Function:  cm_pli_CheckExpModeMasks()
+ * Incept:    EPN, Thu Dec 10 2026 (w/Claude)
+ *
+ * Purpose:   As cm_pli_CheckExpModes(), for CM <cmname> whose E-value
+ *            mode masks are <cm_expmask> (bits 0..EXP_NMODES-1: the
+ *            null3-on set; the next EXP_NMODES bits: the null3-off
+ *            set; as stored for each model in a pressed .i1f file,
+ *            see cm_p7_oprofile_ReadMSV()). cmscan calls it for each
+ *            model right after cm_pli_NewModel() in MSV mode, so a
+ *            model without the E-value parameters the search needs
+ *            fails the run before any hits are reported, whatever the
+ *            query, rather than when a query first reaches the
+ *            model's CM stages (brief 26_0821-223). Models searched
+ *            in HMM-only mode need none.
+ *
+ * Returns:   <eslOK> if the model has them; <eslEINCOMPAT> if not,
+ *            with a message in <pli->errbuf> naming the first missing
+ *            mode, or, for a model with no E-value parameters at all,
+ *            the message cmsearch has always given.
+ */
+int
+cm_pli_CheckExpModeMasks(CM_PIPELINE *pli, const char *cmname, int cm_expmask)
+{
   int need = cm_pli_ExpModesNeeded(pli);
-  int have = cm_ExpModeMask(cm, CM_EVSET_NULL3);
+  int have = cm_expmask & EXP_MODES_ALL;
+  int off  = (cm_expmask >> EXP_NMODES) & EXP_MODES_ALL;
   int m;
 
-  if (pli->do_null3 == FALSE && cm_pli_NoNull3SetUsable(pli, cm)) return eslOK;
-  if ((have & need) == need) return eslOK;
-  if (have == 0) ESL_FAIL(eslEINCOMPAT, pli->errbuf, "no E-value parameters were read for CM: %s.\nYou may need to run cmcalibrate.", cm->name);
+  if (pli->do_hmmonly_cur || pli->do_hmmonly_glocal_cur)  return eslOK;
+  if (pli->do_null3 == FALSE && (off & need) == need)     return eslOK;
+  if ((have & need) == need)                              return eslOK;
+  if (have == 0 && (pli->do_null3 || off == 0))
+    ESL_FAIL(eslEINCOMPAT, pli->errbuf, "no E-value parameters were read for CM: %s.\nYou may need to run cmcalibrate.", cmname);
   for (m = 0; m < EXP_NMODES; m++)
     if ((need & (1 << m)) && ! (have & (1 << m))) break;
   ESL_FAIL(eslEINCOMPAT, pli->errbuf, "CM %s has no %s E-value parameters (%s line).\nYou may need to run cmcalibrate.",
-           cm->name, cm_ExpModeName(m), cm_ExpModeTag(CM_EVSET_NULL3, m));
+           cmname, cm_ExpModeName(m), cm_ExpModeTag(CM_EVSET_NULL3, m));
 }
 
 /* Function:  cm_pli_NewModel()
