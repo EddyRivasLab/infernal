@@ -88,8 +88,11 @@ run("cmcalibrate $L --seed 7 --replace-cmcalibrate $c2 > $out", "subtest 2b: cmc
 if (! grep { /^EVSOURCE ECM cmcalibrate \S+ -L 0\.01 --seed 7 / } read_lines($c2)) { die "FAIL: subtest 2b: record not updated\n"; }
 
 my $fc = tmp("fc.cm");
-write_lines($fc, map { s/^EVSOURCE ECM .*$/EVSOURCE ECM fastcal test-predictor v0/r } read_lines($c2));
-refused("cmcalibrate $L $fc", $fc, "subtest 2c", "cmbuild's fast calibration \\(test-predictor v0\\)", "--replace-fastcal");
+write_lines($fc, map { s/^EVSOURCE ECM .*$/EVSOURCE ECM fastcal Infernal 1.2, default weighting/r } read_lines($c2));
+refused("cmcalibrate $L $fc", $fc, "subtest 2c", "cmbuild's fast calibration \\(Infernal 1\\.2, default weighting\\)", "--replace-fastcal");
+# the closing note on fast calibration comes with a fastcal or unknown-source refusal, not a cmcalibrate one
+if (refusal_text("cmcalibrate $L $fc")  !~ /typically within a few-fold of a full\ncmcalibrate run's\./) { die "FAIL: subtest 2c: no fast-calibration note for a fastcal CM\n"; }
+if (refusal_text("cmcalibrate $L $c2")  =~ /typically within a few-fold/)                             { die "FAIL: subtest 2c: fast-calibration note for a cmcalibrate CM\n"; }
 refused("cmcalibrate $L --replace-cmcalibrate $fc", $fc, "subtest 2c", "fast calibration", "--replace-fastcal");
 run("cmcalibrate $L --replace-fastcal $fc > $out", "subtest 2c: cmcalibrate --replace-fastcal of a fastcal CM failed");
 
@@ -217,10 +220,11 @@ sub fails {
     if ($msg !~ /$re/)    { die "FAIL: $subtest: '$cmd' failed without the expected message /$re/:\n$msg"; }
 }
 # cmcalibrate <cmd> must be refused by the guard, naming <what> and the option(s) <opts>, leaving <cmfile> as it was
+sub refusal_text { my ($cmd) = @_; `$builddir/src/$cmd > /dev/null 2> $tmppfx.err`; my $m = slurp("$tmppfx.err"); unlink "$tmppfx.err"; return $m; }
 sub refused {
     my ($cmd, $cmfile, $subtest, $what, $opts) = @_;
     my $before = slurp($cmfile);
-    fails($cmd, $subtest, "cmcalibrate would replace existing E-value parameters");
+    fails($cmd, $subtest, "^\\nError: cmcalibrate would replace existing E-value parameters( for searches with null3 off)?; this requires an additional option\\.\\n");
     `$builddir/src/$cmd > /dev/null 2> $tmppfx.err`;
     my $msg = slurp("$tmppfx.err"); unlink "$tmppfx.err";
     if ($msg !~ /$what/)          { die "FAIL: $subtest: '$cmd' refusal doesn't say /$what/:\n$msg"; }

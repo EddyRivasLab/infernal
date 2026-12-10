@@ -2829,6 +2829,7 @@ check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
   int           ok_fc = esl_opt_GetBoolean(go, "--replace-fastcal");
   int           ok_cc = esl_opt_GetBoolean(go, "--replace-cmcalibrate");
   int           nrefused = 0;
+  int           saw_fastcal = FALSE; /* TRUE if a refused CM's parameters are (or may be) fastcal's */
   const char   *details;
   int           src;
   int           status;
@@ -2838,15 +2839,18 @@ check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
   while ((status = cm_file_Read(cmfp, FALSE, &abc, &cm)) == eslOK) {
     src = cm_GetEvalueSource(cm, evset, &details);
     if      (src == CM_EVSRC_FASTCAL     && ! ok_fc) {
+      saw_fastcal = TRUE;
       esl_sprintf(&line, "  CM %s: E-value parameters from cmbuild's fast calibration%s%s%s.\n      Replace them with --replace-fastcal.\n",
                   cm->name, details[0] ? " (" : "", details, details[0] ? ")" : "");
     }
     else if (src == CM_EVSRC_CMCALIBRATE && ! ok_cc)
       esl_sprintf(&line, "  CM %s: E-value parameters from an earlier cmcalibrate run%s%s%s.\n      Replace them with --replace-cmcalibrate.\n",
                   cm->name, details[0] ? " (" : "", details, details[0] ? ")" : "");
-    else if (src == CM_EVSRC_UNKNOWN     && ! ok_fc && ! ok_cc)
+    else if (src == CM_EVSRC_UNKNOWN     && ! ok_fc && ! ok_cc) {
+      saw_fastcal = TRUE; /* nearly all such files were written by cmbuild */
       esl_sprintf(&line, "  CM %s: E-value parameters of unknown source (the file predates the record of their source).\n      Replace them with --replace-fastcal or --replace-cmcalibrate.\n",
                   cm->name);
+    }
     else if (src == CM_EVSRC_OTHER       && ! ok_fc && ! ok_cc)
       esl_sprintf(&line, "  CM %s: E-value parameters from %s.\n      Replace them with --replace-fastcal or --replace-cmcalibrate.\n",
                   cm->name, cm->evsrc[evset]);
@@ -2867,9 +2871,15 @@ check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
     esl_strcat(&msg, -1, line, -1);
     free(line);
   }
-  esl_sprintf(&line, "cmcalibrate would replace existing E-value parameters%s, and you didn't say to.\n%s",
+  /* wording reviewed by goal 3 and Eric (brief 26_0821-223) */
+  esl_sprintf(&line, "cmcalibrate would replace existing E-value parameters%s; this requires an additional option.\n%s%s",
               (evset == CM_EVSET_NONULL3) ? " for searches with null3 off" : "",
-              msg);
+              msg,
+              saw_fastcal ?
+              "E-value parameters from cmbuild's fast calibration are typically within a few-fold of a full\n"
+              "cmcalibrate run's. Running cmcalibrate is most worthwhile for glocal searches (-g) with models\n"
+              "longer than about 300 positions, for searches with --nonull3, and for models built with --eset,\n"
+              "--ere or --enone." : "");
   free(msg);
   *ret_msg = line;
   return eslFAIL;

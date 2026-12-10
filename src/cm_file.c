@@ -4562,7 +4562,7 @@ utest_binary_expinfo(CM_t *cm, int be_verbose)
     cm_ExpRemoveMode(cm, CM_EVSET_NULL3, EXP_CM_GC);
     cm_ExpRemoveMode(cm, CM_EVSET_NULL3, EXP_CM_GI);
     if (cm->flags & CMH_EXPTAIL_NONULL3_STATS) {
-      if (cm_SetEvalueSource(cm, CM_EVSET_NONULL3, CM_EVSRC_FASTCAL, "utest-predictor v0") != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
+      if (cm_SetEvalueSource(cm, CM_EVSET_NONULL3, CM_EVSRC_FASTCAL, "Infernal 1.2, modified weighting") != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
       cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_GC);
       cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_GI);
       cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_LI);
