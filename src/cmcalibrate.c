@@ -432,11 +432,18 @@ main(int argc, char **argv)
         
         if(cfg.nproc == 1) cm_Fail("MPI mode, but only 1 processor running... (did you execute mpirun?)");
 
-        /* the replace guard, as above; every process stops, the master says why */
-        if (check_replace_guard(go, cfg.cmfile, &guardmsg) != eslOK) {
-          if (cfg.my_rank == 0) { fprintf(stderr, "\nError: %s\n", guardmsg); fflush(stderr); }
-          MPI_Finalize();
-          exit(1);
+        /* the replace guard, as above: the master reads the file and tells
+         * the workers whether to stop; every process stops, the master
+         * says why */
+        {
+          int refused = 0;
+          if (cfg.my_rank == 0 && check_replace_guard(go, cfg.cmfile, &guardmsg) != eslOK) refused = 1;
+          MPI_Bcast(&refused, 1, MPI_INT, 0, MPI_COMM_WORLD);
+          if (refused) {
+            if (cfg.my_rank == 0) { fprintf(stderr, "\nError: %s\n", guardmsg); fflush(stderr); }
+            MPI_Finalize();
+            exit(1);
+          }
         }
         
         if (cfg.my_rank > 0)  status = mpi_worker(go, &cfg);
@@ -2822,7 +2829,6 @@ check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
   int           ok_fc = esl_opt_GetBoolean(go, "--replace-fastcal");
   int           ok_cc = esl_opt_GetBoolean(go, "--replace-cmcalibrate");
   int           nrefused = 0;
-  int           saw_fastcal = FALSE;
   const char   *details;
   int           src;
   int           status;
@@ -2832,7 +2838,6 @@ check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
   while ((status = cm_file_Read(cmfp, FALSE, &abc, &cm)) == eslOK) {
     src = cm_GetEvalueSource(cm, evset, &details);
     if      (src == CM_EVSRC_FASTCAL     && ! ok_fc) {
-      saw_fastcal = TRUE;
       esl_sprintf(&line, "  CM %s: E-value parameters from cmbuild's fast calibration%s%s%s.\n      Replace them with --replace-fastcal.\n",
                   cm->name, details[0] ? " (" : "", details, details[0] ? ")" : "");
     }
@@ -2862,10 +2867,9 @@ check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
     esl_strcat(&msg, -1, line, -1);
     free(line);
   }
-  esl_sprintf(&line, "cmcalibrate would replace existing E-value parameters%s, and you didn't say to.\n%s%s",
+  esl_sprintf(&line, "cmcalibrate would replace existing E-value parameters%s, and you didn't say to.\n%s",
               (evset == CM_EVSET_NONULL3) ? " for searches with null3 off" : "",
-              msg,
-              saw_fastcal ? "E-value parameters from cmbuild's fast calibration are usually close to cmcalibrate's;\nthe user guide says when running cmcalibrate is worthwhile." : "");
+              msg);
   free(msg);
   *ret_msg = line;
   return eslFAIL;
