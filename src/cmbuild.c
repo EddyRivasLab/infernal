@@ -1536,8 +1536,27 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * decision is cm_IsEntropyModified() of the CM as written, the
       * same one that chose its filter's E-value predictor in
       * build_and_calibrate_p7_filter(). */
+     ESL_STOPWATCH *w_fc = NULL;
      g_fastcal_ere_mode = g_lowre.emod ? 1 : 0;
+#ifdef HMMER_THREADS
+     g_fastcal_ncpus = ESL_MIN(esl_opt_GetInteger(go, "--cpu"), esl_threads_GetCPUCount());
+#endif
+     if (cfg->be_verbose) {
+       w_fc = esl_stopwatch_Create();
+       esl_stopwatch_Start(w_fc);
+       fprintf(cfg->ofp, "%-40s ... ", "Predicting E-value parameters");
+       fflush(cfg->ofp);
+     }
      if ((status = cm_FastCalibrate(cm)) != eslOK) ESL_FAIL(status, errbuf, "cm_FastCalibrate failed");
+     if (cfg->be_verbose) {
+       double sim_cpu, sim_wall;
+       fprintf(cfg->ofp, "done.  ");
+       esl_stopwatch_Stop(w_fc);
+       esl_stopwatch_Display(cfg->ofp, w_fc, "CPU time: ");
+       cm_FastCalibrate_LastSimSeconds(&sim_cpu, &sim_wall);
+       fprintf(cfg->ofp, "%-40s %.2f s CPU, %.2f s elapsed\n", "  filter HMM simulation", sim_cpu, sim_wall);
+       esl_stopwatch_Destroy(w_fc);
+     }
    }
    if ((status = cm_file_WriteASCII(cfg->cmoutfp, -1, cm)) != eslOK) ESL_FAIL(status, errbuf, "CM save failed");
 

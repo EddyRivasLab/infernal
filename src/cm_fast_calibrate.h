@@ -10,7 +10,11 @@
 /* cm_FastCalibrate()
  *   Predict lambda, mu_extrap, mu_orig and K for the 4 ECM modes and
  *   populate cm->expA[] in place; then derive cm->expA_nonull3[] with
- *   cm_FastCalibrate_Null3OffFromOn(cm, FALSE).
+ *   cm_FastCalibrate_Null3OffFromOn(), with the on-set source of the
+ *   predictor that was used (FASTCAL_ONSET_A3 or FASTCAL_ONSET_LEGACY).
+ *   Uses cm->mlp7 for the filter-HMM simulation features of structured
+ *   CMs with 40 <= clen <= 699 (default path); builds it from a
+ *   configured copy of <cm> if <cm> has none.
  *   Returns eslOK on success, eslFAIL on prediction failure.
  */
 extern int  cm_FastCalibrate(CM_t *cm);
@@ -93,6 +97,25 @@ extern int    g_localmu_fitlambda;   /* if 1, refit lambda in cm_LocalMu (defaul
  * cmbuild sets it per model from cm_IsEntropyModified() of the CM as written,
  * not from the command line (brief 26_0823-031). */
 extern int    g_fastcal_ere_mode;
+
+/* Number of threads cm_FastCalibrate() may use for its filter-HMM
+ * simulation (cmbuild --cpu; 0 or 1 = serial). The result does not
+ * depend on it. */
+extern int    g_fastcal_ncpus;
+
+/* cm_FastCalibrate_LastSimSeconds()
+ *   CPU and wall-clock seconds the most recent cm_FastCalibrate() call
+ *   spent on its filter-HMM simulation (0 if it ran none), for
+ *   cmbuild --verbose.
+ */
+extern void cm_FastCalibrate_LastSimSeconds(double *ret_cpu, double *ret_wall);
+
+/* cm_FastCalibrate_SimFeatures()
+ *   The composition-blend predictor's filter-HMM simulation features for
+ *   an HMM, at L = max(100, Lfac*M), local and/or glocal, states 0,1,2,4
+ *   (for tests against a reference simulator). Returns eslOK or an error.
+ */
+extern int  cm_FastCalibrate_SimFeatures(const P7_HMM *hmm, int Lfac, int do_local, int do_glocal, int ncpus, double *ret_l, double *ret_g);
 
 /* cm_FastCalibrateCleanup()
  *   Free model memory. Idempotent.
@@ -237,7 +260,30 @@ enum {
      * 26_0823-004 and installed in brief 26_0823-006. */
     FAST_CAL_FEAT_gc,                      /* 70 */
 
-    FAST_CAL_NFEAT = 71,                 /* sentinel; total feature count */
+    /* Filter-HMM simulation features of the composition-blend (A3)
+     * predictor (briefs 26_0823-036/26_0823-038/26_0823-041): location of
+     * the upper tail (Gumbel inverse CDF at 1 - 0.055) of the ML p7 HMM's
+     * Forward scores of N = 200 iid sequences at each of 4 compositions
+     * (cmcalibrate's genomic HMM states 0, 1, 2 and 4). Not computed by
+     * cm_FastCalibrate_ExtractFeatures() (NaN there); cm_FastCalibrate()
+     * fills the ones its predictor needs.
+     *   h_gfwd_<k>:    glocal, L = max(100, M)   (tiny/small)
+     *   h_lfwd_L2_<k>: local,  L = max(100, 2M)  (medlarge)
+     *   h_gfwd_L2_<k>: glocal, L = max(100, 2M)  (medlarge) */
+    FAST_CAL_FEAT_h_gfwd_0,                /* 71 */
+    FAST_CAL_FEAT_h_gfwd_1,
+    FAST_CAL_FEAT_h_gfwd_2,
+    FAST_CAL_FEAT_h_gfwd_4,
+    FAST_CAL_FEAT_h_lfwd_L2_0,             /* 75 */
+    FAST_CAL_FEAT_h_lfwd_L2_1,
+    FAST_CAL_FEAT_h_lfwd_L2_2,
+    FAST_CAL_FEAT_h_lfwd_L2_4,
+    FAST_CAL_FEAT_h_gfwd_L2_0,             /* 79 */
+    FAST_CAL_FEAT_h_gfwd_L2_1,
+    FAST_CAL_FEAT_h_gfwd_L2_2,
+    FAST_CAL_FEAT_h_gfwd_L2_4,             /* 82 */
+
+    FAST_CAL_NFEAT = 83,                 /* sentinel; total feature count */
     FAST_CAL_NFEAT_PHASE2 = 20          /* Phase 2 backward-compat alias */
 };
 
