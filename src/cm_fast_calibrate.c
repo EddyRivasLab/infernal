@@ -252,6 +252,9 @@ typedef struct {
   double  *mean;       /* feature_mean[nfeat]                                  */
   double  *std;        /* feature_std[nfeat]                                   */
   double  *coef;       /* coef_z[nfeat]                                        */
+  double  *cap;        /* NULL, or upper caps on feature values [nfeat] (+inf =
+                        * none), from an optional "feature_caps" object
+                        * {name: cap} (brief 26_0823-041)                      */
   double   intercept;  /* target_mean / intercept                              */
   double   loo_mse;    /* informational only                                   */
   FastCalYTransform y_transform; /* post-prediction transform                  */
@@ -368,6 +371,7 @@ ridge_free(FastCalRidge *r)
   if (r->mean) { free(r->mean); r->mean = NULL; }
   if (r->std)  { free(r->std);  r->std  = NULL; }
   if (r->coef) { free(r->coef); r->coef = NULL; }
+  if (r->cap)  { free(r->cap);  r->cap  = NULL; }
   r->nfeat   = 0;
   r->defined = 0;
 }
@@ -603,6 +607,28 @@ parse_ridge_from_obj(ESL_JSON *pi, ESL_BUFFER *bf, int obj_idx,
   else
     {
       r->fnames = NULL;
+    }
+
+  /* feature_caps (optional): {name: cap}; the ridge uses min(x, cap) for
+   * that feature, e.g. to hold a feature at its training maximum (brief
+   * 26_0823-038 Part B). A cap on a feature the ridge doesn't use is a
+   * model-data error. */
+  r->cap  = NULL;
+  val_idx = json_find_key(pi, bf, obj_idx, "feature_caps");
+  if (val_idx >= 0)
+    {
+      int c;
+      if (pi->tok[val_idx].type != eslJSON_OBJECT) return eslFAIL;
+      ESL_ALLOC(r->cap, sizeof(double) * ESL_MAX(1, nfeat));
+      for (i = 0; i < nfeat; i++) r->cap[i] = eslINFINITY;
+      for (c = pi->tok[val_idx].firstchild; c != -1; c = pi->tok[pi->tok[c].nextsib].nextsib)
+        {
+          int found = FALSE;
+          if (pi->tok[c].type != eslJSON_KEY) return eslFAIL;
+          for (i = 0; i < nfeat; i++)
+            if (key_matches(pi, c, bf, r->fnames[i])) { r->cap[i] = json_tok_to_double(pi, pi->tok[c].nextsib, bf); found = TRUE; break; }
+          if (! found) return eslFAIL;
+        }
     }
 
   return eslOK;
@@ -1631,8 +1657,11 @@ ridge_predict(const FastCalRidge *r, const double *feats_full)
     {
       int    idx  = cm_FastCalibrate_FeatureIndex(r->fnames[i]);
       double z;
+      double x;
       if (idx < 0) continue;  /* can't happen: load_models() rejects unknown feature names */
-      z    = (feats_full[idx] - r->mean[i]) / r->std[i];
+      x    = feats_full[idx];
+      if (r->cap != NULL && x > r->cap[i]) x = r->cap[i];
+      z    = (x - r->mean[i]) / r->std[i];
       sum += z * r->coef[i];
     }
   switch (r->y_transform)
