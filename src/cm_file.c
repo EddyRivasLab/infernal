@@ -760,11 +760,94 @@ parse_asc_exptag(int format, const char *tag, int *ret_mode)
   return -2;
 }
 
+/* evsrc_groups()
+ * Group the modes of <cm>'s E-value set <evset> that the CM carries and
+ * that have a source record, by record: modes with the same record
+ * form one group, one EVSOURCE line. Groups are in the order of their
+ * first mode in the order LC, GC, LI, GI. Fills <masks[g]> (bit
+ * (1 << exp_mode) per mode) and <recs[g]> (points into <cm>) for each
+ * group g; returns the number of groups, 0..EXP_NMODES
+ * (brief 26_0821-224).
+ */
+static int
+evsrc_groups(const CM_t *cm, int evset, int *masks, char **recs)
+{
+  static int order[EXP_NMODES] = { EXP_CM_LC, EXP_CM_GC, EXP_CM_LI, EXP_CM_GI };
+  int ng = 0;
+  int z, m, g;
+
+  for (z = 0; z < EXP_NMODES; z++) {
+    m = order[z];
+    if (! cm_ExpModeIsValid(cm, evset, m) || cm->evsrc[evset][m] == NULL) continue;
+    for (g = 0; g < ng; g++) if (strcmp(recs[g], cm->evsrc[evset][m]) == 0) break;
+    if (g == ng) { masks[ng] = 0; recs[ng] = cm->evsrc[evset][m]; ng++; }
+    masks[g] |= (1 << m);
+  }
+  return ng;
+}
+
+/* evsrc_modelist()
+ * Write mode mask <mask> as an EVSOURCE line's mode list, e.g. "LC,LI"
+ * (order LC, GC, LI, GI), into <buf>, which has room for 12 chars
+ * (brief 26_0821-224).
+ */
+static char *
+evsrc_modelist(int mask, char *buf)
+{
+  static int order[EXP_NMODES] = { EXP_CM_LC, EXP_CM_GC, EXP_CM_LI, EXP_CM_GI };
+  int z;
+
+  buf[0] = '\0';
+  for (z = 0; z < EXP_NMODES; z++) {
+    if (! (mask & (1 << order[z]))) continue;
+    if (buf[0] != '\0') strcat(buf, ",");
+    strcat(buf, cm_ExpModeCode(order[z]));
+  }
+  return buf;
+}
+
+/* evsrc_drop_absent()
+ * After reading a CM: a source record for a mode the CM doesn't carry
+ * describes nothing; free it (brief 26_0821-224).
+ */
+static void
+evsrc_drop_absent(CM_t *cm)
+{
+  int z, m;
+  for (z = 0; z < CM_EVSET_N; z++)
+    for (m = 0; m < EXP_NMODES; m++)
+      if (cm->evsrc[z][m] != NULL && ! cm_ExpModeIsValid(cm, z, m)) { free(cm->evsrc[z][m]); cm->evsrc[z][m] = NULL; }
+}
+
+/* parse_evsrc_modelist()
+ * Parse an EVSOURCE line's mode list, e.g. "LC,LI": return its mode
+ * mask (bit (1 << exp_mode) per mode), or -1 if it's empty, names an
+ * unknown mode, or names a mode twice (brief 26_0821-224).
+ */
+static int
+parse_evsrc_modelist(const char *s)
+{
+  int  mask = 0;
+  int  m;
+  int  n;
+
+  while (1) {
+    n = strcspn(s, ",");
+    for (m = 0; m < EXP_NMODES; m++)
+      if (n == 2 && strncmp(s, cm_ExpModeCode(m), 2) == 0) break;
+    if (m == EXP_NMODES || (mask & (1 << m))) return -1;
+    mask |= (1 << m);
+    if (s[n] == '\0') break;
+    s += n + 1;
+  }
+  return mask;
+}
+
 /* write_asc_expset()
  * Write set <evset>'s E-value lines for the modes <cm> carries, in the
  * order LC, GC, LI, GI; nothing if <cm> doesn't carry the set. In 1/e,
- * they're preceded by the set's EVSOURCE line, if it has a source record
- * (brief 26_0821-223). Throws <eslEINVAL> on a database size that can't
+ * they're preceded by the set's EVSOURCE lines, one per distinct source
+ * record (briefs 26_0821-223/26_0821-224). Throws <eslEINVAL> on a database size that can't
  * be written as a long (related to bug i31: cmcalibrate's maximum is
  * 160 Mb).
  */
@@ -773,10 +856,17 @@ write_asc_expset(FILE *fp, int format, CM_t *cm, int evset)
 {
   static int order[EXP_NMODES] = { EXP_CM_LC, EXP_CM_GC, EXP_CM_LI, EXP_CM_GI };
   ExpInfo_t **expA = cm_ExpSet(cm, evset);
-  int z, m;
+  int   masks[EXP_NMODES];
+  char *recs[EXP_NMODES];
+  char  modelist[16];
+  int   ng, g;
+  int   z, m;
 
   if (expA == NULL) return eslOK;
-  if (format >= CM_FILE_1e && cm->evsrc[evset] != NULL) fprintf(fp, "EVSOURCE %s %s\n", cm_EvsetTag(evset), cm->evsrc[evset]);
+  if (format >= CM_FILE_1e) {
+    ng = evsrc_groups(cm, evset, masks, recs);
+    for (g = 0; g < ng; g++) fprintf(fp, "EVSOURCE %s %s %s\n", cm_EvsetTag(evset), evsrc_modelist(masks[g], modelist), recs[g]);
+  }
   for (z = 0; z < EXP_NMODES; z++) {
     m = order[z];
     if (! expA[m]->is_valid) continue;
@@ -1181,13 +1271,23 @@ cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t
    * (briefs 26_0422-053/26_0422-069). */
   if (format >= CM_FILE_1e && (status = write_bin_expset(fp, format, cm, CM_EVSET_NONULL3)) != eslOK) return status;
 
-  /* E-value source records, one string per set (length 0: none); 1/e only
-   * (brief 26_0821-223). Written whether or not the CM carries the sets,
-   * so the reader always knows they're there; a record for a set the CM
-   * doesn't carry is written as none, as in ASCII. */
+  /* E-value source records; 1/e only (briefs 26_0821-223/26_0821-224).
+   * Per set, whether or not the CM carries it: an int count of records
+   * (0..EXP_NMODES), then for each an int mode mask and the record
+   * string, as the ASCII EVSOURCE lines group them. Records for modes
+   * the CM doesn't carry aren't written, as in ASCII. */
   if (format >= CM_FILE_1e) {
-    if (write_bin_string(fp, (cm->flags & CMH_EXPTAIL_STATS)         ? cm->evsrc[CM_EVSET_NULL3]   : NULL) != eslOK) return eslFAIL;
-    if (write_bin_string(fp, (cm->flags & CMH_EXPTAIL_NONULL3_STATS) ? cm->evsrc[CM_EVSET_NONULL3] : NULL) != eslOK) return eslFAIL;
+    int   masks[EXP_NMODES];
+    char *recs[EXP_NMODES];
+    int   ng, g, z;
+    for (z = 0; z < CM_EVSET_N; z++) {
+      ng = evsrc_groups(cm, z, masks, recs);
+      if (fwrite((char *) &ng, sizeof(int), 1, fp) != 1) return eslFAIL;
+      for (g = 0; g < ng; g++) {
+        if (fwrite((char *) &(masks[g]), sizeof(int), 1, fp) != 1) return eslFAIL;
+        if (write_bin_string(fp, recs[g]) != eslOK)                return eslFAIL;
+      }
+    }
   }
 
   /* p7 per-HMM-node band pads (1/e, flag-gated) */
@@ -2334,18 +2434,26 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
 	read_hp7_stats = TRUE;
       }
 
-      /* EVSOURCE <set> <program> [<details>]: where E-value set <set>
-       * (ECM or NONULL3) came from (brief 26_0821-223). An unknown <set>
+      /* EVSOURCE <set> <modes> <program> [<details>]: where the modes
+       * <modes> (e.g. LC,GC,LI,GI) of E-value set <set> (ECM_N3ON or
+       * ECM_N3OFF) came from (briefs 26_0821-223/26_0821-224). A set may
+       * have several lines with disjoint mode lists. An unknown <set>
        * word is skipped, for a later format's sets. */
       else if (cmfp->format >= CM_FILE_1e && strcmp(tag, "EVSOURCE") == 0) {
 	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL))   != eslOK)  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "No E-value set named on EVSOURCE line");
-	if      (strcmp(tok1, cm_EvsetTag(CM_EVSET_NULL3))   == 0) x = CM_EVSET_NULL3;
-	else if (strcmp(tok1, cm_EvsetTag(CM_EVSET_NONULL3)) == 0) x = CM_EVSET_NONULL3;
-	else    x = -1;
-	if (x != -1) {
-	  if (cm->evsrc[x] != NULL)                                                       ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Duplicate EVSOURCE line for %s", tok1);
-	  if ((status = esl_fileparser_GetRemainingLine(cmfp->efp, &tok2))      != eslOK)  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "No program named on EVSOURCE %s line", tok1);
-	  if (esl_strdup(tok2, -1, &(cm->evsrc[x]))                             != eslOK)  ESL_XFAIL(eslEMEM,    cmfp->errbuf, "strdup() failed to set EVSOURCE");
+	if      (strcmp(tok1, cm_EvsetTag(CM_EVSET_NULL3))   == 0) evset = CM_EVSET_NULL3;
+	else if (strcmp(tok1, cm_EvsetTag(CM_EVSET_NONULL3)) == 0) evset = CM_EVSET_NONULL3;
+	else    evset = -1;
+	if (evset != -1) {
+	  int evmask;
+	  if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok2, NULL))   != eslOK)  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "No modes listed on EVSOURCE %s line", tok1);
+	  if ((evmask = parse_evsrc_modelist(tok2)) <= 0)                                     ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Invalid mode list \"%s\" on EVSOURCE %s line (expected e.g. LC,GC,LI,GI)", tok2, tok1);
+	  if ((status = esl_fileparser_GetRemainingLine(cmfp->efp, &tok3))       != eslOK)  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "No program named on EVSOURCE %s line", tok1);
+	  for (x = 0; x < EXP_NMODES; x++) {
+	    if (! (evmask & (1 << x))) continue;
+	    if (cm->evsrc[evset][x] != NULL)                                                  ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "EVSOURCE %s lines overlap: more than one lists %s", tok1, cm_ExpModeCode(x));
+	    if (esl_strdup(tok3, -1, &(cm->evsrc[evset][x]))                    != eslOK)  ESL_XFAIL(eslEMEM,    cmfp->errbuf, "strdup() failed to set EVSOURCE");
+	  }
 	}
       }
 
@@ -2428,9 +2536,8 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
     cm->flags |= CMH_EXPTAIL_STATS;
   }
   if (statstracker[CM_EVSET_NONULL3] != 0) cm->flags |= CMH_EXPTAIL_NONULL3_STATS;
-  /* a source record for a set the CM doesn't carry describes nothing */
-  if (! (cm->flags & CMH_EXPTAIL_STATS)         && cm->evsrc[CM_EVSET_NULL3]   != NULL) { free(cm->evsrc[CM_EVSET_NULL3]);   cm->evsrc[CM_EVSET_NULL3]   = NULL; }
-  if (! (cm->flags & CMH_EXPTAIL_NONULL3_STATS) && cm->evsrc[CM_EVSET_NONULL3] != NULL) { free(cm->evsrc[CM_EVSET_NONULL3]); cm->evsrc[CM_EVSET_NONULL3] = NULL; }
+  /* a source record for a mode the CM doesn't carry describes nothing */
+  evsrc_drop_absent(cm);
 
   /* Allocate body of CM now that # states (M) and # nodes (nnodes) are known */
   CreateCMBody(cm, cm->nodes, cm->M, cm->clen, abc);
@@ -2987,10 +3094,26 @@ read_bin_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
   if (cmfp->format >= CM_FILE_1e && (cm->flags & CMH_EXPTAIL_NONULL3_STATS) &&
       (status = read_bin_expset(cmfp, cm, CM_EVSET_NONULL3)) != eslOK) goto ERROR;
 
-  /* E-value source records (1/e; brief 26_0821-223) */
+  /* E-value source records (1/e; briefs 26_0821-223/26_0821-224):
+   * per set, a count, then a mode mask and a string per record */
   if (cmfp->format >= CM_FILE_1e) {
-    if (read_bin_string(cmfp->f, &(cm->evsrc[CM_EVSET_NULL3]))   != eslOK) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read E-value source record");
-    if (read_bin_string(cmfp->f, &(cm->evsrc[CM_EVSET_NONULL3])) != eslOK) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read E-value source record");
+    int   evset, ng, g, evmask;
+    char *rec = NULL;
+    for (evset = 0; evset < CM_EVSET_N; evset++) {
+      if (! fread((char *) &ng, sizeof(int), 1, cmfp->f) || ng < 0 || ng > EXP_NMODES) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read E-value source records");
+      for (g = 0; g < ng; g++) {
+        if (! fread((char *) &evmask, sizeof(int), 1, cmfp->f) || evmask <= 0 || (evmask & ~EXP_MODES_ALL)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read E-value source record");
+        if (read_bin_string(cmfp->f, &rec) != eslOK || rec == NULL)                                         ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "failed to read E-value source record");
+        for (x = 0; x < EXP_NMODES; x++) {
+          if (! (evmask & (1 << x))) continue;
+          if (cm->evsrc[evset][x] != NULL) { free(rec); ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "overlapping E-value source records"); }
+          if (esl_strdup(rec, -1, &(cm->evsrc[evset][x])) != eslOK) { free(rec); ESL_XFAIL(eslEMEM, cmfp->errbuf, "allocation failure, E-value source record"); }
+        }
+        free(rec);
+        rec = NULL;
+      }
+    }
+    evsrc_drop_absent(cm);
   }
 
   /* p7 per-HMM-node band pads (1/e, flag-gated) */
@@ -4510,7 +4633,8 @@ binary_roundtrip(CM_t *cm, int wfmt, const char *tag, ESL_ALPHABET **ret_abc)
  * carries exactly the E-value modes <cm> carries in each set that
  * <wfmt> can store (the null3-off set only in 1/e), each marked valid
  * with the parameters written, and (1/e) the same E-value source
- * records (brief 26_0821-223). Returns the number of modes checked.
+ * record for each mode (briefs 26_0821-223/26_0821-224). Returns the
+ * number of modes checked.
  */
 static int
 check_expsets(CM_t *cm, CM_t *cm2, int wfmt, const char *tag)
@@ -4535,11 +4659,11 @@ check_expsets(CM_t *cm, CM_t *cm2, int wfmt, const char *tag)
         esl_fatal("%s: %s: %s changed in binary round trip", tag, cm->name, cm_ExpModeTag(evset, x));
       nmodes++;
     }
-    if (wfmt >= CM_FILE_1e && m1 != 0) {
-      const char *r1 = cm->evsrc[evset];
-      const char *r2 = cm2->evsrc[evset];
+    for (x = 0; x < EXP_NMODES; x++) {
+      const char *r1 = (wfmt >= CM_FILE_1e && (m1 & (1 << x))) ? cm->evsrc[evset][x] : NULL; /* 1/a has no records */
+      const char *r2 = cm2->evsrc[evset][x];
       if ((r1 == NULL) != (r2 == NULL) || (r1 != NULL && strcmp(r1, r2) != 0))
-        esl_fatal("%s: %s: EVSOURCE %s record \"%s\" read back as \"%s\"", tag, cm->name, cm_EvsetTag(evset), r1 ? r1 : "(none)", r2 ? r2 : "(none)");
+        esl_fatal("%s: %s: EVSOURCE %s %s record \"%s\" read back as \"%s\"", tag, cm->name, cm_EvsetTag(evset), cm_ExpModeCode(x), r1 ? r1 : "(none)", r2 ? r2 : "(none)");
     }
   }
   return nmodes;
@@ -4555,10 +4679,13 @@ check_expsets(CM_t *cm, CM_t *cm2, int wfmt, const char *tag)
  * from a 1/a file (cmconvert converts such a CM to 1/e before writing
  * it, unless --outfmt 1/a), else 1/e.
  *
- * In 1/e, a second round trip checks a partial set and E-value source
- * records: the null3-on set without its glocal modes, the null3-off set
- * (if any) with its local CYK mode only, and an EVSOURCE record for each
- * (brief 26_0821-223). This modifies <cm>.
+ * In 1/e, two more round trips check per-mode E-value source records
+ * and partial sets (briefs 26_0821-223/26_0821-224): first the full
+ * null3-on set with three sources (LC and LI from fastcal, GC from
+ * cmcalibrate, GI unrecorded); then that set without its glocal modes
+ * (their records go with them) and the null3-off set (if any) with its
+ * local CYK mode only, recorded as derived from the null3-on set. This
+ * modifies <cm>.
  */
 static void
 utest_binary_expinfo(CM_t *cm, int be_verbose)
@@ -4567,6 +4694,7 @@ utest_binary_expinfo(CM_t *cm, int be_verbose)
   CM_t  *cm2;
   ESL_ALPHABET *abc2 = NULL;
   int    n1, n2 = 0;
+  int    m;
 
   if (! (cm->flags & CMH_EXPTAIL_STATS) || cm->expA == NULL) esl_fatal("utest_binary_expinfo: CM %s is not calibrated", cm->name);
 
@@ -4576,25 +4704,39 @@ utest_binary_expinfo(CM_t *cm, int be_verbose)
   esl_alphabet_Destroy(abc2);
 
   if (wfmt >= CM_FILE_1e) {
-    if (cm_SetEvalueSource(cm, CM_EVSET_NULL3, CM_EVSRC_CMCALIBRATE, "utest -L 0.01 --seed 7") != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
+    if (cm_ExpModeMask(cm, CM_EVSET_NULL3) != EXP_MODES_ALL) esl_fatal("utest_binary_expinfo: CM %s does not have all four null3-on modes", cm->name);
+    for (m = 0; m < EXP_NMODES; m++) if (cm->evsrc[CM_EVSET_NULL3][m] != NULL) { free(cm->evsrc[CM_EVSET_NULL3][m]); cm->evsrc[CM_EVSET_NULL3][m] = NULL; }
+    if (cm_SetEvalueSource(cm, CM_EVSET_NULL3, (1 << EXP_CM_LC) | (1 << EXP_CM_LI), CM_EVSRC_FASTCAL,     "1.2 wgt-df cls-0bp")     != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
+    if (cm_SetEvalueSource(cm, CM_EVSET_NULL3, (1 << EXP_CM_GC),                    CM_EVSRC_CMCALIBRATE, "utest -L 0.01 --seed 7") != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
+    cm2 = binary_roundtrip(cm, wfmt, "utest_binary_expinfo (sources)", &abc2);
+    n2  = check_expsets(cm, cm2, wfmt, "utest_binary_expinfo (sources)");
+    if (cm_GetEvalueSource(cm2, CM_EVSET_NULL3, EXP_CM_LI, NULL) != CM_EVSRC_FASTCAL     ||
+        cm_GetEvalueSource(cm2, CM_EVSET_NULL3, EXP_CM_GC, NULL) != CM_EVSRC_CMCALIBRATE ||
+        cm_GetEvalueSource(cm2, CM_EVSET_NULL3, EXP_CM_GI, NULL) != CM_EVSRC_UNKNOWN)
+      esl_fatal("utest_binary_expinfo: %s: per-mode EVSOURCE read back wrong", cm->name);
+    FreeCM(cm2);
+    esl_alphabet_Destroy(abc2);
+
     cm_ExpRemoveMode(cm, CM_EVSET_NULL3, EXP_CM_GC);
     cm_ExpRemoveMode(cm, CM_EVSET_NULL3, EXP_CM_GI);
+    if (cm->evsrc[CM_EVSET_NULL3][EXP_CM_GC] != NULL) esl_fatal("utest_binary_expinfo: cm_ExpRemoveMode() kept the mode's EVSOURCE record");
     if (cm->flags & CMH_EXPTAIL_NONULL3_STATS) {
-      if (cm_SetEvalueSource(cm, CM_EVSET_NONULL3, CM_EVSRC_FASTCAL, "Infernal 1.2, modified weighting") != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
+      if (cm_SetEvalueSource(cm, CM_EVSET_NONULL3, EXP_MODES_ALL, CM_EVSRC_FASTCAL, "1.2 drv-ECM_N3ON") != eslOK) esl_fatal("utest_binary_expinfo: failed to set EVSOURCE");
       cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_GC);
       cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_GI);
       cm_ExpRemoveMode(cm, CM_EVSET_NONULL3, EXP_CM_LI);
     }
     cm2 = binary_roundtrip(cm, wfmt, "utest_binary_expinfo (partial)", &abc2);
-    n2  = check_expsets(cm, cm2, wfmt, "utest_binary_expinfo (partial)");
+    n2 += check_expsets(cm, cm2, wfmt, "utest_binary_expinfo (partial)");
     if (cm_ExpModeMask(cm2, CM_EVSET_NULL3) != ((1 << EXP_CM_LC) | (1 << EXP_CM_LI))) esl_fatal("utest_binary_expinfo: %s: partial null3-on set read back wrong", cm->name);
-    if (cm_GetEvalueSource(cm2, CM_EVSET_NULL3, NULL) != CM_EVSRC_CMCALIBRATE)          esl_fatal("utest_binary_expinfo: %s: EVSOURCE program read back wrong", cm->name);
+    if (cm_GetEvalueSource(cm2, CM_EVSET_NULL3, EXP_CM_LC, NULL) != CM_EVSRC_FASTCAL)   esl_fatal("utest_binary_expinfo: %s: EVSOURCE program read back wrong", cm->name);
+    if (cm_GetEvalueSource(cm2, CM_EVSET_NULL3, EXP_CM_GC, NULL) != CM_EVSRC_NONE)      esl_fatal("utest_binary_expinfo: %s: absent mode has a source", cm->name);
     FreeCM(cm2);
     esl_alphabet_Destroy(abc2);
   }
   if (be_verbose) printf("utest_binary_expinfo %-20s format %s: %d modes valid%s\n", cm->name,
                          (wfmt == CM_FILE_1a) ? "1/a" : "1/e", n1,
-                         (wfmt >= CM_FILE_1e) ? "; partial sets + EVSOURCE round trip ok" : "");
+                         (wfmt >= CM_FILE_1e) ? "; per-mode EVSOURCE + partial sets round trips ok" : "");
   (void) n2;
 }
 #endif /*CM_FILE_TESTDRIVE*/

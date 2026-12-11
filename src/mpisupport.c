@@ -265,8 +265,8 @@ cm_nonconfigured_MPIUnpack(ESL_ALPHABET **abc, char *errbuf, char *buf, int n, i
     }
   }
   /* the E-value source records (brief 26_0821-223) */
-  for(i = 0; i < CM_EVSET_N; i++) {
-    if ((status = esl_mpi_UnpackOpt(buf, n, pos, (void**)&(cm->evsrc[i]), NULL, MPI_CHAR, comm)) != eslOK) ESL_XEXCEPTION(eslESYS, "mpi unpack failed");
+  for(i = 0; i < CM_EVSET_N * EXP_NMODES; i++) {
+    if ((status = esl_mpi_UnpackOpt(buf, n, pos, (void**)&(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES]), NULL, MPI_CHAR, comm)) != eslOK) ESL_XEXCEPTION(eslESYS, "mpi unpack failed");
   }
 
   /* Finally unpack any additional p7 filter stats, and the p7 models themselves */
@@ -406,8 +406,8 @@ cm_nonconfigured_MPIPack(CM_t *cm, char *errbuf, char *buf, int n, int *pos, MPI
     }
   }
   /* the E-value source records (brief 26_0821-223) */
-  for(i = 0; i < CM_EVSET_N; i++) {
-    if ((status = esl_mpi_PackOpt(cm->evsrc[i], -1, MPI_CHAR, buf, n, pos, comm)) != eslOK) ESL_XEXCEPTION(eslESYS, "pack failed");
+  for(i = 0; i < CM_EVSET_N * EXP_NMODES; i++) {
+    if ((status = esl_mpi_PackOpt(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES], -1, MPI_CHAR, buf, n, pos, comm)) != eslOK) ESL_XEXCEPTION(eslESYS, "pack failed");
   }
   if ((cm->flags & CMH_FP7) && (cm->fp7 != NULL)) {
     if (MPI_Pack(&(cm->fp7_evparam[CM_p7_GFMU]),     1, MPI_FLOAT, buf, n, pos, comm)  != 0) ESL_XEXCEPTION(eslESYS, "pack failed");
@@ -525,8 +525,8 @@ cm_nonconfigured_MPIPackSize(CM_t *cm, MPI_Comm comm, int *ret_n)
     }
   }
   /* the E-value source records (brief 26_0821-223) */
-  for(i = 0; i < CM_EVSET_N; i++) {
-    if ((status = esl_mpi_PackOptSize(cm->evsrc[i], -1, MPI_CHAR, comm, &sz)) != eslOK) ESL_XEXCEPTION(eslESYS, "pack size failed");
+  for(i = 0; i < CM_EVSET_N * EXP_NMODES; i++) {
+    if ((status = esl_mpi_PackOptSize(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES], -1, MPI_CHAR, comm, &sz)) != eslOK) ESL_XEXCEPTION(eslESYS, "pack size failed");
     n += sz;
   }
 

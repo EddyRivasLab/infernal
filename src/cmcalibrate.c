@@ -502,7 +502,7 @@ main(int argc, char **argv)
         }
         cm->expA_nonull3 = cfg.expAA[cmi];
         cm->flags |= CMH_EXPTAIL_NONULL3_STATS;
-        if ((status = cm_SetEvalueSource(cm, CM_EVSET_NONULL3, CM_EVSRC_CMCALIBRATE, details)) != eslOK) cm_Fail("failed to record E-value source");
+        if ((status = cm_SetEvalueSource(cm, CM_EVSET_NONULL3, EXP_MODES_ALL, CM_EVSRC_CMCALIBRATE, details)) != eslOK) cm_Fail("failed to record E-value source");
       }
       else {
         /* default: fill the ON slot; preserve any existing OFF slot. */
@@ -512,7 +512,7 @@ main(int argc, char **argv)
         }
         cm->expA   = cfg.expAA[cmi];
         cm->flags |= CMH_EXPTAIL_STATS;
-        if ((status = cm_SetEvalueSource(cm, CM_EVSET_NULL3, CM_EVSRC_CMCALIBRATE, details)) != eslOK) cm_Fail("failed to record E-value source");
+        if ((status = cm_SetEvalueSource(cm, CM_EVSET_NULL3, EXP_MODES_ALL, CM_EVSRC_CMCALIBRATE, details)) != eslOK) cm_Fail("failed to record E-value source");
       }
 
       if(esl_opt_GetBoolean(go, "--merge")) { 
@@ -2832,12 +2832,14 @@ check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
   int           saw_fastcal = FALSE; /* TRUE if a refused CM's parameters are (or may be) fastcal's */
   const char   *details;
   int           src;
+  int           m;
   int           status;
 
   *ret_msg = NULL;
   if (cm_file_Open(cmfile, NULL, FALSE, &cmfp, errbuf) != eslOK) return eslOK;
   while ((status = cm_file_Read(cmfp, FALSE, &abc, &cm)) == eslOK) {
-    src = cm_GetEvalueSource(cm, evset, &details);
+    for (m = 0; m < EXP_NMODES; m++) if (cm_ExpModeIsValid(cm, evset, m)) break;
+    src = cm_GetEvalueSource(cm, evset, m, &details);
     if      (src == CM_EVSRC_FASTCAL     && ! ok_fc) {
       saw_fastcal = TRUE;
       esl_sprintf(&line, "  CM %s: E-value parameters from cmbuild's fast calibration%s%s%s.\n      Replace them with --replace-fastcal.\n",
@@ -2853,7 +2855,7 @@ check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
     }
     else if (src == CM_EVSRC_OTHER       && ! ok_fc && ! ok_cc)
       esl_sprintf(&line, "  CM %s: E-value parameters from %s.\n      Replace them with --replace-fastcal or --replace-cmcalibrate.\n",
-                  cm->name, cm->evsrc[evset]);
+                  cm->name, cm->evsrc[evset][m]);
     if (line != NULL) {
       if (++nrefused <= 10) esl_strcat(&msg, -1, line, -1);
       free(line);

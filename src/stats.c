@@ -585,7 +585,8 @@ cm_ExpModeMask(const CM_t *cm, int evset)
  *            unreliable). The writers then omit that mode's line,
  *            and cmsearch/cmscan refuse searches that need it. If
  *            it was the set's last mode, the set's flag is dropped
- *            (and with it the set's E-value source record).
+ *            (brief 26_0821-223). The mode's E-value source record
+ *            goes too (brief 26_0821-224).
  *            Removing a mode that isn't present is a no-op.
  *
  * Returns:   <eslOK> on success; <eslEINVAL> on a bad <evset>
@@ -601,10 +602,9 @@ cm_ExpRemoveMode(CM_t *cm, int evset, int exp_mode)
   if ((expA = cm_ExpSet(cm, evset)) == NULL)                      return eslOK;
 
   expA[exp_mode]->is_valid = FALSE;
-  if (cm_ExpModeMask(cm, evset) == 0) {
+  if (cm->evsrc[evset][exp_mode] != NULL) { free(cm->evsrc[evset][exp_mode]); cm->evsrc[evset][exp_mode] = NULL; }
+  if (cm_ExpModeMask(cm, evset) == 0)
     cm->flags &= (evset == CM_EVSET_NULL3) ? ~CMH_EXPTAIL_STATS : ~CMH_EXPTAIL_NONULL3_STATS;
-    if (cm->evsrc[evset] != NULL) { free(cm->evsrc[evset]); cm->evsrc[evset] = NULL; }
-  }
   return eslOK;
 }
 
@@ -646,87 +646,117 @@ cm_ExpModeTag(int evset, int exp_mode)
   return tags[evset][exp_mode];
 }
 
+/* Function:  cm_ExpModeCode()
+ * Incept:    EPN, Thu Dec 11 2026 (w/Claude)
+ *
+ * Purpose:   Return the two-letter code of E-value mode <exp_mode>,
+ *            as in the E-value lines' tags and the EVSOURCE lines'
+ *            mode lists: "LC", "GC", "LI" or "GI".
+ */
+char *
+cm_ExpModeCode(int exp_mode)
+{
+  switch (exp_mode) {
+  case EXP_CM_LC: return "LC";
+  case EXP_CM_GC: return "GC";
+  case EXP_CM_LI: return "LI";
+  case EXP_CM_GI: return "GI";
+  default:        return "?";
+  }
+}
+
 /* Function:  cm_EvsetTag()
  * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
  *
  * Purpose:   Return the word that names E-value set <evset> on an
- *            EVSOURCE line: "ECM" or "NONULL3", the prefix of the
- *            set's own lines' tags.
+ *            EVSOURCE line: "ECM_N3ON" or "ECM_N3OFF", the prefix
+ *            of the set's own lines' tags (brief 26_0821-224).
  */
 char *
 cm_EvsetTag(int evset)
 {
-  if (evset == CM_EVSET_NULL3)   return "ECM";
-  if (evset == CM_EVSET_NONULL3) return "NONULL3";
+  if (evset == CM_EVSET_NULL3)   return "ECM_N3ON";
+  if (evset == CM_EVSET_NONULL3) return "ECM_N3OFF";
   return "?";
 }
 
 /* Function:  cm_SetEvalueSource()
  * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
  *
- * Purpose:   Record where <cm>'s E-value parameter set <evset> came
- *            from: <evsrc> is <CM_EVSRC_CMCALIBRATE> or
- *            <CM_EVSRC_FASTCAL>, and <details> (may be NULL) a short
- *            free-text description of the settings, one line, e.g.
- *            "1.2 -L 1.6 --seed 181" for cmcalibrate or a predictor
- *            name and version for cmbuild's fast calibration. The
- *            writers save it as
- *               EVSOURCE <ECM|NONULL3> <cmcalibrate|fastcal> [<details>]
- *            in the CM file, and cmcalibrate's guard against
- *            replacing E-value parameters by accident reads it back
+ * Purpose:   Record where the modes <modemask> (bit (1 << exp_mode)
+ *            for each mode, EXP_MODES_ALL for all four) of <cm>'s
+ *            E-value parameter set <evset> came from: <evsrc> is
+ *            <CM_EVSRC_CMCALIBRATE> or <CM_EVSRC_FASTCAL>, and
+ *            <details> (may be NULL) a short description of the
+ *            settings, one line of space-separated words starting
+ *            with the Infernal version: e.g. "1.2 -L 1.6 --seed 181
+ *            ..." for cmcalibrate, "1.2 wgt-df cls-0bp" for cmbuild's
+ *            fast calibration. The writers save it as
+ *               EVSOURCE <ECM_N3ON|ECM_N3OFF> <modes> <cmcalibrate|fastcal> [<details>]
+ *            merging modes with the same record into one line, and
+ *            cmcalibrate's guard against replacing E-value
+ *            parameters by accident reads it back
  *            (cm_GetEvalueSource()). Call it whenever a program
- *            stores a set's parameters; a record replaces any earlier
- *            one for that set. The record is written only while the
- *            CM carries the set. (brief 26_0821-223)
+ *            stores parameters for some modes of a set; a record
+ *            replaces any earlier one for those modes. A mode's
+ *            record is written only while the CM carries the mode.
+ *            (briefs 26_0821-223/26_0821-224)
  *
- * Returns:   <eslOK> on success; <eslEINVAL> on a bad <evset> or
- *            <evsrc>, or <details> containing a newline;
- *            <eslEMEM> on allocation failure.
+ * Returns:   <eslOK> on success; <eslEINVAL> on a bad <evset>,
+ *            <modemask> or <evsrc>, or <details> containing a
+ *            newline; <eslEMEM> on allocation failure.
  */
 int
-cm_SetEvalueSource(CM_t *cm, int evset, int evsrc, const char *details)
+cm_SetEvalueSource(CM_t *cm, int evset, int modemask, int evsrc, const char *details)
 {
   char *prog;
   char *rec = NULL;
+  int   m;
   int   status;
 
   if (evset != CM_EVSET_NULL3 && evset != CM_EVSET_NONULL3) return eslEINVAL;
+  if (modemask == 0 || (modemask & ~EXP_MODES_ALL))          return eslEINVAL;
   if      (evsrc == CM_EVSRC_CMCALIBRATE) prog = "cmcalibrate";
   else if (evsrc == CM_EVSRC_FASTCAL)     prog = "fastcal";
   else return eslEINVAL;
   if (details != NULL && strpbrk(details, "\r\n") != NULL) return eslEINVAL;
 
-  if (details != NULL && details[0] != '\0') { if ((status = esl_sprintf(&rec, "%s %s", prog, details)) != eslOK) return status; }
-  else                                        { if ((status = esl_strdup(prog, -1, &rec))               != eslOK) return status; }
-  if (cm->evsrc[evset] != NULL) free(cm->evsrc[evset]);
-  cm->evsrc[evset] = rec;
+  for (m = 0; m < EXP_NMODES; m++) {
+    if (! (modemask & (1 << m))) continue;
+    if (details != NULL && details[0] != '\0') { if ((status = esl_sprintf(&rec, "%s %s", prog, details)) != eslOK) return status; }
+    else                                        { if ((status = esl_strdup(prog, -1, &rec))               != eslOK) return status; }
+    if (cm->evsrc[evset][m] != NULL) free(cm->evsrc[evset][m]);
+    cm->evsrc[evset][m] = rec;
+    rec = NULL;
+  }
   return eslOK;
 }
 
 /* Function:  cm_GetEvalueSource()
  * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
  *
- * Purpose:   Return where <cm>'s E-value parameter set <evset> came
- *            from: <CM_EVSRC_NONE> if <cm> doesn't carry the set;
- *            <CM_EVSRC_UNKNOWN> if it does with no EVSOURCE record
- *            (a file written by a 1.2 development build); else
- *            <CM_EVSRC_CMCALIBRATE>, <CM_EVSRC_FASTCAL>, or
- *            <CM_EVSRC_OTHER> for a program this version doesn't
- *            know. Never inferred from anything but the record.
- *            If <opt_details> is non-NULL, <*opt_details> points at
- *            the record's text after the program word ("" if none,
- *            or if there is no record). (brief 26_0821-223)
+ * Purpose:   Return where mode <exp_mode> of <cm>'s E-value parameter
+ *            set <evset> came from: <CM_EVSRC_NONE> if <cm> doesn't
+ *            carry that mode; <CM_EVSRC_UNKNOWN> if it does with no
+ *            EVSOURCE record for it (e.g. a file written by a 1.2
+ *            development build); else <CM_EVSRC_CMCALIBRATE>,
+ *            <CM_EVSRC_FASTCAL>, or <CM_EVSRC_OTHER> for a program
+ *            this version doesn't know. Never inferred from anything
+ *            but the record. If <opt_details> is non-NULL,
+ *            <*opt_details> points at the record's text after the
+ *            program word ("" if none, or if there is no record).
+ *            (briefs 26_0821-223/26_0821-224)
  */
 int
-cm_GetEvalueSource(const CM_t *cm, int evset, const char **opt_details)
+cm_GetEvalueSource(const CM_t *cm, int evset, int exp_mode, const char **opt_details)
 {
   const char *rec;
   size_t      n;
   int         evsrc;
 
   if (opt_details != NULL) *opt_details = "";
-  if (cm_ExpModeMask(cm, evset) == 0) return CM_EVSRC_NONE;
-  if ((rec = cm->evsrc[evset]) == NULL) return CM_EVSRC_UNKNOWN;
+  if (! cm_ExpModeIsValid(cm, evset, exp_mode))        return CM_EVSRC_NONE;
+  if ((rec = cm->evsrc[evset][exp_mode]) == NULL)      return CM_EVSRC_UNKNOWN;
 
   n = strcspn(rec, " \t");
   if      (n == strlen("cmcalibrate") && strncmp(rec, "cmcalibrate", n) == 0) evsrc = CM_EVSRC_CMCALIBRATE;
