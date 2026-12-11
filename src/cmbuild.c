@@ -301,12 +301,28 @@ static struct {
   int    emod;        /* cm_IsEntropyModified() of the CM as written: TRUE/FALSE; -1 if not yet decided */
 } g_lowre;
 
+/* For --eset, the eff seq # default entropy weighting would have given
+ * the CM most recently passed through set_effective_seqnumber(), and
+ * the ratio of --eset to it, for output_result()'s gate and per-model
+ * --eset warning (brief 26_0823-041); ratio < 0 if --eset is off. */
+static struct {
+  double default_effn;
+  double ratio;
+} g_eset;
+
+/* --eset/default eff seq # ratios fastcal's E-values were measured at
+ * (brief 26_0823-033: 0.10x to 59.5x); outside them cmbuild writes none */
+#define ESET_RATIO_MIN  0.10
+#define ESET_RATIO_MAX 59.5
+
 /* Why output_result() wrote no E-value statistics for an entropy-
  * modified CM, for output_no_evalue_note() (brief 26_0823-031) */
 enum noev_reason_e {
   NOEV_NONE            = 0,  /* E-value statistics written (or skipped for --pbegin etc.) */
   NOEV_ERE_UNREACHABLE = 1,  /* --eforce at an unreachable --ere target */
-  NOEV_NO_ERE_CELLS    = 2   /* entropy-modified, and the ere predictor has no cells for this model */
+  NOEV_NO_ERE_CELLS    = 2,  /* entropy-modified, and the ere predictor has no cells for this model */
+  NOEV_EMAXSEQ_MAX     = 3,  /* --ere target missed at an --emaxseq >= EFORCE_MAX_NEFF (brief 26_0823-041) */
+  NOEV_ESET_RANGE      = 4   /* --eset outside the measured ratio range to the default eff seq # (brief 26_0823-041) */
 };
 
 static char usage[]  = "[-options] <cmfile_out> <msafile>";
@@ -321,6 +337,7 @@ static int    output_result(const ESL_GETOPTS *go, const struct cfg_s *cfg, char
 static int    output_ere_outcome(const ESL_GETOPTS *go, const struct cfg_s *cfg, ESL_MSA *msa, CM_t *cm);
 static int    output_lowre_note(const struct cfg_s *cfg, CM_t *cm);
 static int    output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason);
+static int    output_eset_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm);
 static int    check_and_clean_msa(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa, char **ret_pknot_ss);
 static int    set_relative_weights(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
 static int    check_fragments(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
@@ -860,12 +877,16 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
     else if (esl_opt_IsUsed(go, "--prior"))    { fprintf(ofp, "# --prior given: glocal Forward stats will be simulated (--Esim); this is slower.\n"); }
     else if (eset0)                            { fprintf(ofp, "# --eset 0 given: glocal Forward stats will be simulated (--Esim); this is slower.\n"); }
   }
-  /* --eset builds are entropy-modified, so fastcal predicts their CM
-   * E-value parameters with its ere predictor, which was not trained
-   * on them (brief 26_0823-031) */
+  /* --eset builds are entropy-modified: fastcal predicts their CM
+   * E-value parameters with predictors that were not trained on them
+   * (brief 26_0823-031). Each model also gets a line with its measured
+   * accuracy band (output_eset_note()). cmcalibrate's own accuracy, one
+   * run, 95% of models at 10 random hits/Mb: 1.6x-3.4x either way,
+   * including the reference's noise (brief 26_0823-033). */
   if (esl_opt_IsOn(go, "--eset")) {
-    fprintf(ofp, "# WARNING: E-value parameters that cmbuild predicts are less certain for --eset models;\n");
-    fprintf(ofp, "# for calibrated E-values, run 'cmcalibrate' on the CM file before searching.\n");
+    fprintf(ofp, "# WARNING: E-value parameters that cmbuild predicts are less accurate for --eset models,\n");
+    fprintf(ofp, "# more so the further --eset is from the model's default effective sequence number.\n");
+    fprintf(ofp, "# For more accurate E-values (typically within 2-3-fold), run 'cmcalibrate' on the CM file.\n");
   }
   if (esl_opt_IsUsed(go, "--Ereal"))       { fprintf(ofp, "# sample realistic, not iid seqs for HMM calibration: yes\n"); }
   if (esl_opt_IsUsed(go, "--Enull3"))      { fprintf(ofp, "# use null3 correction during HMM calibration:        yes\n"); }
@@ -1531,7 +1552,14 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * them get the default ridges, not the composition-blend predictor
       * (g_fastcal_lowered; brief 26_0823-041). */
      use_ere = (g_lowre.emod && g_lowre.relent >= g_lowre.target) ? TRUE : FALSE;
+     /* Two more builds fastcal can't predict (brief 26_0823-041): an
+      * --ere target missed at an --emaxseq as large as --eforce's maximum
+      * (the same model as an unreachable --eforce build), and an --eset
+      * outside the range of ratios to the default eff seq # that its
+      * E-values were measured at. */
      if (g_ere.outcome == ERE_UNREACHABLE) no_evalue = NOEV_ERE_UNREACHABLE;
+     else if (g_ere.outcome == ERE_SHORT && esl_opt_IsOn(go, "--emaxseq") && esl_opt_GetReal(go, "--emaxseq") >= EFORCE_MAX_NEFF) no_evalue = NOEV_EMAXSEQ_MAX;
+     else if (g_eset.ratio >= 0. && (g_eset.ratio < ESET_RATIO_MIN || g_eset.ratio > ESET_RATIO_MAX)) no_evalue = NOEV_ESET_RANGE;
      else if (use_ere) {
        if ((status = cm_FastCalibrate_HasErePredictor(cm, &has_ere)) != eslOK) ESL_FAIL(status, errbuf, "failed to load the E-value prediction models");
        if (! has_ere) no_evalue = NOEV_NO_ERE_CELLS;
@@ -1576,6 +1604,9 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
    if ((status = output_ere_outcome(go, cfg, msa, cm)) != eslOK) return status;
    if ((status = output_lowre_note(cfg, cm))            != eslOK) return status;
    if ((status = output_no_evalue_note(go, cfg, cm, no_evalue)) != eslOK) return status;
+   if (! nondefault_construct && no_evalue == NOEV_NONE && g_lowre.emod) {
+     if ((status = output_eset_note(go, cfg, cm)) != eslOK) return status;
+   }
 
    if (avgpad >= 0.0) {
      fprintf(cfg->ofp, "%8d %-20s %8d %8.2f %6" PRId64 " %5d %4d %4d %5.3f %5.3f %6.1f %s\n",
@@ -2435,6 +2466,8 @@ set_effective_seqnumber(const ESL_GETOPTS *go, const struct cfg_s *cfg,
   g_ere.esim_forced = FALSE;
   g_lowre.esim_forced = FALSE; /* set by build_and_calibrate_p7_filter() (brief 26_0824-099) */
   g_lowre.emod        = -1;    /* set by build_and_calibrate_p7_filter() (brief 26_0823-031) */
+  g_eset.default_effn = 0.;
+  g_eset.ratio        = -1.;
 
   if(cfg->be_verbose) { 
     w = esl_stopwatch_Create();
@@ -2451,6 +2484,23 @@ set_effective_seqnumber(const ESL_GETOPTS *go, const struct cfg_s *cfg,
   else if(esl_opt_IsOn(go, "--eset")) 
     {
       neff = esl_opt_GetReal(go, "--eset");
+      /* the default solve, as the --eent branch below does it with
+       * default options, for the --eset ratio (brief 26_0823-041) */
+      {
+        double hmm_re, dtarget;
+        int    dclen = 0;
+        int    nd;
+        for(nd = 0; nd < cm->nodes; nd++) { 
+          if     (cm->ndtype[nd] == MATP_nd) dclen += 2;
+          else if(cm->ndtype[nd] == MATL_nd) dclen += 1;
+          else if(cm->ndtype[nd] == MATR_nd) dclen += 1;
+        }
+        dtarget = esl_opt_GetBoolean(go, "--v1p0") ? cm_DefaultTargetRelEntropy(dclen, 0, CM_ETARGET_RULE_V1P0) : set_target_relent(go, cm->abc, dclen);
+        status  = cm_EntropyWeight(cm, pri, dtarget, esl_opt_GetReal(go, "--eminseq"), (double) cm->nseq, FALSE, &hmm_re, &(g_eset.default_effn));
+        if      (status == eslEMEM) ESL_FAIL(status, errbuf, "memory allocation failed");
+        else if (status != eslOK)   ESL_FAIL(status, errbuf, "internal failure in entropy weighting algorithm");
+        g_eset.ratio = neff / g_eset.default_effn;
+      }
       if(cfg->be_verbose) fprintf(cfg->ofp, "done.  ");
       cm->eff_nseq = neff;
       cm_Rescale(cm, neff / (float) msa->nseq);
@@ -2973,6 +3023,20 @@ output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, 
     fprintf(cfg->ofp, "# Run 'cmcalibrate' on this CM before using cmsearch/cmscan\n");
     fprintf(cfg->ofp, "# (use 'cmcalibrate --nonull3' if you will search with --nonull3).\n");
   }
+  else if(reason == NOEV_EMAXSEQ_MAX) {
+    fprintf(cfg->ofp, "# WARNING: %s: NO E-value statistics were written: cmbuild can't predict them\n", cm->name);
+    fprintf(cfg->ofp, "# reliably for a model whose --ere target is not reached even at --emaxseq %g.\n", esl_opt_GetReal(go, "--emaxseq"));
+    fprintf(cfg->ofp, "# Run 'cmcalibrate' on this CM before using cmsearch/cmscan\n");
+    fprintf(cfg->ofp, "# (use 'cmcalibrate --nonull3' if you will search with --nonull3).\n");
+  }
+  else if(reason == NOEV_ESET_RANGE) {
+    fprintf(cfg->ofp, "# WARNING: %s: NO E-value statistics were written: cmbuild can't predict them\n", cm->name);
+    fprintf(cfg->ofp, "# reliably for --eset %g, %.*fx the model's default effective sequence number (%.2f);\n",
+            esl_opt_GetReal(go, "--eset"), (g_eset.ratio < 10. ? 2 : g_eset.ratio < 100. ? 1 : 0), g_eset.ratio, g_eset.default_effn);
+    fprintf(cfg->ofp, "# they were tested only from %.2fx to %.1fx.\n", ESET_RATIO_MIN, ESET_RATIO_MAX);
+    fprintf(cfg->ofp, "# Run 'cmcalibrate' on this CM before using cmsearch/cmscan\n");
+    fprintf(cfg->ofp, "# (use 'cmcalibrate --nonull3' if you will search with --nonull3).\n");
+  }
   else if(reason == NOEV_NO_ERE_CELLS) {
     /* name the weighting options that were used */
     for(i = 0; i < (int) (sizeof(eopts) / sizeof(eopts[0])); i++)
@@ -2989,6 +3053,82 @@ output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, 
   }
   else return eslOK;
 
+  fflush(cfg->ofp);
+  return eslOK;
+}
+
+/* Measured accuracy of fastcal's E-values for --eset builds, by band of
+ * the ratio of --eset to the model's default eff seq #: the signed 95%
+ * interval (2.5th and 97.5th percentiles over builds) of log10(predicted
+ * E-value / true E-value) at the score that truly occurs at 10 random
+ * hits per Mb, in local Inside (cmsearch's default) and glocal Inside
+ * (-g); < 0 = predicted E-values too low. 44 held-out Rfam families per
+ * band (brief 26_0823-033 section 6a). Raised bands are the ere
+ * predictor's; the lowered bands (< 1x) were re-scored with the default
+ * predictor lowered builds now get (brief 26_0823-041,
+ * brief041_run/out/r3final.txt).
+ */
+static const struct {
+  double rlo, rhi;           /* band: rlo <= ratio < rhi */
+  const char *label;
+  double li_lo, li_hi;       /* local Inside,  log10 */
+  double gi_lo, gi_hi;       /* glocal Inside, log10 */
+} eset_band[] = {
+  { ESET_RATIO_MIN, 0.5,            "0.1-0.5x", -1.1180, +0.4134, -0.1832, +2.2556 },
+  { 0.5,            1.0,            "0.5-1x",   -0.6747, +0.3304, -0.2006, +0.6513 },
+  { 1.0,            2.0,            "1-2x",     -0.9268, +0.6447, -0.9966, +1.6414 },
+  { 2.0,            5.0,            "2-5x",     -0.8572, +0.7956, -1.6250, +1.7940 },
+  { 5.0,            10.0,           "5-10x",    -0.8749, +0.6948, -2.3016, +2.4296 },
+  { 10.0,           ESET_RATIO_MAX, "10-60x",   -1.2509, +0.7625, -3.1546, +2.8074 },
+};
+
+/* fold_phrase(): "N-fold too low" / "N-fold too high" for a signed
+ * log10 E-value error <x>: N with one decimal below 10, else rounded to
+ * 2 significant digits. */
+static void
+fold_phrase(double x, char *buf, int n)
+{
+  double f = pow(10., fabs(x));
+  if (f < 10.) snprintf(buf, n, "%.1f-fold too %s", f, x < 0. ? "low" : "high");
+  else {
+    double p = pow(10., floor(log10(f)) - 1.);
+    snprintf(buf, n, "%.0f-fold too %s", floor(f / p + 0.5) * p, x < 0. ? "low" : "high");
+  }
+}
+
+/* output_eset_note()
+ * Incept:    EPN, Fri Dec 11 2026 (w/Claude)
+ *
+ * Purpose:   For an entropy-modified --eset build that got E-value
+ *            parameters, say in the per-model output, after the other
+ *            notes and before the tabular line, how far --eset is from
+ *            the model's default eff seq # and how accurate fastcal's
+ *            E-values were in that band (eset_band[]): the R3 warning
+ *            (briefs 26_0823-031/26_0823-033/26_0823-041).
+ *
+ * Returns:   eslOK.
+ */
+static int
+output_eset_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm)
+{
+  char li_lo[64], li_hi[64], gi_lo[64], gi_hi[64];
+  int  b;
+
+  if (g_eset.ratio < 0.) return eslOK;
+  for (b = 0; b < (int) (sizeof(eset_band) / sizeof(eset_band[0])); b++)
+    if (g_eset.ratio >= eset_band[b].rlo && g_eset.ratio < eset_band[b].rhi) break;
+  if (b == (int) (sizeof(eset_band) / sizeof(eset_band[0]))) {
+    if (g_eset.ratio == ESET_RATIO_MAX) b--;  /* the range is closed at its top */
+    else return eslOK;                        /* gated: no E-values written */
+  }
+  fold_phrase(eset_band[b].li_lo, li_lo, sizeof(li_lo));
+  fold_phrase(eset_band[b].li_hi, li_hi, sizeof(li_hi));
+  fold_phrase(eset_band[b].gi_lo, gi_lo, sizeof(gi_lo));
+  fold_phrase(eset_band[b].gi_hi, gi_hi, sizeof(gi_hi));
+  fprintf(cfg->ofp, "# WARNING: %s: --eset %g is %.2gx its default effective sequence number (%.2f);\n",
+          cm->name, esl_opt_GetReal(go, "--eset"), g_eset.ratio, g_eset.default_effn);
+  fprintf(cfg->ofp, "#   at %s, predicted E-values were %s to %s (95%% interval;\n", eset_band[b].label, li_lo, li_hi);
+  fprintf(cfg->ofp, "#   glocal mode -g: %s to %s).\n", gi_lo, gi_hi);
   fflush(cfg->ofp);
   return eslOK;
 }
