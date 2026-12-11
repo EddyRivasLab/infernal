@@ -78,7 +78,7 @@
    limitations below). Models built with `--ere`/`--enone` entropy
    weighting are calibrated correctly by a dedicated entropy-aware
    variant of the predictor. The glocal Forward E-value parameters of
-   their HMM-only search HMM (used by `cmsearch --hmmonly`) are
+   their HMM-only search HMM (used by `cmsearch --hmmonly -g`) are
    corrected the same way.
 
  * **CMs now store both a null3-on and a null3-off E-value parameter
@@ -126,11 +126,11 @@
      (consensus length greater than a few hundred). Run
      `cmcalibrate --nonull3` for accurate `--nonull3` E-values on such
      models.
-   - HMM-only (`--hmmonly`) E-values of models built with `--enone`
-     (or a high `--ere`) from alignments of many sequences are too
-     high (conservative), by a median of about 100-fold at P-values
-     near 1e-8, for models whose effective sequence number is 30 or
-     more times that of a default build.
+   - Glocal HMM-only (`--hmmonly -g`) E-values of models built with
+     `--enone` (or a high `--ere`) from deep alignments are too high
+     (conservative), by a median of about 100-fold at P-values near
+     1e-8, when the build's effective sequence number is about 30
+     times or more above a default build's.
    - Glocal-mode E-values for large and huge models (consensus length
      greater than ~1500) are less reliable than local-mode E-values for
      both the predictor and `cmcalibrate`, because the underlying score
