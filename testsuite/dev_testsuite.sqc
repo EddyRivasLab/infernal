@@ -52,6 +52,8 @@
 1 exercise  utest/p7_ibv      @src/p7_ibv_utest@
 1 exercise  utest/hmmband     @src/hmmband_utest@ !testsuite/tRNA.c.cm!
 1 exercise  utest/cp9_env      @src/cp9_env_utest@ !testsuite/tRNA.c.cm!
+1 exercise  utest/cm_file        @src/cm_file_utest@ !testsuite/tmRNA-pknot.cm!
+1 exercise  utest/cm_file-1a     @src/cm_file_utest@ !testsuite/4.1p1.c.cm!
 1 exercise  utest/cp9_env-srp  @src/cp9_env_utest@ !testsuite/srp-euk.c.cm!
 1 exercise  utest/hmmband-srp @src/hmmband_utest@ !testsuite/srp-euk.c.cm!
 1 exercise  utest/hmmband-rnp @src/hmmband_utest@ -S 5 !testsuite/rnaseP-eubact.c.cm!
@@ -85,6 +87,7 @@
 1 exercise  itest/no-basepair-chasm !testsuite/itest24-no-basepair-chasm.pl! @@ !! %OUTFILES%
 1 exercise  itest/removed-formats   !testsuite/itest25-removed-formats.pl!   @@ !! %OUTFILES%
 1 exercise  itest/format1a-refused  !testsuite/itest26-format1a-refused.pl!  @@ !! %OUTFILES%
+1 exercise  itest/evalue-source-modes !testsuite/itest29-evalue-source-modes.pl! @@ !! %OUTFILES%
 1 exercise  itest/brute             @src/itest_brute@
 
 ################################################################
@@ -153,17 +156,9 @@
 1  prep       build/t.pad.serial      @src/cmbuild@ --wnone --p7pad --p7pad-N 50 --p7pad-cpu 0 -F %T.SERIAL.CM%     !testsuite/tRNA.sto!
 1  prep       build/t.pad.cpu1        @src/cmbuild@ --wnone --p7pad --p7pad-N 50 --p7pad-cpu 1 -F %T.CPU1.CM%       !testsuite/tRNA.sto!
 
-# F1/F2/F3 P-value cutoff options smoke tests (cmbuild computes them only
-# with --fil-pcut; cmsearch reads them only with --use-fil-pcut, and falls
-# back to the default thresholds when the CM has none). The two searched
-# CMs are calibrated first: cmbuild doesn't compute E-value parameters.
-1  prep       build/t.pcut.on         @src/cmbuild@ --wnone --fil-pcut --fil-pcut-N 50 -F %T.PCUT.CM%       !testsuite/tRNA.sto!
-1  prep       build/t.pcut.seed17     @src/cmbuild@ --wnone --fil-pcut --fil-pcut-N 50 --fil-pcut-seed 17 -F %T.PCUT17.CM% !testsuite/tRNA.sto!
-1  prep       build/t.pcut.no         @src/cmbuild@ --wnone --no-fil-pcut              -F %T.NOPCUT.CM%     !testsuite/tRNA.sto!
-1  prep       calib/t.pcut.on         @src/cmcalibrate@ -L 0.01 %T.PCUT.CM%
-1  prep       calib/t.pcut.no         @src/cmcalibrate@ -L 0.01 %T.NOPCUT.CM%
-2  exercise   search/t.pcut.use       @src/cmsearch@ --use-fil-pcut %T.PCUT.CM%   !testsuite/1k-tRNA.fa!
-2  exercise   search/t.pcut.absent    @src/cmsearch@ --use-fil-pcut %T.NOPCUT.CM% !testsuite/1k-tRNA.fa!
+# cmbuild's per-model filter P-value cutoff options were removed before 1.2
+1  fail       build/t.pcut.gone       @src/cmbuild@ --wnone --fil-pcut -F %T.PCUT.CM%       !testsuite/tRNA.sto!
+1  fail       search/t.pcut.gone      @src/cmsearch@ --use-fil-pcut !testsuite/tRNA.c.cm!   !testsuite/1k-tRNA.fa!
 
 # cmsearch exercises (CM must be calibrated)
 1  prep        copy/tC        cp !testsuite/tRNA.c.cm! %TRNA.C.CM%
@@ -223,8 +218,6 @@
 1  exercise    scan/help/1    @src/cmscan@ -h
 1  exercise    scan/help/2    @src/cmscan@ --devhelp
 1  exercise    scan/tC        @src/cmscan@ -Z 1000 %TRNA.C.CM% !testsuite/emitted-tRNA.fa!
-# --use-fil-pcut is cmsearch-only; cmscan refuses it
-1  fail        scan/t.pcut    @src/cmscan@ --use-fil-pcut -Z 1000 %TRNA.C.CM% !testsuite/emitted-tRNA.fa!
 1  prep        cleanup/tC     rm -f %TRNA.C.CM%.*
 1  exercise    scan/vC        @src/cmscan@ -Z 1000 %VAULT.C.CM% !testsuite/emitted-tRNA.fa!
 1  prep        cleanup/vC     rm -f %VAULT.C.CM%.*
@@ -740,18 +733,19 @@
 1  exercise    calibrate:t/fc/rdm   @src/cmcalibrate@ --forecast --random %TRNA.CM%
 1  exercise    calibrate:t/fc/gc    @src/cmcalibrate@ --forecast --gc !testsuite/emitted-tRNA.fa! %TRNA.CM%
 
-# actual calibrations
+# actual calibrations (after the first, each replaces the last one's
+# E-value parameters, so says so)
 1  exercise    calibrate:se/L       @src/cmcalibrate@ -L 0.1 %SE.CM%
-1  exercise    calibrate:se/cpu     @src/cmcalibrate@ -L 0.1 --cpu 0 %SE.CM%
-1  exercise    calibrate:se/gtail   @src/cmcalibrate@ -L 0.1 --gtailn 300 --hfile %TMP.FILE% %SE.CM%
-1  exercise    calibrate:se/ltail   @src/cmcalibrate@ -L 0.1 --ltailn 500 --sfile %TMP.FILE% %SE.CM%
-1  exercise    calibrate:se/tailp   @src/cmcalibrate@ -L 0.1 --tailp 0.03 --qqfile %TMP.FILE% --ffile %TMP.FFILE% --xfile %TMP.XFILE% %SE.CM%
+1  exercise    calibrate:se/cpu     @src/cmcalibrate@ -L 0.1 --cpu 0 --replace-cmcalibrate %SE.CM%
+1  exercise    calibrate:se/gtail   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --gtailn 300 --hfile %TMP.FILE% %SE.CM%
+1  exercise    calibrate:se/ltail   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --ltailn 500 --sfile %TMP.FILE% %SE.CM%
+1  exercise    calibrate:se/tailp   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --tailp 0.03 --qqfile %TMP.FILE% --ffile %TMP.FFILE% --xfile %TMP.XFILE% %SE.CM%
 1  exercise    calibrate:se/nn3     @src/cmcalibrate@ -L 0.1 --nonull3 %SE.CM%
-1  exercise    calibrate:se/rdm     @src/cmcalibrate@ -L 0.1 --random %SE.CM%
-1  exercise    calibrate:se/gc      @src/cmcalibrate@ -L 0.1 --gc !testsuite/emitted-tRNA.fa! %SE.CM%
+1  exercise    calibrate:se/rdm     @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --random %SE.CM%
+1  exercise    calibrate:se/gc      @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --gc !testsuite/emitted-tRNA.fa! %SE.CM%
 
 # split/part/merge options (--cbash is only one not tested in general testing above)
-1  exercise    calibrate:se/cbash   @src/cmcalibrate@ --proot se.tmp --cbash --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
+1  exercise    calibrate:se/cbash   @src/cmcalibrate@ --replace-cmcalibrate --proot se.tmp --cbash --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
 
 # repeat some exercises runs with a multi-cm file. 
 1  prep        calibrate:build/m    @src/cmbuild@ -F %SE.DBL.CM% !testsuite/se.dbl.sto!

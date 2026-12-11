@@ -11,6 +11,7 @@
 #include "config.h"	
 
 #include <assert.h>
+#include <ctype.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -111,6 +112,9 @@ static ESL_OPTIONS options[] = {
   { "--nonull3",    eslARG_NONE,      FALSE, NULL,            NULL,      NULL,         NULL,      NULL, "turn OFF the NULL3 post hoc additional null model",           6 },
   { "--random",     eslARG_NONE,       NULL, NULL,            NULL,      NULL,         NULL,      NULL, "use GC content of random null background model of CM",        6 },
   { "--gc",         eslARG_INFILE,     NULL, NULL,            NULL,      NULL,         NULL,      NULL, "use GC content distribution from file <f>",                   6 },
+  /* Replacing existing E-value parameters (brief 26_0821-223) */
+  { "--replace-fastcal",     eslARG_NONE, FALSE, NULL,      NULL,      NULL,         NULL,      NULL, "replace E-value parameters from cmbuild's fast calibration",  7 },
+  { "--replace-cmcalibrate", eslARG_NONE, FALSE, NULL,      NULL,      NULL,         NULL,      NULL, "replace E-value parameters from an earlier cmcalibrate run",  7 },
 #ifdef HMMER_THREADS 
   { "--cpu",        eslARG_INT, CMNCPU,  "INFERNAL_NCPU",   "n>=0",      NULL,         NULL,   CPUOPTS, "number of parallel CPU workers to use for multithreads",      6 },
 #endif
@@ -221,6 +225,8 @@ static int  process_search_workunit(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L,
 static int  forecast_time(const ESL_GETOPTS *go, struct cfg_s *cfg, char *errbuf, CM_t *cm, int ncpus, int relevant_ncpus, double *ret_psec, int *ret_ins_v_cyk);
 static void print_required_memory(CM_t *cm, int L, int N, int ncpus, int do_header, int do_nonbanded);
 static void print_required_memory_tail(int ncpus);
+static int  check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg);
+static int  calibration_details(const ESL_GETOPTS *go, const struct cfg_s *cfg, char **ret_s);
 static int  read_partition_scores_files_for_one_cm(const ESL_GETOPTS *go, struct cfg_s *cfg, char *errbuf, CM_t *cm, int cmi, float ***ret_pmerged_scAAA, int64_t **ret_pmerged_nhitsAA);
 
 int
@@ -244,6 +250,7 @@ main(int argc, char **argv)
 
   /* variables used if do_split to recreate options string */
   char *cmdopt = NULL; /* command line string */
+  char *guardmsg = NULL; /* check_replace_guard()'s message */
   int optlen = 0;      /* length of option string */
   int n      = 0;      /* token length */
 
@@ -299,6 +306,18 @@ main(int argc, char **argv)
   FLogsumInit();
   process_commandline(argc, argv, &go, &(cfg.cmfile));
   cfg.N = (int) (((esl_opt_GetReal(go, "-L") * 1000000.) / (float) cfg.L) + 0.5);
+
+  /* Refuse to replace existing E-value parameters unless the user said
+   * which kind may be replaced (brief 26_0821-223). Checked before any
+   * work, in every mode that leads to rewriting the CM file (--split
+   * and --part too, which pass the options on); not with --forecast or
+   * --memreq, which write nothing. With --mpi, below, once each process
+   * knows its rank. */
+  if (! esl_opt_IsUsed(go, "--forecast") && ! esl_opt_IsUsed(go, "--memreq")
+#ifdef HAVE_MPI
+      && ! esl_opt_GetBoolean(go, "--mpi")
+#endif
+      && check_replace_guard(go, cfg.cmfile, &guardmsg) != eslOK) cm_Fail("%s", guardmsg);
 
   /* If --part, open --pfile file */
   do_part = esl_opt_IsUsed(go, "--part") ? TRUE : FALSE;
@@ -413,6 +432,20 @@ main(int argc, char **argv)
         MPI_Comm_size(MPI_COMM_WORLD, &(cfg.nproc));
         
         if(cfg.nproc == 1) cm_Fail("MPI mode, but only 1 processor running... (did you execute mpirun?)");
+
+        /* the replace guard, as above: the master reads the file and tells
+         * the workers whether to stop; every process stops, the master
+         * says why */
+        {
+          int refused = 0;
+          if (cfg.my_rank == 0 && check_replace_guard(go, cfg.cmfile, &guardmsg) != eslOK) refused = 1;
+          MPI_Bcast(&refused, 1, MPI_INT, 0, MPI_COMM_WORLD);
+          if (refused) {
+            if (cfg.my_rank == 0) { fprintf(stderr, "\nError: %s\n", guardmsg); fflush(stderr); }
+            MPI_Finalize();
+            exit(1);
+          }
+        }
         
         if (cfg.my_rank > 0)  status = mpi_worker(go, &cfg);
         else 	  	      status = mpi_master(go, &cfg);
@@ -442,6 +475,9 @@ main(int argc, char **argv)
     CM_t *cm;
     FILE *outfp;
     sigset_t blocksigs;  /* list of signals to protect from */
+    char *details = NULL; /* this run's settings, for the CM file's EVSOURCE record (brief 26_0821-223) */
+
+    if (calibration_details(go, &cfg, &details) != eslOK) cm_Fail("out of memory");
 
     cm_file_Position(cfg.cmfp, (off_t) 0);
 
@@ -467,6 +503,7 @@ main(int argc, char **argv)
         }
         cm->expA_nonull3 = cfg.expAA[cmi];
         cm->flags |= CMH_EXPTAIL_NONULL3_STATS;
+        if ((status = cm_SetEvalueSource(cm, CM_EVSET_NONULL3, EXP_MODES_ALL, CM_EVSRC_CMCALIBRATE, details)) != eslOK) cm_Fail("failed to record E-value source");
       }
       else {
         /* default: fill the ON slot; preserve any existing OFF slot. */
@@ -476,6 +513,7 @@ main(int argc, char **argv)
         }
         cm->expA   = cfg.expAA[cmi];
         cm->flags |= CMH_EXPTAIL_STATS;
+        if ((status = cm_SetEvalueSource(cm, CM_EVSET_NULL3, EXP_MODES_ALL, CM_EVSRC_CMCALIBRATE, details)) != eslOK) cm_Fail("failed to record E-value source");
       }
 
       if(esl_opt_GetBoolean(go, "--merge")) { 
@@ -510,6 +548,7 @@ main(int argc, char **argv)
     if (sigprocmask(SIG_UNBLOCK, &blocksigs, NULL) != 0) cm_Fail("system error during rewrite of CM file.");
     free(cfg.tmpfile);
     cfg.tmpfile = NULL;
+    free(details);
     
     /* master specific cleaning */
     if (cfg.hfp || cfg.sfp || cfg.qfp || cfg.ffp || cfg.xfp || cfg.cfp) printf("#\n");
@@ -1663,6 +1702,7 @@ process_commandline(int argc, char **argv, ESL_GETOPTS **ret_go, char **ret_cmfi
       esl_printf("\nOptional output files:\n");                                       esl_opt_DisplayHelp(stdout, go, 4, 2, 100);
       esl_printf("\nOptions controlling split, partition and merge modes:\n");        esl_opt_DisplayHelp(stdout, go, 5, 2, 100);
       esl_printf("\nOther options:\n");                                               esl_opt_DisplayHelp(stdout, go, 6, 2, 100);
+      esl_printf("\nOptions for replacing existing E-value parameters:\n");          esl_opt_DisplayHelp(stdout, go, 7, 2, 100);
       exit(0);
     }
 
@@ -2754,3 +2794,272 @@ read_partition_scores_files_for_one_cm(const ESL_GETOPTS *go, struct cfg_s *cfg,
 
   return status;
 }
+
+
+/* describe_fastcal()
+ * Translate a fast calibration record's details (cm_SetEvalueSource()),
+ * "<version> [<token> ...]", into words for the replace guard's
+ * message, e.g. "1.2 wgt-df cls-0bp" -> "Infernal 1.2, default
+ * weighting, predictor for models without base pairs". Tokens this
+ * version doesn't know are kept as they are. Returns a newly
+ * allocated string, NULL on allocation failure (brief 26_0821-224).
+ */
+static char *
+describe_fastcal(const char *details)
+{
+  char       *out = NULL;
+  char       *tok = NULL;
+  const char *p   = details;
+  int         n;
+  int         first = TRUE;
+
+  while (*p != '\0') {
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '\0') break;
+    n = strcspn(p, " \t");
+    if ((tok = malloc(n + 1)) == NULL) goto ERROR;
+    memcpy(tok, p, n);
+    tok[n] = '\0';
+    p += n;
+    if (! first && esl_strcat(&out, -1, ", ", -1) != eslOK) goto ERROR;
+    if      (first && isdigit((unsigned char) tok[0]))  { if (esl_strcat(&out, -1, "Infernal ", -1) != eslOK || esl_strcat(&out, -1, tok, -1) != eslOK) goto ERROR; }
+    else if (strcmp(tok, "wgt-df")    == 0)             { if (esl_strcat(&out, -1, "default weighting", -1)                              != eslOK) goto ERROR; }
+    else if (strcmp(tok, "wgt-ere")   == 0)             { if (esl_strcat(&out, -1, "entropy-modified weighting", -1)                     != eslOK) goto ERROR; }
+    else if (strcmp(tok, "cls-0bp")   == 0)             { if (esl_strcat(&out, -1, "predictor for models without base pairs", -1)        != eslOK) goto ERROR; }
+    else if (strcmp(tok, "cls-short") == 0)             { if (esl_strcat(&out, -1, "predictor for short models", -1)                     != eslOK) goto ERROR; }
+    else if (strcmp(tok, "drv-ECM_N3ON")  == 0)         { if (esl_strcat(&out, -1, "derived from the null3-on parameters", -1)           != eslOK) goto ERROR; }
+    else if (strcmp(tok, "drv-ECM_N3OFF") == 0)         { if (esl_strcat(&out, -1, "derived from the null3-off parameters", -1)          != eslOK) goto ERROR; }
+    else                                                { if (esl_strcat(&out, -1, tok, -1)                                              != eslOK) goto ERROR; }
+    free(tok); tok = NULL;
+    first = FALSE;
+  }
+  if (out == NULL && esl_strdup("", -1, &out) != eslOK) goto ERROR;
+  return out;
+
+ ERROR:
+  if (tok != NULL) free(tok);
+  if (out != NULL) free(out);
+  return NULL;
+}
+
+/* describe_evsource()
+ * Describe where the E-value parameters of one or more modes of <cm>'s
+ * set <evset> came from, for the replace guard's message: source
+ * <src> (cm_GetEvalueSource()), record details <details>, and the
+ * record itself <rec> (NULL if none). Returns a newly allocated
+ * string such as "from cmbuild's fast calibration (Infernal 1.2,
+ * default weighting)", NULL on allocation failure (brief 26_0821-224).
+ */
+static char *
+describe_evsource(const CM_t *cm, int evset, int src, const char *details, const char *rec)
+{
+  char *s     = NULL;
+  char *words = NULL;
+  int   m;
+  int   any_rec = FALSE;
+
+  if (src == CM_EVSRC_FASTCAL) {
+    if ((words = describe_fastcal(details)) == NULL) return NULL;
+    esl_sprintf(&s, "from cmbuild's fast calibration%s%s%s", words[0] ? " (" : "", words, words[0] ? ")" : "");
+    free(words);
+  }
+  else if (src == CM_EVSRC_CMCALIBRATE) {
+    if (details[0] != '\0' && strpbrk(details, " \t") == NULL) /* the version alone: converted from an older version's file */
+      esl_sprintf(&s, "from cmcalibrate in Infernal %s (settings not recorded)", details);
+    else
+      esl_sprintf(&s, "from an earlier cmcalibrate run%s%s%s", details[0] ? " (" : "", details, details[0] ? ")" : "");
+  }
+  else if (src == CM_EVSRC_OTHER)
+    esl_sprintf(&s, "from %s", rec);
+  else {
+    for (m = 0; m < EXP_NMODES; m++) if (cm_ExpModeIsValid(cm, evset, m) && cm->evsrc[evset][m] != NULL) any_rec = TRUE;
+    esl_sprintf(&s, "of unknown source%s", any_rec ? "" : " (the file predates the record of their source)");
+  }
+  return s;
+}
+
+/* Function:  check_replace_guard()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   cmcalibrate never replaces existing E-value parameters
+ *            unless the user names what is replaced. Check every CM
+ *            in <cmfile> for E-value parameters in the modes of the
+ *            set this run writes (null3-off with --nonull3, else the
+ *            default set; today all four modes), mode by mode, by
+ *            where they came from (the EVSOURCE record for that
+ *            mode): from cmbuild's fast calibration: needs
+ *            --replace-fastcal; from cmcalibrate: needs
+ *            --replace-cmcalibrate; source unknown (no record, e.g. a
+ *            file written by a 1.2 development build) or from a
+ *            program this version doesn't know: either option. A mode
+ *            the CM doesn't carry is filled, which needs neither.
+ *            (briefs 26_0821-223/26_0821-224)
+ *
+ * Returns:   <eslOK> if the run may go ahead, including when the
+ *            file can't be read (the caller's own open reports
+ *            that). <eslFAIL> if not, with the error message, listing
+ *            each CM refused (up to 10), in <*ret_msg>, which the
+ *            caller frees.
+ */
+static int
+check_replace_guard(const ESL_GETOPTS *go, char *cmfile, char **ret_msg)
+{
+  static int    order[EXP_NMODES] = { EXP_CM_LC, EXP_CM_GC, EXP_CM_LI, EXP_CM_GI };
+  CM_FILE      *cmfp  = NULL;
+  ESL_ALPHABET *abc   = NULL;
+  CM_t         *cm    = NULL;
+  char         *msg   = NULL;
+  char         *line  = NULL;
+  char         *desc  = NULL;
+  char         *add   = NULL;
+  char          errbuf[eslERRBUFSIZE];
+  int           evset = esl_opt_GetBoolean(go, "--nonull3") ? CM_EVSET_NONULL3 : CM_EVSET_NULL3;
+  int           wmask = EXP_MODES_ALL; /* the modes this run writes */
+  int           ok_fc = esl_opt_GetBoolean(go, "--replace-fastcal");
+  int           ok_cc = esl_opt_GetBoolean(go, "--replace-cmcalibrate");
+  int           nrefused = 0;
+  int           saw_fastcal = FALSE; /* TRUE if a refused CM's parameters are (or may be) fastcal's */
+  const char   *details;
+  int           gsrc[EXP_NMODES];      /* per group of modes with the same record: its source */
+  const char   *grec[EXP_NMODES];      /* ... its record (NULL: none) */
+  const char   *gdet[EXP_NMODES];      /* ... its details */
+  int           gmask[EXP_NMODES];     /* ... its modes */
+  int           ng, g, z, m, k, nm;
+  int           src;
+  int           need_fc, need_cc, need_any;
+  int           status;
+
+  *ret_msg = NULL;
+  if (cm_file_Open(cmfile, NULL, FALSE, &cmfp, errbuf) != eslOK) return eslOK;
+  while ((status = cm_file_Read(cmfp, FALSE, &abc, &cm)) == eslOK) {
+    /* group the modes this run would replace by their record */
+    ng = 0;
+    need_fc = need_cc = need_any = FALSE;
+    for (z = 0; z < EXP_NMODES; z++) {
+      m = order[z];
+      if (! (wmask & (1 << m))) continue;
+      if ((src = cm_GetEvalueSource(cm, evset, m, &details)) == CM_EVSRC_NONE) continue; /* filling an absent mode */
+      if      (src == CM_EVSRC_FASTCAL     && ! ok_fc)             { need_fc  = TRUE; saw_fastcal = TRUE; }
+      else if (src == CM_EVSRC_CMCALIBRATE && ! ok_cc)               need_cc  = TRUE;
+      else if (src == CM_EVSRC_UNKNOWN     && ! ok_fc && ! ok_cc)  { need_any = TRUE; saw_fastcal = TRUE; } /* nearly all such files were written by cmbuild */
+      else if (src == CM_EVSRC_OTHER       && ! ok_fc && ! ok_cc)    need_any = TRUE;
+      for (g = 0; g < ng; g++)
+        if ((grec[g] == NULL && cm->evsrc[evset][m] == NULL) ||
+            (grec[g] != NULL && cm->evsrc[evset][m] != NULL && strcmp(grec[g], cm->evsrc[evset][m]) == 0)) break;
+      if (g == ng) { gsrc[ng] = src; grec[ng] = cm->evsrc[evset][m]; gdet[ng] = details; gmask[ng] = 0; ng++; }
+      gmask[g] |= (1 << m);
+    }
+
+    if (need_fc || need_cc || need_any) {
+      esl_sprintf(&line, "  CM %s: E-value parameters", cm->name);
+      for (g = 0; g < ng; g++) {
+        if ((desc = describe_evsource(cm, evset, gsrc[g], gdet[g], grec[g])) == NULL) cm_Fail("out of memory");
+        if (ng == 1) esl_sprintf(&add, " %s", desc);
+        else {
+          /* several sources: say which modes each describes */
+          esl_sprintf(&add, "%s for", (g == 0) ? "" : ";\n     ");
+          for (nm = 0, k = 0; k < EXP_NMODES; k++) if (gmask[g] & (1 << order[k])) nm++;
+          for (z = 0, k = 0; k < EXP_NMODES; k++) {
+            if (! (gmask[g] & (1 << order[k]))) continue;
+            esl_strcat(&add, -1, (z == 0) ? " " : (z == nm-1) ? " and " : ", ", -1);
+            esl_strcat(&add, -1, cm_ExpModeName(order[k]), -1);
+            z++;
+          }
+          esl_strcat(&add, -1, " ", -1);
+          esl_strcat(&add, -1, desc, -1);
+        }
+        esl_strcat(&line, -1, add, -1);
+        free(desc); desc = NULL;
+        free(add);  add  = NULL;
+      }
+      esl_sprintf(&add, ".\n      Replace them with %s.\n",
+                  (need_fc && need_cc) ? "--replace-fastcal and --replace-cmcalibrate" :
+                  need_fc              ? "--replace-fastcal" :
+                  need_cc              ? "--replace-cmcalibrate" :
+                                         "--replace-fastcal or --replace-cmcalibrate");
+      esl_strcat(&line, -1, add, -1);
+      free(add); add = NULL;
+      if (++nrefused <= 10) esl_strcat(&msg, -1, line, -1);
+      free(line);
+      line = NULL;
+    }
+    FreeCM(cm);
+    cm = NULL;
+  }
+  cm_file_Close(cmfp);
+  if (abc != NULL) esl_alphabet_Destroy(abc);
+  if (nrefused == 0) return eslOK;
+
+  if (nrefused > 10) {
+    esl_sprintf(&line, "  ... and %d more CMs.\n", nrefused - 10);
+    esl_strcat(&msg, -1, line, -1);
+    free(line);
+  }
+  /* wording reviewed by goal 3 and Eric (brief 26_0821-223) */
+  esl_sprintf(&line, "cmcalibrate would replace existing E-value parameters%s; this requires an additional option.\n%s%s",
+              (evset == CM_EVSET_NONULL3) ? " for searches with null3 off" : "",
+              msg,
+              saw_fastcal ?
+              "E-value parameters from cmbuild's fast calibration are typically within a few-fold of a full\n"
+              "cmcalibrate run's. Running cmcalibrate is most worthwhile for glocal searches (-g) with models\n"
+              "longer than about 300 positions, for searches with --nonull3, and for models built with --eset,\n"
+              "--ere or --enone." : "");
+  free(msg);
+  *ret_msg = line;
+  return eslFAIL;
+}
+
+/* Function:  calibration_details()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Describe this run's calibration settings for the CM
+ *            file's EVSOURCE record (cm_SetEvalueSource()), as
+ *            cmcalibrate options: the Infernal version, -L, the RNG
+ *            seed actually used (not with --merge, whose partitions
+ *            each had their own), the tail-fit settings, QDB, and
+ *            the null sequence model; e.g.
+ *            "1.2 -L 1.6 --seed 181 --gtailn 250 --ltailn 750 --beta 1e-15".
+ *            (brief 26_0821-223)
+ *
+ * Returns:   <eslOK>, with the newly allocated string in <*ret_s>;
+ *            <eslEMEM> on allocation failure.
+ */
+static int
+calibration_details(const ESL_GETOPTS *go, const struct cfg_s *cfg, char **ret_s)
+{
+  char *s   = NULL;
+  char *add = NULL;
+  int   status;
+
+  if ((status = esl_sprintf(&s, "%s -L %g", INFERNAL_VERSION, esl_opt_GetReal(go, "-L"))) != eslOK) goto ERROR;
+  if (esl_opt_GetBoolean(go, "--merge")) status = esl_sprintf(&add, " --merge --ptot %d", esl_opt_GetInteger(go, "--ptot"));
+  else                                   status = esl_sprintf(&add, " --seed %" PRIu32, esl_randomness_GetSeed(cfg->r));
+  if (status != eslOK || (status = esl_strcat(&s, -1, add, -1)) != eslOK) goto ERROR;
+  free(add); add = NULL;
+
+  if (esl_opt_IsOn(go, "--tailp")) status = esl_sprintf(&add, " --tailp %g", esl_opt_GetReal(go, "--tailp"));
+  else                             status = esl_sprintf(&add, " --gtailn %d --ltailn %d", esl_opt_GetInteger(go, "--gtailn"), esl_opt_GetInteger(go, "--ltailn"));
+  if (status != eslOK || (status = esl_strcat(&s, -1, add, -1)) != eslOK) goto ERROR;
+  free(add); add = NULL;
+
+  if (esl_opt_GetBoolean(go, "--nonbanded")) status = esl_sprintf(&add, " --nonbanded");
+  else                                       status = esl_sprintf(&add, " --beta %g", esl_opt_GetReal(go, "--beta"));
+  if (status != eslOK || (status = esl_strcat(&s, -1, add, -1)) != eslOK) goto ERROR;
+  free(add); add = NULL;
+
+  if (esl_opt_GetBoolean(go, "--random") && (status = esl_strcat(&s, -1, " --random", -1)) != eslOK) goto ERROR;
+  if (esl_opt_IsOn(go, "--gc")) {
+    if ((status = esl_sprintf(&add, " --gc %s", esl_opt_GetString(go, "--gc"))) != eslOK) goto ERROR;
+    if ((status = esl_strcat(&s, -1, add, -1)) != eslOK) goto ERROR;
+    free(add); add = NULL;
+  }
+  *ret_s = s;
+  return eslOK;
+
+ ERROR:
+  if (s   != NULL) free(s);
+  if (add != NULL) free(add);
+  *ret_s = NULL;
+  return status;
+}
+

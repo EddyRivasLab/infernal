@@ -1,38 +1,40 @@
 #! /usr/bin/perl
 
-# Test cmconvert --upgrade, which converts CMs in older formats (with
-# a stored filter HMM) to the current format, INFERNAL1/e, deriving and
+# Test cmconvert's conversion of CMs in older formats (with a stored
+# filter HMM) to the current format, INFERNAL1/e, deriving and
 # calibrating the filter and HMM-only HMMs as cmbuild does; and the
-# HP7/HP7A lines that record how the HMM-only HMM is derived.
+# HP7/HP7A lines that record how the HMM-only HMM is derived. Converting
+# is cmconvert's default (it was until brief 26_0821-223).
 #
-# 1. cmbuild -> cmconvert --outfmt 1/a -> cmconvert --upgrade gives the
+# 1. cmbuild -> cmconvert --outfmt 1/a -> cmconvert gives the
 #    file cmbuild wrote (apart from DATE and COM lines), for a default
 #    build, --p56, and non-default filter HMM calibration options,
-#    which --upgrade reads from the cmbuild COM line. For --noss (zero
-#    basepairs), cmbuild writes HP7 h3pri, but --upgrade gives HP7 ml,
+#    which conversion reads from the cmbuild COM line. For --noss (zero
+#    basepairs), cmbuild writes HP7 h3pri, but conversion gives HP7 ml,
 #    as for an old-format 0-bp file, which an older cmbuild built as an
 #    HMM; the CM's parameters are unchanged (brief 26_0821-182).
 #    A 0-bp INFERNAL1/a file built by Infernal 1.1 upgrades to HP7 ml.
-# 2. Without --upgrade, an old-format CM stays in an old format.
+# 2. With --outfmt 1/a, an old-format CM stays in an old format;
+#    --outfmt 1/e converts it, as the default does.
 # 3. A calibrated INFERNAL1/a file upgrades to INFERNAL1/e, keeping its
 #    CM parameters and cmcalibrate E-value parameters; cmsearch runs on
 #    it, default and --hmmonly; upgrading the result changes nothing.
 # 4. HP7 values written only by development versions (a2, a1) are
 #    rejected: formats that were never released aren't supported.
-# 5. A v1.0 file converts to INFERNAL1/e without --upgrade, as with it;
+# 5. A v1.0 file converts to INFERNAL1/e;
 #    --cp9ascm writes INFERNAL1/e (no stored filter HMM), with no
 #    cmcalibrate E-value parameters. (brief 26_0821-171)
 # 6. A CM built with cmbuild --prior <f> upgrades only with --prior <f>
 #    (HP7 h3pri, as cmbuild wrote it) or --noprior (HP7 ml); with
 #    neither, cmconvert fails with an error naming both, and writes
-#    nothing else to stderr. --prior and --noprior are incompatible. A
-#    v1.0 CM upgraded by default is told to add --upgrade.
+#    nothing else to stderr. --prior and --noprior are incompatible, and
+#    don't apply to --outfmt 1/a. A v1.0 CM is handled the same way.
 #    (brief 26_0821-179)
 #
 # Usage:    ./itest19-cmconvert-upgrade.pl <builddir> <srcdir> <tmpfile prefix>
 # Example:  ./itest19-cmconvert-upgrade.pl ..         ..       tmpfoo
 #
-# brief 26_0821-165
+# briefs 26_0821-165/26_0821-223
 
 BEGIN {
     $builddir = shift;
@@ -82,9 +84,9 @@ foreach my $b (@builds) {
     `$builddir/src/cmconvert --outfmt 1/a $direct > $old 2> /dev/null`;
     if ($? != 0) { die "FAIL: subtest 1: cmconvert --outfmt 1/a ($tag) failed\n"; }
     if (first_line($old) !~ /^INFERNAL1\/a/) { die "FAIL: subtest 1: --outfmt 1/a ($tag) didn't write INFERNAL1/a\n"; }
-    `$builddir/src/cmconvert --cpu 1 --upgrade $old > $up 2> /dev/null`;
-    if ($? != 0) { die "FAIL: subtest 1: cmconvert --upgrade ($tag) failed\n"; }
-    if (first_line($up) !~ /^INFERNAL1\/e/) { die "FAIL: subtest 1: --upgrade ($tag) didn't write INFERNAL1/e\n"; }
+    `$builddir/src/cmconvert --cpu 1 $old > $up 2> /dev/null`;
+    if ($? != 0) { die "FAIL: subtest 1: cmconvert ($tag) failed\n"; }
+    if (first_line($up) !~ /^INFERNAL1\/e/) { die "FAIL: subtest 1: ($tag) didn't write INFERNAL1/e\n"; }
     if ((header_value($direct, "HP7") // "") ne $direct_hp7) { die "FAIL: subtest 1: ($tag) cmbuild's HP7 is not $direct_hp7\n"; }
     if ($hp7 eq $direct_hp7) {
         if (stripped($direct) ne stripped($up)) { die "FAIL: subtest 1: upgraded CM ($tag) differs from cmbuild's\n"; }
@@ -97,32 +99,36 @@ foreach my $b (@builds) {
 
 # a 0-bp file built by Infernal 1.1
 my $up0bp = tmp("snR75.up.cm");
-`$builddir/src/cmconvert --cpu 1 --upgrade $old0bp > $up0bp 2> /dev/null`;
-if ($? != 0) { die "FAIL: subtest 1: cmconvert --upgrade of a 1.1 0-bp CM failed\n"; }
+`$builddir/src/cmconvert --cpu 1 $old0bp > $up0bp 2> /dev/null`;
+if ($? != 0) { die "FAIL: subtest 1: cmconvert of a 1.1 0-bp CM failed\n"; }
 if ((header_value($up0bp, "HP7") // "") ne "ml") { die "FAIL: subtest 1: 1.1 0-bp CM upgraded to HP7 other than ml\n"; }
 if (join("", state_lines($old0bp)) ne join("", state_lines($up0bp))) { die "FAIL: subtest 1: 1.1 0-bp CM parameters changed\n"; }
 
 # 2.
 my $plain = tmp("4.plain.cm");
-`$builddir/src/cmconvert $oldcm > $plain 2> /dev/null`;
-if ($? != 0) { die "FAIL: subtest 2: cmconvert failed\n"; }
-if (first_line($plain) =~ /^INFERNAL1\/e/) { die "FAIL: subtest 2: cmconvert without --upgrade wrote INFERNAL1/e\n"; }
+`$builddir/src/cmconvert --outfmt 1/a $oldcm > $plain 2> /dev/null`;
+if ($? != 0) { die "FAIL: subtest 2: cmconvert --outfmt 1/a failed\n"; }
+if (first_line($plain) =~ /^INFERNAL1\/e/) { die "FAIL: subtest 2: cmconvert --outfmt 1/a wrote INFERNAL1/e\n"; }
+my $exp1e = tmp("4.outfmt1e.cm");
+`$builddir/src/cmconvert --cpu 1 --outfmt 1/e $oldcm > $exp1e 2> /dev/null`;
+if ($? != 0) { die "FAIL: subtest 2: cmconvert --outfmt 1/e failed\n"; }
 
 # 3.
 my $up4  = tmp("4.up.cm");
 my $up4b = tmp("4.up2.cm");
-`$builddir/src/cmconvert --cpu 1 --upgrade $oldcm > $up4 2> /dev/null`;
-if ($? != 0) { die "FAIL: subtest 3: cmconvert --upgrade failed\n"; }
+`$builddir/src/cmconvert --cpu 1 $oldcm > $up4 2> /dev/null`;
+if ($? != 0) { die "FAIL: subtest 3: cmconvert failed\n"; }
+if (stripped($up4) ne stripped($exp1e)) { die "FAIL: subtest 2: --outfmt 1/e and the default convert differently\n"; }
 my @fmt = grep { /^INFERNAL1/ } read_lines($up4);
 if (scalar(@fmt) != 4 || grep { ! /^INFERNAL1\/e/ } @fmt) { die "FAIL: subtest 3: expected 4 INFERNAL1/e CMs\n"; }
-if (join("", grep { /^ECM/ } read_lines($oldcm)) ne join("", grep { /^ECM/ } read_lines($up4))) { die "FAIL: subtest 3: ECM lines changed\n"; }
+if (join("", ecm_values($oldcm)) ne join("", ecm_values($up4))) { die "FAIL: subtest 3: E-value lines changed\n"; }
 if (join("", state_lines($oldcm)) ne join("", state_lines($up4))) { die "FAIL: subtest 3: CM parameters changed\n"; }
 foreach my $opts ("", "--hmmonly") {
     `$builddir/src/cmsearch --cpu 0 $opts $up4 $seqs > /dev/null 2>&1`;
     if ($? != 0) { die "FAIL: subtest 3: cmsearch $opts on the upgraded CM failed\n"; }
 }
-`$builddir/src/cmconvert --upgrade $up4 > $up4b 2> /dev/null`;
-if ($? != 0) { die "FAIL: subtest 3: cmconvert --upgrade of a current-format CM failed\n"; }
+`$builddir/src/cmconvert $up4 > $up4b 2> /dev/null`;
+if ($? != 0) { die "FAIL: subtest 3: cmconvert of a current-format CM failed\n"; }
 if (stripped($up4) ne stripped($up4b)) { die "FAIL: subtest 3: upgrading a current-format CM changed it\n"; }
 
 # 4.
@@ -142,10 +148,10 @@ my $v1up   = tmp("v1p0.up.cm");
 my $cp9    = tmp("cp9.cm");
 `$builddir/src/cmconvert $v1p0cm > $v1 2> /dev/null`;
 if ($? != 0) { die "FAIL: subtest 5: cmconvert of a v1.0 file failed\n"; }
-`$builddir/src/cmconvert --upgrade $v1p0cm > $v1up 2> /dev/null`;
-if ($? != 0) { die "FAIL: subtest 5: cmconvert --upgrade of a v1.0 file failed\n"; }
+`$builddir/src/cmconvert --outfmt 1/e $v1p0cm > $v1up 2> /dev/null`;
+if ($? != 0) { die "FAIL: subtest 5: cmconvert --outfmt 1/e of a v1.0 file failed\n"; }
 if (grep { /^INFERNAL1/ && ! /^INFERNAL1\/e/ } read_lines($v1)) { die "FAIL: subtest 5: v1.0 file not converted to INFERNAL1/e\n"; }
-if (stripped($v1) ne stripped($v1up)) { die "FAIL: subtest 5: v1.0 conversion differs from --upgrade\n"; }
+if (stripped($v1) ne stripped($v1up)) { die "FAIL: subtest 5: v1.0 conversion differs from --outfmt 1/e's\n"; }
 `$builddir/src/cmconvert --cp9ascm $oldcm > $cp9 2> /dev/null`;
 if ($? != 0) { die "FAIL: subtest 5: cmconvert --cp9ascm failed\n"; }
 if (grep { /^INFERNAL1/ && ! /^INFERNAL1\/e/ } read_lines($cp9)) { die "FAIL: subtest 5: --cp9ascm didn't write INFERNAL1/e\n"; }
@@ -162,30 +168,32 @@ my $perr    = tmp("pri.err");
 if ($? != 0) { die "FAIL: subtest 6: cmbuild --prior failed\n"; }
 `$builddir/src/cmconvert --outfmt 1/a $pdirect > $pold 2> /dev/null`;
 if ($? != 0) { die "FAIL: subtest 6: cmconvert --outfmt 1/a failed\n"; }
-`$builddir/src/cmconvert --cpu 1 --upgrade $pold > $pout 2> $perr`;
-if ($? == 0) { die "FAIL: subtest 6: --upgrade of a --prior CM without --prior or --noprior didn't fail\n"; }
-if (-s $pout) { die "FAIL: subtest 6: failed --upgrade wrote output\n"; }
+`$builddir/src/cmconvert --cpu 1 $pold > $pout 2> $perr`;
+if ($? == 0) { die "FAIL: subtest 6: of a --prior CM without --prior or --noprior didn't fail\n"; }
+if (-s $pout) { die "FAIL: subtest 6: failed wrote output\n"; }
 check_prior_error($perr, "--prior <f>", "--noprior");
-`$builddir/src/cmconvert --cpu 1 --upgrade --prior $prifile $pold > $pout 2> $perr`;
-if ($? != 0) { die "FAIL: subtest 6: --upgrade --prior failed\n"; }
-if (-s $perr) { die "FAIL: subtest 6: --upgrade --prior wrote to stderr\n"; }
-if (stripped($pdirect) ne stripped($pout)) { die "FAIL: subtest 6: --upgrade --prior CM differs from cmbuild's\n"; }
-if ((header_value($pout, "HP7") // "") ne "h3pri") { die "FAIL: subtest 6: --upgrade --prior HP7 is not h3pri\n"; }
-`$builddir/src/cmconvert --cpu 1 --upgrade --noprior $pold > $pout 2> $perr`;
-if ($? != 0) { die "FAIL: subtest 6: --upgrade --noprior failed\n"; }
-if (-s $perr) { die "FAIL: subtest 6: --upgrade --noprior wrote to stderr\n"; }
-if ((header_value($pout, "HP7") // "") ne "ml") { die "FAIL: subtest 6: --upgrade --noprior HP7 is not ml\n"; }
-`$builddir/src/cmconvert --upgrade --prior $prifile --noprior $pold > /dev/null 2>&1`;
+`$builddir/src/cmconvert --cpu 1 --prior $prifile $pold > $pout 2> $perr`;
+if ($? != 0) { die "FAIL: subtest 6: --prior failed\n"; }
+if (-s $perr) { die "FAIL: subtest 6: --prior wrote to stderr\n"; }
+if (stripped($pdirect) ne stripped($pout)) { die "FAIL: subtest 6: --prior CM differs from cmbuild's\n"; }
+if ((header_value($pout, "HP7") // "") ne "h3pri") { die "FAIL: subtest 6: --prior HP7 is not h3pri\n"; }
+`$builddir/src/cmconvert --cpu 1 --noprior $pold > $pout 2> $perr`;
+if ($? != 0) { die "FAIL: subtest 6: --noprior failed\n"; }
+if (-s $perr) { die "FAIL: subtest 6: --noprior wrote to stderr\n"; }
+if ((header_value($pout, "HP7") // "") ne "ml") { die "FAIL: subtest 6: --noprior HP7 is not ml\n"; }
+`$builddir/src/cmconvert --prior $prifile --noprior $pold > /dev/null 2>&1`;
 if ($? == 0) { die "FAIL: subtest 6: --prior with --noprior not rejected\n"; }
-# a v1.0 CM whose cmbuild command had --prior, upgraded by default
+`$builddir/src/cmconvert --outfmt 1/a --noprior $pold > /dev/null 2> $perr`;
+if ($? == 0 || slurp_err($perr) !~ /--prior and --noprior apply to converting/) { die "FAIL: subtest 6: --noprior with --outfmt 1/a not rejected\n"; }
+# a v1.0 CM whose cmbuild command had --prior
 my $v1pri  = tmp("v1p0.pri.cm");
 write_lines($v1pri, map { s/^BCOM(\s+)\S+/BCOM$1cmbuild --prior my.prior/r } read_lines($v1p0cm));
 `$builddir/src/cmconvert --cpu 1 $v1pri > $pout 2> $perr`;
 if ($? == 0) { die "FAIL: subtest 6: default conversion of a v1.0 --prior CM didn't fail\n"; }
-check_prior_error($perr, "--upgrade --prior <f>", "--upgrade --noprior");
-`$builddir/src/cmconvert --cpu 1 --upgrade --noprior $v1pri > $pout 2> $perr`;
-if ($? != 0) { die "FAIL: subtest 6: --upgrade --noprior of a v1.0 --prior CM failed\n"; }
-if (-s $perr) { die "FAIL: subtest 6: --upgrade --noprior of a v1.0 --prior CM wrote to stderr\n"; }
+check_prior_error($perr, "--prior <f>", "--noprior");
+`$builddir/src/cmconvert --cpu 1 --noprior $v1pri > $pout 2> $perr`;
+if ($? != 0) { die "FAIL: subtest 6: --noprior of a v1.0 --prior CM failed\n"; }
+if (-s $perr) { die "FAIL: subtest 6: --noprior of a v1.0 --prior CM wrote to stderr\n"; }
 if (grep { /^HP7 / && ! /^HP7\s+ml\s*$/ } read_lines($pout)) { die "FAIL: subtest 6: v1.0 --noprior HP7 is not ml\n"; }
 
 foreach my $f (@tmpfiles) { unlink $f if -e $f; }
@@ -202,9 +210,14 @@ sub check_prior_error {
     if (scalar(@l) != 2 || $l[0] !~ /^Error: CM \S+ was built with cmbuild --prior/) { die "FAIL: subtest 6: unexpected stderr from a --prior CM:\n@l"; }
     if (index($l[1], "Use $opt1 ") != 0 || index($l[1], " $opt2 ") < 0)          { die "FAIL: subtest 6: error doesn't name $opt1 and $opt2:\n@l"; }
 }
-# (NONULL3_ lines too: the INFERNAL1/a intermediate can't store cmbuild's
-# null3-off E-value set, so --upgrade can't restore it)
-sub stripped    { return join("", grep { ! /^(DATE|COM|NONULL3_\S+) / } read_lines($_[0])); }
+sub slurp_err   { return join("", read_lines($_[0])); }
+# (null3-off E-value lines and their EVSOURCE record too: the INFERNAL1/a
+# intermediate can't store cmbuild's null3-off E-value set, so converting
+# can't restore it)
+sub stripped    { return join("", grep { ! /^(DATE|COM|ECM_N3OFF_\S+) / && ! /^EVSOURCE ECM_N3OFF / } read_lines($_[0])); }
+# the null3-on E-value lines as "<mode> <values>": 1/a's ECMxx and 1/e's
+# ECM_N3ON_xx lines carry the same values (brief 26_0821-224)
+sub ecm_values  { return map { /^ECM(?:_N3ON_)?([LG][CI])\s+(.*)$/ ? "$1 $2\n" : () } read_lines($_[0]); }
 sub header_value {
     my ($f, $tag) = @_;
     foreach my $l (read_lines($f)) { if ($l =~ /^\Q$tag\E\s+(.*?)\s*$/) { return $1; } if ($l =~ /^CM\s*$/) { last; } }

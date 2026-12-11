@@ -153,6 +153,7 @@ CreateCMShell(void)
   cm->root_trans   = NULL;
   cm->expA         = NULL;
   cm->expA_nonull3 = NULL;
+  for (z = 0; z < CM_EVSET_N * EXP_NMODES; z++) cm->evsrc[z / EXP_NMODES][z % EXP_NMODES] = NULL;
   cm->smx          = NULL;
   cm->trsmx        = NULL;
   cm->hb_mx        = NULL;
@@ -186,9 +187,6 @@ CreateCMShell(void)
   cm->p7_cm_nodepad   = NULL;
   cm->p7_cm_nodepad_M = 0;
   cm->dp_peak_Mb      = 0.;
-  cm->F1_pcutoff   = 0.0f;
-  cm->F2_pcutoff   = 0.0f;
-  cm->F3_pcutoff   = 0.0f;
 
   for (z = 0; z < CM_p7_NEVPARAM; z++) cm->fp7_evparam[z]  = CM_p7_EVPARAM_UNSET;
   for (z = 0; z < CM_p7_NEVPARAM; z++) cm->hp7_evparam[z]  = CM_p7_EVPARAM_UNSET;
@@ -546,6 +544,7 @@ FreeCM(CM_t *cm)
     }
     free(cm->expA_nonull3);
   }
+  for(i = 0; i < CM_EVSET_N * EXP_NMODES; i++) if(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES] != NULL) free(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES]);
 
   if(cm->mlp7 != NULL) {
     p7_hmm_Destroy(cm->mlp7); 
@@ -3427,11 +3426,6 @@ cm_Clone(CM_t *cm, char *errbuf, CM_t **ret_cm)
     memcpy(new->p7_cm_nodepad, cm->p7_cm_nodepad, sizeof(int) * (cm->p7_cm_nodepad_M + 1));
     new->p7_cm_nodepad_M = cm->p7_cm_nodepad_M;
   }
-  if(cm->flags & CMH_FILTER_PVAL_CUTOFFS) {
-    new->F1_pcutoff = cm->F1_pcutoff;
-    new->F2_pcutoff = cm->F2_pcutoff;
-    new->F3_pcutoff = cm->F3_pcutoff;
-  }
 
 
   /* CM HMM banded DP matrices, don't clone these, just make new ones (these grow to fit a target sequence) */
@@ -3476,6 +3470,10 @@ cm_Clone(CM_t *cm, char *errbuf, CM_t **ret_cm)
       new->expA_nonull3[i] = CreateExpInfo();
       CopyExpInfo(cm->expA_nonull3[i], new->expA_nonull3[i]);
     }
+  }
+  for(i = 0; i < CM_EVSET_N * EXP_NMODES; i++) {
+    if(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES] != NULL &&
+       esl_strdup(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES], -1, &(new->evsrc[i / EXP_NMODES][i % EXP_NMODES])) != eslOK) ESL_XFAIL(eslEMEM, errbuf, "Cloning CM, out of memory");
   }
 
   *ret_cm = new;
@@ -3929,6 +3927,7 @@ cm_p7_oprofile_CreateBlock(int count)
   block->cm_clenA     = NULL;
   block->cm_WA        = NULL;
   block->cm_nbpA      = NULL;
+  block->cm_expmaskA  = NULL;
   block->gfmuA        = NULL;
   block->gflambdaA    = NULL;
   block->clan_idxA    = NULL;
@@ -3939,6 +3938,7 @@ cm_p7_oprofile_CreateBlock(int count)
   ESL_ALLOC(block->cm_clenA,   sizeof(int)           * count);
   ESL_ALLOC(block->cm_WA,      sizeof(int)           * count);
   ESL_ALLOC(block->cm_nbpA,    sizeof(int)           * count);
+  ESL_ALLOC(block->cm_expmaskA,sizeof(int)           * count);
   ESL_ALLOC(block->gfmuA,      sizeof(float)         * count);
   ESL_ALLOC(block->gflambdaA,  sizeof(float)         * count);
   ESL_ALLOC(block->clan_idxA,  sizeof(int)           * count);
@@ -3952,6 +3952,7 @@ cm_p7_oprofile_CreateBlock(int count)
       block->cm_clenA[i]   = 0;
       block->cm_WA[i]      = 0;
       block->cm_nbpA[i]    = 0;
+      block->cm_expmaskA[i]= 0;
       block->gfmuA[i]      = 0.;
       block->gflambdaA[i]  = 0.;
       block->clan_idxA[i]  = -1;
@@ -3967,7 +3968,8 @@ cm_p7_oprofile_CreateBlock(int count)
       if (block->cm_offsetA != NULL)  free(block->cm_offsetA);
       if (block->cm_clenA   != NULL)  free(block->cm_clenA);
       if (block->cm_WA      != NULL)  free(block->cm_WA);
-      if (block->cm_nbpA    != NULL)  free(block->cm_clenA);
+      if (block->cm_nbpA    != NULL)  free(block->cm_nbpA);
+      if (block->cm_expmaskA!= NULL)  free(block->cm_expmaskA);
       if (block->gfmuA      != NULL)  free(block->gfmuA);
       if (block->gflambdaA  != NULL)  free(block->gflambdaA);
       if (block->clan_idxA  != NULL)  free(block->clan_idxA);
@@ -4006,6 +4008,7 @@ cm_p7_oprofile_DestroyBlock(CM_P7_OM_BLOCK *block)
   if (block->cm_clenA   != NULL)  free(block->cm_clenA);
   if (block->cm_WA      != NULL)  free(block->cm_WA);
   if (block->cm_nbpA    != NULL)  free(block->cm_nbpA);
+  if (block->cm_expmaskA!= NULL)  free(block->cm_expmaskA);
   if (block->gfmuA      != NULL)  free(block->gfmuA);
   if (block->gflambdaA  != NULL)  free(block->gflambdaA);
   if (block->clan_idxA  != NULL)  free(block->clan_idxA);

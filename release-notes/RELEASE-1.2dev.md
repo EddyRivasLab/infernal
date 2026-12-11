@@ -6,12 +6,12 @@
 ## Notable changes from 1.1.5:
 
  * **Infernal 1.2 reads only Infernal 1.2 model files: convert each
-   Infernal 1.1 CM file once, with `cmconvert --upgrade`, before using
+   Infernal 1.1 CM file once, with `cmconvert`, before using
    it.** Every program except `cmconvert` refuses a CM file written by
    Infernal 1.1 (format `INFERNAL1/a`) and says to convert it, as
    Infernal 1.1 did for Infernal 1.0 files. This includes the CM files
    of current Rfam releases.
-   - `cmconvert --upgrade old.cm > new.cm` writes the current format,
+   - `cmconvert old.cm > new.cm` writes the current format,
      `INFERNAL1/e` (see the next item). For a model built with
      `cmbuild --prior <f>`, add `--prior <f>`, or `--noprior` to
      convert it without that prior file. Converting takes seconds for
@@ -28,13 +28,13 @@
      probabilities can change slightly, and sequences that match the
      model poorly can align differently. This is because `cmalign`
      computes its alignment bands from the filter HMM, which
-     `cmconvert --upgrade` recomputes from the model.
+     `cmconvert` recomputes from the model.
    - Press `cmscan` databases again: a database pressed by Infernal
      1.1 is refused too. Convert its CM file, then run `cmpress -F` on
      the converted file.
    - To write a model that Infernal 1.1 can read, use
-     `cmconvert --outfmt 1/a`. Plain `cmconvert` of an `INFERNAL1/a`
-     file writes it back in `INFERNAL1/a`.
+     `cmconvert --outfmt 1/a`. (In 1.1, as now, plain `cmconvert`
+     writes the current format.)
 
  * The `cmsearch`/`cmscan` per-hit alignment display's base-pair-quality
    trailer line, previously labeled `NC`, is now labeled `PS` ("Pair
@@ -80,17 +80,39 @@
    CM whenever the file is read, and the file stores only their
    E-value parameters. The format also adds the null3-off E-value
    parameters above and consensus pseudoknot annotation (`PKNOT`).
+   The CM E-value lines are renamed `ECM_N3ON_LC`, `_GC`, `_LI` and
+   `_GI` (Infernal 1.1's `ECMLC` etc.), and `ECM_N3OFF_LC` etc. for the
+   null3-off set. The file records where each search mode's CM E-value
+   parameters came from, on `EVSOURCE` lines (`cmcalibrate` and its
+   settings, or `cmbuild`'s fast calibration); `cmconvert` records
+   Infernal 1.1's `cmcalibrate` for a calibrated 1.1 model. A CM may
+   carry E-value parameters for only some of the four search modes
+   (local/glocal, CYK/Inside); `cmsearch` and `cmscan` then refuse a
+   search that needs a missing mode, naming it, as they refuse an
+   uncalibrated CM.
    Infernal 1.1 cannot read `INFERNAL1/e` files: it stops with a file
    format error rather than misreading them.
 
    Only `cmconvert` reads Infernal 1.1 (`INFERNAL1/a`) CM files (see
-   the previous item); `cmconvert --upgrade` converts them to
+   the previous item); `cmconvert` converts them to
    `INFERNAL1/e`, deriving and calibrating the HMMs as `cmbuild`
    would. Infernal v1.0 CM files must still be converted with
    `cmconvert`, which now writes them in `INFERNAL1/e`. The `cmbuild` options
    `--p7ere`, `--p7eent`, `--p7prior`, `--p7hprior` and `--p7hemit`, which
    controlled how the separate filter HMM was built, have been
    removed; `--p7ml` is still accepted and has no effect.
+
+ * **`cmcalibrate` no longer replaces existing E-value parameters
+   unless told to.** If a CM already has E-value parameters in the
+   modes a run would write, `cmcalibrate` stops before doing any work,
+   says where the existing parameters came from (for an earlier
+   `cmcalibrate` run, with its settings), and leaves the file
+   unchanged. Give `--replace-cmcalibrate` to replace parameters from
+   `cmcalibrate` (including those of a model converted from Infernal
+   1.1), `--replace-fastcal` to replace those from `cmbuild`'s fast
+   calibration, or both. **Pipelines that recalibrate models on
+   purpose, such as rerunning `cmcalibrate` on a calibrated model,
+   must add the option.**
 
  * **`cmalign` can align whole viral genomes with default settings.**
    In 1.1.5, aligning a SARS-CoV-2 genome (about 30 kb) to a model

@@ -264,6 +264,10 @@ cm_nonconfigured_MPIUnpack(ESL_ALPHABET **abc, char *errbuf, char *buf, int n, i
       if((status = expinfo_MPIUnpack(buf, n, pos, comm, &(cm->expA_nonull3[i]))) != eslOK) ESL_XEXCEPTION(eslESYS, "mpi unpack failed");
     }
   }
+  /* the E-value source records (brief 26_0821-223) */
+  for(i = 0; i < CM_EVSET_N * EXP_NMODES; i++) {
+    if ((status = esl_mpi_UnpackOpt(buf, n, pos, (void**)&(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES]), NULL, MPI_CHAR, comm)) != eslOK) ESL_XEXCEPTION(eslESYS, "mpi unpack failed");
+  }
 
   /* Finally unpack any additional p7 filter stats, and the p7 models themselves */
   if (cm->flags & CMH_FP7) { 
@@ -401,6 +405,10 @@ cm_nonconfigured_MPIPack(CM_t *cm, char *errbuf, char *buf, int n, int *pos, MPI
       if ((status = expinfo_MPIPack(cm->expA_nonull3[i], buf, n, pos, comm)) != eslOK) ESL_XEXCEPTION(eslESYS, "pack failed");
     }
   }
+  /* the E-value source records (brief 26_0821-223) */
+  for(i = 0; i < CM_EVSET_N * EXP_NMODES; i++) {
+    if ((status = esl_mpi_PackOpt(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES], -1, MPI_CHAR, buf, n, pos, comm)) != eslOK) ESL_XEXCEPTION(eslESYS, "pack failed");
+  }
   if ((cm->flags & CMH_FP7) && (cm->fp7 != NULL)) {
     if (MPI_Pack(&(cm->fp7_evparam[CM_p7_GFMU]),     1, MPI_FLOAT, buf, n, pos, comm)  != 0) ESL_XEXCEPTION(eslESYS, "pack failed");
     if (MPI_Pack(&(cm->fp7_evparam[CM_p7_GFLAMBDA]), 1, MPI_FLOAT, buf, n, pos, comm)  != 0) ESL_XEXCEPTION(eslESYS, "pack failed");
@@ -515,6 +523,11 @@ cm_nonconfigured_MPIPackSize(CM_t *cm, MPI_Comm comm, int *ret_n)
       if ((status = expinfo_MPIPackSize(cm->expA_nonull3[i], comm, &sz)) != eslOK) ESL_XEXCEPTION(eslESYS, "pack size failed");
       n += sz;
     }
+  }
+  /* the E-value source records (brief 26_0821-223) */
+  for(i = 0; i < CM_EVSET_N * EXP_NMODES; i++) {
+    if ((status = esl_mpi_PackOptSize(cm->evsrc[i / EXP_NMODES][i % EXP_NMODES], -1, MPI_CHAR, comm, &sz)) != eslOK) ESL_XEXCEPTION(eslESYS, "pack size failed");
+    n += sz;
   }
 
   /* Finally, compute size for additional p7 filters */

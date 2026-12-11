@@ -777,22 +777,6 @@ cm_pipeline_Create(ESL_GETOPTS *go, ESL_ALPHABET *abc, int clen_hint, int L_hint
   /* Finished setting filter stage on/off parameters and thresholds */
   /********************************************************************************/
 
-  /* Save the original F1/F2/F3 thresholds so cm_pli_NewModel() can apply
-   * per-CM overrides (CMH_FILTER_PVAL_CUTOFFS) without loosing the originals.
-   */
-  pli->F1_orig  = pli->F1;
-  pli->F2_orig  = pli->F2;
-  pli->F3_orig  = pli->F3;
-  pli->F3b_orig = pli->F3b;
-  /* Per-CM filter pcut: opt-in via --use-fil-pcut. Without that flag,
-   * F1F2F3CUT in the CM file is ignored regardless of the cap settings.
-   * With it, default cap is 10× per stage (recommended from rmark4 sweep).
-   */
-  pli->use_fil_pcut = (esl_opt_IsUsed(go, "--use-fil-pcut") &&
-                       esl_opt_GetBoolean(go, "--use-fil-pcut")) ? TRUE : FALSE;
-  pli->pcut_F1_cap = esl_opt_IsUsed(go, "--pcut-F1cap") ? esl_opt_GetReal(go, "--pcut-F1cap") : 10.0;
-  pli->pcut_F2_cap = esl_opt_IsUsed(go, "--pcut-F2cap") ? esl_opt_GetReal(go, "--pcut-F2cap") : 10.0;
-  pli->pcut_F3_cap = esl_opt_IsUsed(go, "--pcut-F3cap") ? esl_opt_GetReal(go, "--pcut-F3cap") : 10.0;
 
   /********************************************************************************/
   /* Configure options for the CM stages */
@@ -1075,11 +1059,14 @@ cm_pli_TargetIncludable(CM_PIPELINE *pli, float score, double Eval)
  *            <cm->expA>. This is the historical, unchanged path -- byte-for-byte
  *            identical E-values to pre-store-both Infernal.
  *
- *            With <--nonull3> (<pli->do_null3> == FALSE) AND the CM carries a
- *            stored null3-OFF set (<CMH_EXPTAIL_NONULL3_STATS>): the off-set
- *            <cm->expA_nonull3>. With <--nonull3> but no off-set present: fall
- *            back to the on-set <cm->expA> (today's behavior; cmsearch/cmscan
- *            emit a one-line warning at model load -- see cm_pli_NewModel()).
+ *            With <--nonull3> (<pli->do_null3> == FALSE) AND the CM's stored
+ *            null3-OFF set has every mode this search needs
+ *            (cm_pli_ExpModesNeeded()): the off-set <cm->expA_nonull3>.
+ *            With <--nonull3> but no such off-set: fall back to the on-set
+ *            <cm->expA> (cmsearch/cmscan report it in a one-line note -- see
+ *            cm_pli_NewModel()). Either set may hold only some modes; the
+ *            set returned is the one cm_pli_CheckExpModes() approved
+ *            (brief 26_0821-223).
  *
  *            The returned array feeds *every* E-value site consistently
  *            (P-value, CYK-filter cutoffs, and the eZ/cur_eff_dbsize the
@@ -1090,9 +1077,100 @@ cm_pli_TargetIncludable(CM_PIPELINE *pli, float score, double Eval)
 ExpInfo_t **
 cm_pli_ExpInfoA(const CM_PIPELINE *pli, const CM_t *cm)
 {
-  if (pli->do_null3 == FALSE && (cm->flags & CMH_EXPTAIL_NONULL3_STATS))
+  if (pli->do_null3 == FALSE && cm_pli_NoNull3SetUsable(pli, cm))
     return cm->expA_nonull3;
   return cm->expA;
+}
+
+/* Function:  cm_pli_ExpModesNeeded()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return a bit mask (as cm_ExpModeMask()) of the CM
+ *            E-value modes the pipeline <pli>, as set up for the
+ *            current model, needs: the final stage's mode
+ *            (<pli->final_cm_exp_mode>, for E-values and P-values),
+ *            and the CYK filter's mode (<pli->fcyk_cm_exp_mode>, for
+ *            its thresholds) if the CYK filter is on. HMM-only
+ *            pipelines need none of them, and don't call this.
+ *            (brief 26_0821-223)
+ */
+int
+cm_pli_ExpModesNeeded(const CM_PIPELINE *pli)
+{
+  int need = (1 << pli->final_cm_exp_mode);
+  if (pli->do_fcyk) need |= (1 << pli->fcyk_cm_exp_mode);
+  return need;
+}
+
+/* Function:  cm_pli_NoNull3SetUsable()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return TRUE if <cm>'s null3-OFF E-value set has every
+ *            mode <pli> needs, FALSE if not (brief 26_0821-223).
+ */
+int
+cm_pli_NoNull3SetUsable(const CM_PIPELINE *pli, const CM_t *cm)
+{
+  int need = cm_pli_ExpModesNeeded(pli);
+  return ((cm_ExpModeMask(cm, CM_EVSET_NONULL3) & need) == need) ? TRUE : FALSE;
+}
+
+/* Function:  cm_pli_CheckExpModes()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Check that <cm> carries E-value parameters for every
+ *            mode the pipeline <pli> needs (cm_pli_ExpModesNeeded()),
+ *            in the set cm_pli_ExpInfoA() will use: under <--nonull3>
+ *            the null3-OFF set if it has them all, else the default
+ *            set. A CM may carry only some modes (brief 26_0821-223).
+ *            See cm_pli_CheckExpModeMasks().
+ *
+ * Returns:   <eslOK> if so; <eslEINCOMPAT> if not, with a message in
+ *            <pli->errbuf>.
+ */
+int
+cm_pli_CheckExpModes(CM_PIPELINE *pli, const CM_t *cm)
+{
+  return cm_pli_CheckExpModeMasks(pli, cm->name, cm_ExpModeMask(cm, CM_EVSET_NULL3) | (cm_ExpModeMask(cm, CM_EVSET_NONULL3) << EXP_NMODES));
+}
+
+/* Function:  cm_pli_CheckExpModeMasks()
+ * Incept:    EPN, Thu Dec 10 2026 (w/Claude)
+ *
+ * Purpose:   As cm_pli_CheckExpModes(), for CM <cmname> whose E-value
+ *            mode masks are <cm_expmask> (bits 0..EXP_NMODES-1: the
+ *            null3-on set; the next EXP_NMODES bits: the null3-off
+ *            set; as stored for each model in a pressed .i1f file,
+ *            see cm_p7_oprofile_ReadMSV()). cmscan calls it for each
+ *            model right after cm_pli_NewModel() in MSV mode, so a
+ *            model without the E-value parameters the search needs
+ *            fails the run before any hits are reported, whatever the
+ *            query, rather than when a query first reaches the
+ *            model's CM stages (brief 26_0821-223). Models searched
+ *            in HMM-only mode need none.
+ *
+ * Returns:   <eslOK> if the model has them; <eslEINCOMPAT> if not,
+ *            with a message in <pli->errbuf> naming the first missing
+ *            mode, or, for a model with no E-value parameters at all,
+ *            the message cmsearch has always given.
+ */
+int
+cm_pli_CheckExpModeMasks(CM_PIPELINE *pli, const char *cmname, int cm_expmask)
+{
+  int need = cm_pli_ExpModesNeeded(pli);
+  int have = cm_expmask & EXP_MODES_ALL;
+  int off  = (cm_expmask >> EXP_NMODES) & EXP_MODES_ALL;
+  int m;
+
+  if (pli->do_hmmonly_cur || pli->do_hmmonly_glocal_cur)  return eslOK;
+  if (pli->do_null3 == FALSE && (off & need) == need)     return eslOK;
+  if ((have & need) == need)                              return eslOK;
+  if (have == 0 && (pli->do_null3 || off == 0))
+    ESL_FAIL(eslEINCOMPAT, pli->errbuf, "no E-value parameters were read for CM: %s.\nYou may need to run cmcalibrate.", cmname);
+  for (m = 0; m < EXP_NMODES; m++)
+    if ((need & (1 << m)) && ! (have & (1 << m))) break;
+  ESL_FAIL(eslEINCOMPAT, pli->errbuf, "CM %s has no %s E-value parameters (%s line).\nYou may need to run cmcalibrate.",
+           cmname, cm_ExpModeName(m), cm_ExpModeTag(CM_EVSET_NULL3, m));
 }
 
 /* Function:  cm_pli_NewModel()
@@ -1319,7 +1397,7 @@ cm_pli_NewModel(CM_PIPELINE *pli, int modmode, CM_t *cm, int cm_clen, int cm_W, 
     }
     else { /* ! do_hmmonly_cur && ! do_hmmonly_glocal_cur */
       /* Fallback: --nonull3 requested, but this CM carries no stored
-       * null3-OFF E-value set, so we fall back to the default (null3-on) stats
+       * null3-OFF E-value set with the modes this search needs, so we fall back to the default (null3-on) stats
        * via cm_pli_ExpInfoA(). That preserves today's behavior (no regression)
        * but the silent FP inflation for AT-rich/low-GC models survives -- so
        * say so, ONCE per run. Dedup is a process-global static (not a pli flag):
@@ -1331,7 +1409,8 @@ cm_pli_NewModel(CM_PIPELINE *pli, int modmode, CM_t *cm, int cm_clen, int cm_W, 
        * addendum D. Recorded here, and printed in the stdout report by the
        * program via cm_pli_ReportNoNull3Fallback(), not to stderr
        * (brief 26_0821-135). */
-      if(pli->do_null3 == FALSE && (! (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) && nonull3_fb_state == 0) {
+      if((status = cm_pli_CheckExpModes(pli, cm)) != eslOK) return status;
+      if(pli->do_null3 == FALSE && (! cm_pli_NoNull3SetUsable(pli, cm)) && nonull3_fb_state == 0) {
 	snprintf(nonull3_fb_cmname, sizeof(nonull3_fb_cmname), "%s", cm->name);
 	nonull3_fb_state = 1;
       }
@@ -1345,54 +1424,6 @@ cm_pli_NewModel(CM_PIPELINE *pli, int modmode, CM_t *cm, int cm_clen, int cm_W, 
     /* if we're using Rfam GA, NC, or TC cutoffs, update them for this model */
     if (pli->use_bit_cutoffs) {
       if((status = cm_pli_NewModelThresholds(pli, cm)) != eslOK) return status;
-    }
-
-    /* If the CM has per-CM F1/F2/F3 P-value cutoffs (CMH_FILTER_PVAL_CUTOFFS,
-     * computed at cmbuild time as raw 99%-quantile of CM emissions), apply
-     * floor/ceiling/monotonicity HERE — calibration stored only the raw
-     * quantile so policy can scale with the Z-tier-aware pli->F*_orig.
-     *
-     * Floor   = pli->F*_orig  (never looser than the pipeline default; if
-     *                          raw quantile is looser, use the default)
-     * Ceiling = pli->F*_orig / factor(clen)
-     *           where factor() is the logistic CLEN-scaled curve (max 30×;
-     *           see cm_filter_ceiling_factor_clen() in cm_filtercutoff.c).
-     * Monotonicity F1>=F2>=F3 re-enforced after both clamps.
-     *
-     * Skip in --max and --nohmm modes (filters disabled there).
-     */
-    if (cm != NULL && (cm->flags & CMH_FILTER_PVAL_CUTOFFS) &&
-        pli->use_fil_pcut && (! pli->do_max) && (! pli->do_nohmm)) {
-      double f       = cm_filter_ceiling_factor_clen(cm->clen);
-      /* Stage-specific caps: never tighten more than pcut_F*_cap, even if
-       * the logistic curve would (e.g., F1 cap=5 keeps F1 ceiling at
-       * pli_orig/5 even when factor(clen)=30 for big CMs). */
-      double f_F1    = ESL_MIN(f, pli->pcut_F1_cap);
-      double f_F2    = ESL_MIN(f, pli->pcut_F2_cap);
-      double f_F3    = ESL_MIN(f, pli->pcut_F3_cap);
-      double F1_ceil = pli->F1_orig  / f_F1;
-      double F2_ceil = pli->F2_orig  / f_F2;
-      double F3_ceil = pli->F3_orig  / f_F3;
-      double F3b_ceil = pli->F3b_orig / f_F3;
-      double F1_use  = ESL_MIN(pli->F1_orig,  ESL_MAX(F1_ceil,  (double) cm->F1_pcutoff));
-      double F2_use  = ESL_MIN(pli->F2_orig,  ESL_MAX(F2_ceil,  (double) cm->F2_pcutoff));
-      double F3_use  = ESL_MIN(pli->F3_orig,  ESL_MAX(F3_ceil,  (double) cm->F3_pcutoff));
-      double F3b_use = ESL_MIN(pli->F3b_orig, ESL_MAX(F3b_ceil, (double) cm->F3_pcutoff));
-      /* Monotonicity F1 >= F2 >= F3, re-enforced after clamping. F3b
-       * mirrors F3 throughout cm_pipeline; pin to F2 if violation. */
-      if (F2_use  > F1_use) F2_use  = F1_use;
-      if (F3_use  > F2_use) F3_use  = F2_use;
-      if (F3b_use > F2_use) F3b_use = F2_use;
-      pli->F1  = F1_use;
-      pli->F2  = F2_use;
-      pli->F3  = F3_use;
-      pli->F3b = F3b_use;
-    }
-    else {
-      pli->F1  = pli->F1_orig;
-      pli->F2  = pli->F2_orig;
-      pli->F3  = pli->F3_orig;
-      pli->F3b = pli->F3b_orig;
     }
   }
   return eslOK;
@@ -1419,7 +1450,7 @@ int
 cm_pli_ReportNoNull3Fallback(FILE *ofp)
 {
   if(nonull3_fb_state == 1) {
-    fprintf(ofp, "# WARNING: --nonull3, but CM %s has no --nonull3 E-value stats; using default (null3-on) stats (E-values may be inflated for low-GC/AT-rich models; to fix, run cmcalibrate --nonull3; reported once per run)\n",
+    fprintf(ofp, "# WARNING: --nonull3, but CM %s has no --nonull3 E-value stats for this search's modes; using default (null3-on) stats (E-values may be inflated for low-GC/AT-rich models; to fix, run cmcalibrate --nonull3, adding --replace-cmcalibrate or --replace-fastcal if the CM has some; reported once per run)\n",
             nonull3_fb_cmname);
     nonull3_fb_state = 2;
   }

@@ -179,7 +179,7 @@ main(int argc, char **argv)
   memset(&shared, 0, sizeof(WORKER_INFO));
   ESL_ALLOC(shared.cm_offset,  sizeof(off_t)    * nalloc);
   ESL_ALLOC(shared.hmm_offset, sizeof(off_t)    * nalloc);
-  while ((status = cm_p7_oprofile_ReadMSV(cmfp, TRUE, &abc, &(shared.cm_offset[shared.ncm]), NULL, NULL, NULL, NULL, NULL, &om)) == eslOK) {
+  while ((status = cm_p7_oprofile_ReadMSV(cmfp, TRUE, &abc, &(shared.cm_offset[shared.ncm]), NULL, NULL, NULL, NULL, NULL, NULL, &om)) == eslOK) {
     shared.hmm_offset[shared.ncm] = om->offs[p7_MOFFSET];
     p7_oprofile_Destroy(om);
     if (++shared.ncm == nalloc) {

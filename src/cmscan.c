@@ -70,6 +70,7 @@ typedef struct {
   int              *cm_clenA;   /* [0..cm_idx..nmodels-1] consensus length of CM <cm_idx> */
   int              *cm_WA;      /* [0..cm_idx..nmodels-1] consensus length of CM <cm_idx> */
   int              *cm_nbpA;    /* [0..cm_idx..nmodels-1] number of basepairs in CM <cm_idx> */
+  int              *cm_expmaskA;/* [0..cm_idx..nmodels-1] E-value mode masks of CM <cm_idx>, from the .i1f file */
   float            *gfmuA;      /* [0..cm_idx..nmodels-1] HMM glocal mu for CM <cm_idx> */
   float            *gflambdaA;  /* [0..cm_idx..nmodels-1] HMM glocal lambda for CM <cm_idx> */
   P7_OPROFILE     **omA;        /* [0..cm_idx..nmodels-1] optimized query profile HMM for CM <cm_idx> */
@@ -266,19 +267,6 @@ static ESL_OPTIONS options[] = {
   { "--p7mcprob",  eslARG_REAL,  "0.0", NULL, "0<=x<=1", NULL, "--msvband", NULL, "min cumul match phi prob for pruning",                                106 },
   { "--p7iprob",   eslARG_REAL,  "1.0", NULL, "0<=x<=1", NULL, "--msvband", NULL, "max insert phi prob for pruning",                                     106 },
   { "--p7ilprob",  eslARG_REAL,  "1.0", NULL, "0<=x<=1", NULL, "--msvband", NULL, "max left-insert phi prob for pruning",                                106 },
-  /* per-CM F1/F2/F3 cutoff caps (CMH_FILTER_PVAL_CUTOFFS pcut). Search-time
-   * caps on the CLEN-scaled tightening factor; effective_factor = min(logistic, cap).
-   * Whole feature is opt-in via --use-fil-pcut; without that flag, F1F2F3CUT in
-   * the CM file is ignored. cmbuild writes F1F2F3CUT only with --fil-pcut
-   * (brief 26_0821-160); a CM without it searches with the default
-   * thresholds. With --use-fil-pcut, default cap is 10 per stage
-   * (validated as the strict-improvement Pareto point on rmark4).
-   * cmscan refuses --use-fil-pcut (see process_commandline()); the option
-   * stays in the table so the refusal can say why. */
-  { "--use-fil-pcut", eslARG_NONE, FALSE, NULL, NULL,    NULL, NULL, "--max,--nohmm", "not supported by cmscan (use cmsearch --use-fil-pcut)",                    106 },
-  { "--pcut-F1cap", eslARG_REAL, "10.0", NULL, "x>=1.0", NULL, "--use-fil-pcut", NULL, "with --use-fil-pcut: max F1 tightening factor",                          106 },
-  { "--pcut-F2cap", eslARG_REAL, "10.0", NULL, "x>=1.0", NULL, "--use-fil-pcut", NULL, "with --use-fil-pcut: max F2 tightening factor",                          106 },
-  { "--pcut-F3cap", eslARG_REAL, "10.0", NULL, "x>=1.0", NULL, "--use-fil-pcut", NULL, "with --use-fil-pcut: max F3 tightening factor",                          106 },
   /* Options for timing individual pipeline stages */
   /* name          type         default  env  range  toggles   reqs  incomp            help                                                  docgroup*/
   { "--timeF1",    eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL, /* see *** above */ "abort after Stage 1 SSV; for timing expts",          107 },
@@ -878,7 +866,7 @@ serial_loop(THREAD_INFO *tinfo, READER_INFO *rinfo, CM_FILE *cmfp)
     { 
       if(rinfo->omA[cm_idx] == NULL) { 
         status = cm_p7_oprofile_ReadMSV(cmfp, TRUE, &(rinfo->abc), &(rinfo->cm_offsetA[cm_idx]), &(rinfo->cm_clenA[cm_idx]), &(rinfo->cm_WA[cm_idx]), 
-                                        &(rinfo->cm_nbpA[cm_idx]), &(rinfo->gfmuA[cm_idx]), &(rinfo->gflambdaA[cm_idx]), &(rinfo->omA[cm_idx]));
+                                        &(rinfo->cm_nbpA[cm_idx]), &(rinfo->cm_expmaskA[cm_idx]), &(rinfo->gfmuA[cm_idx]), &(rinfo->gflambdaA[cm_idx]), &(rinfo->omA[cm_idx]));
         /* determine clan idx if nec */
         if(have_clans) { rinfo->clan_idxA[cm_idx] = determine_clan_index(rinfo->omA[cm_idx]->name, rinfo->clan_fam_kh, rinfo->clan_mapA); }
         else           { rinfo->clan_idxA[cm_idx] = -1; }
@@ -912,6 +900,11 @@ serial_loop(THREAD_INFO *tinfo, READER_INFO *rinfo, CM_FILE *cmfp)
                                      cm,                        /* this is NULL b/c we don't have one yet */
                                      cm_clen, cm_W, cm_nbp, om, /* we read these in cm_p7_oprofile_ReadMSV() */
                                      tinfo->bg, tinfo->p7_evparam, om->max_length, cm_idx, clan_idx, tinfo->glocal_kh)) != eslOK) cm_Fail(tinfo->pli->errbuf);
+        /* the model must have the E-value parameters this search needs:
+         * checked here, from the .i1f file, so that the run fails before
+         * reporting anything, not when a query first reaches the model's
+         * CM stages (brief 26_0821-223) */
+        if((status = cm_pli_CheckExpModeMasks(tinfo->pli, om->name, rinfo->cm_expmaskA[cm_idx])) != eslOK) cm_Fail("%s", tinfo->pli->errbuf);
       
         /* Split the sequence (tinfo->qsq) into chunks and run the
          * pipeline on each.  If we're in rev comp (tinfo->in_rc == 1)
@@ -1036,6 +1029,7 @@ thread_loop(ESL_THREADS *obj, ESL_WORK_QUEUE *queue, READER_INFO *rinfo, CM_FILE
           rinfo->cm_clenA[cm_idx]   = block->cm_clenA[i];
           rinfo->cm_WA[cm_idx]      = block->cm_WA[i];
           rinfo->cm_nbpA[cm_idx]    = block->cm_nbpA[i];
+          rinfo->cm_expmaskA[cm_idx]= block->cm_expmaskA[i];
           rinfo->gfmuA[cm_idx]      = block->gfmuA[i];
           rinfo->gflambdaA[cm_idx]  = block->gflambdaA[i];
           rinfo->omA[cm_idx]        = block->list[i];
@@ -1063,6 +1057,7 @@ thread_loop(ESL_THREADS *obj, ESL_WORK_QUEUE *queue, READER_INFO *rinfo, CM_FILE
           block->cm_clenA[i]   = rinfo->cm_clenA[cm_idx];
           block->cm_WA[i]      = rinfo->cm_WA[cm_idx];
           block->cm_nbpA[i]    = rinfo->cm_nbpA[cm_idx];
+          block->cm_expmaskA[i]= rinfo->cm_expmaskA[cm_idx];
           block->gfmuA[i]      = rinfo->gfmuA[cm_idx];
           block->gflambdaA[i]  = rinfo->gflambdaA[cm_idx];
           block->list[i]       = rinfo->omA[cm_idx];
@@ -1193,6 +1188,11 @@ pipeline_thread(void *arg)
 				       cm,                        /* this is NULL b/c we don't have one yet */
 				       cm_clen, cm_W, cm_nbp, om, /* we read these in cm_p7_oprofile_ReadMSV() */
 				       tinfo->bg, tinfo->p7_evparam, om->max_length, cm_idx, clan_idx, tinfo->glocal_kh)) != eslOK) cm_Fail(tinfo->pli->errbuf);
+	  /* the model must have the E-value parameters this search needs:
+	   * checked here, from the .i1f file, so that the run fails before
+	   * reporting anything, not when a query first reaches the model's
+	   * CM stages (brief 26_0821-223) */
+	  if((status = cm_pli_CheckExpModeMasks(tinfo->pli, om->name, block->cm_expmaskA[i])) != eslOK) cm_Fail("%s", tinfo->pli->errbuf);
 
 
           /* Split the sequence (tinfo->qsq) into chunks and run the
@@ -1888,7 +1888,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
                 if(do_read) { 
                   if(rinfo->omA[cm_idx] != NULL) mpi_failure("Worker was supposed to read MSVs but already had one...\n");
                   hstatus = cm_p7_oprofile_ReadMSV(cmfp, TRUE, &(rinfo->abc), &(rinfo->cm_offsetA[cm_idx]), &(rinfo->cm_clenA[cm_idx]), &(rinfo->cm_WA[cm_idx]), 
-                                                   &(rinfo->cm_nbpA[cm_idx]), &(rinfo->gfmuA[cm_idx]), &(rinfo->gflambdaA[cm_idx]), &(rinfo->omA[cm_idx]));
+                                                   &(rinfo->cm_nbpA[cm_idx]), &(rinfo->cm_expmaskA[cm_idx]), &(rinfo->gfmuA[cm_idx]), &(rinfo->gflambdaA[cm_idx]), &(rinfo->omA[cm_idx]));
                   /* determine clan idx if nec */
                   if(have_clans) { rinfo->clan_idxA[cm_idx] = determine_clan_index(rinfo->omA[cm_idx]->name, rinfo->clan_fam_kh, rinfo->clan_mapA); }
                   else           { rinfo->clan_idxA[cm_idx] = -1; }
@@ -1927,6 +1927,11 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
                                                cm,                        /* this is NULL b/c we don't have one yet */
                                                cm_clen, cm_W, cm_nbp, om, /* we read these in cm_p7_oprofile_ReadMSV() */
                                                bg, p7_evparam, om->max_length, cm_idx, clan_idx, glocal_kh)) != eslOK) mpi_failure(pli->errbuf);
+                  /* the model must have the E-value parameters this search needs:
+                   * checked here, from the .i1f file, so that the run fails before
+                   * reporting anything, not when a query first reaches the model's
+                   * CM stages (brief 26_0821-223) */
+                  if((status = cm_pli_CheckExpModeMasks(pli, om->name, rinfo->cm_expmaskA[cm_idx])) != eslOK) mpi_failure("%s", pli->errbuf);
                   
                   /* Split the sequence (qsq) into chunks and run the
                    * pipeline on each.  If we're in rev comp (in_rc == 1)
@@ -2152,18 +2157,6 @@ process_commandline(int argc, char **argv, ESL_GETOPTS **ret_go, char **ret_cmfi
   if (strcmp(*ret_cmfile, "-") == 0) { esl_fprintf(stderr, "cmscan cannot read <cm database> from stdin stream, because it must have cmpress'ed auxfiles\n"); goto ERROR; }
 
   /* Check for incompatible option combinations I don't know how to disallow with esl_getopts */
-
-  /* --use-fil-pcut is supported by cmsearch only. cmscan reads each CM
-   * lazily, after that model's F1-F3 filters have run, and
-   * cm_pli_NewModel() sets the per-CM thresholds only when the CM is
-   * read, so each model would be filtered with the thresholds of the
-   * previous CM read. Supporting it would require storing the cutoffs in
-   * the cmpress'ed files (brief 26_0821-191).
-   */
-  if (esl_opt_GetBoolean(go, "--use-fil-pcut")) {
-    esl_fprintf(stderr, "Error: --use-fil-pcut is supported by cmsearch only, not cmscan\n");
-    exit(1);
-  }
 
   /* --beta only makes sense with --qdb, --nohmm or --max */
   if (esl_opt_IsUsed(go, "--beta") && (! esl_opt_GetBoolean(go, "--qdb")) && 
@@ -3084,6 +3077,7 @@ create_reader_info(int64_t nmodels, ESL_KEYHASH *clan_fam_kh, int *clan_mapA)
   ESL_ALLOC(rinfo->cm_clenA,   sizeof(int)           * nmodels);
   ESL_ALLOC(rinfo->cm_WA,      sizeof(int)           * nmodels);
   ESL_ALLOC(rinfo->cm_nbpA,    sizeof(int)           * nmodels);
+  ESL_ALLOC(rinfo->cm_expmaskA,sizeof(int)           * nmodels);
   ESL_ALLOC(rinfo->gfmuA,      sizeof(float)         * nmodels);
   ESL_ALLOC(rinfo->gflambdaA,  sizeof(float)         * nmodels);
   ESL_ALLOC(rinfo->omA,        sizeof(P7_OPROFILE *) * nmodels);
@@ -3093,6 +3087,7 @@ create_reader_info(int64_t nmodels, ESL_KEYHASH *clan_fam_kh, int *clan_mapA)
     rinfo->cm_clenA[cm_idx]   = -1;
     rinfo->cm_WA[cm_idx]      = -1;
     rinfo->cm_nbpA[cm_idx]    = -1;
+    rinfo->cm_expmaskA[cm_idx]= 0;
     rinfo->gfmuA[cm_idx]      = 0.;
     rinfo->gflambdaA[cm_idx]  = 0.;
     rinfo->omA[cm_idx]        = NULL; 
@@ -3158,6 +3153,7 @@ free_reader_info(READER_INFO *rinfo)
     if(rinfo->cm_clenA   != NULL) { free(rinfo->cm_clenA);   rinfo->cm_clenA   = NULL; }
     if(rinfo->cm_WA      != NULL) { free(rinfo->cm_WA);      rinfo->cm_WA      = NULL; }
     if(rinfo->cm_nbpA    != NULL) { free(rinfo->cm_nbpA);    rinfo->cm_nbpA    = NULL; }
+    if(rinfo->cm_expmaskA!= NULL) { free(rinfo->cm_expmaskA);rinfo->cm_expmaskA= NULL; }
     if(rinfo->gfmuA      != NULL) { free(rinfo->gfmuA);      rinfo->gfmuA      = NULL; }
     if(rinfo->gflambdaA  != NULL) { free(rinfo->gflambdaA);  rinfo->gflambdaA  = NULL; }
     if(rinfo->abc        != NULL) { esl_alphabet_Destroy(rinfo->abc); rinfo->abc = NULL; }
@@ -3270,7 +3266,7 @@ int mpi_next_block(CM_FILE *cmfp, BLOCK_LIST *list, int64_t bsize, uint64_t idx0
 
   while (block->count  < bsize          &&
          block->length < MAX_BLOCK_SIZE && 
-	 (status = cm_p7_oprofile_ReadMSV(cmfp, FALSE, &abc, NULL, NULL, NULL, NULL, NULL, NULL, &om)) == eslOK)
+	 (status = cm_p7_oprofile_ReadMSV(cmfp, FALSE, &abc, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &om)) == eslOK)
     {
       if (block->count == 0) { block->offset = prv_offset; block->zoffset = prv_zoffset; }
       if((prv_offset = ftello(cmfp->ffp)) < 0) return eslESYS;

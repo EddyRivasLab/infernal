@@ -525,6 +525,251 @@ DescribeExpMode(int exp_mode)
   }
 }
 
+/* Function:  cm_ExpSet()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return <cm>'s E-value parameter set <evset>
+ *            (<CM_EVSET_NULL3>: <cm->expA>; <CM_EVSET_NONULL3>:
+ *            <cm->expA_nonull3>), or NULL if <cm> doesn't carry
+ *            that set (its flag is down). A set may hold only some
+ *            of the EXP_NMODES modes: check each mode with
+ *            <cm_ExpModeIsValid()> (brief 26_0821-223).
+ */
+ExpInfo_t **
+cm_ExpSet(const CM_t *cm, int evset)
+{
+  if (evset == CM_EVSET_NULL3)   return (cm->flags & CMH_EXPTAIL_STATS)         ? cm->expA         : NULL;
+  if (evset == CM_EVSET_NONULL3) return (cm->flags & CMH_EXPTAIL_NONULL3_STATS) ? cm->expA_nonull3 : NULL;
+  return NULL;
+}
+
+/* Function:  cm_ExpModeIsValid()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return TRUE if <cm> carries E-value parameters for
+ *            mode <exp_mode> (EXP_CM_LC, etc.) in set <evset>,
+ *            FALSE if not (brief 26_0821-223).
+ */
+int
+cm_ExpModeIsValid(const CM_t *cm, int evset, int exp_mode)
+{
+  ExpInfo_t **expA = cm_ExpSet(cm, evset);
+  if (expA == NULL || exp_mode < 0 || exp_mode >= EXP_NMODES) return FALSE;
+  return (expA[exp_mode] != NULL && expA[exp_mode]->is_valid) ? TRUE : FALSE;
+}
+
+/* Function:  cm_ExpModeMask()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return a bit mask of the modes <cm> carries E-value
+ *            parameters for in set <evset>: bit (1 << exp_mode) is
+ *            set iff that mode is present. 0 if the set is absent.
+ *            All four modes: EXP_MODES_ALL.
+ */
+int
+cm_ExpModeMask(const CM_t *cm, int evset)
+{
+  int m;
+  int mask = 0;
+  for (m = 0; m < EXP_NMODES; m++)
+    if (cm_ExpModeIsValid(cm, evset, m)) mask |= (1 << m);
+  return mask;
+}
+
+/* Function:  cm_ExpRemoveMode()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Remove mode <exp_mode>'s E-value parameters from set
+ *            <evset> of <cm>, for a caller that must not store
+ *            them (e.g. a mode whose calibration is known to be
+ *            unreliable). The writers then omit that mode's line,
+ *            and cmsearch/cmscan refuse searches that need it. If
+ *            it was the set's last mode, the set's flag is dropped
+ *            (brief 26_0821-223). The mode's E-value source record
+ *            goes too (brief 26_0821-224).
+ *            Removing a mode that isn't present is a no-op.
+ *
+ * Returns:   <eslOK> on success; <eslEINVAL> on a bad <evset>
+ *            or <exp_mode>.
+ */
+int
+cm_ExpRemoveMode(CM_t *cm, int evset, int exp_mode)
+{
+  ExpInfo_t **expA;
+
+  if (exp_mode < 0 || exp_mode >= EXP_NMODES)                     return eslEINVAL;
+  if (evset != CM_EVSET_NULL3 && evset != CM_EVSET_NONULL3)       return eslEINVAL;
+  if ((expA = cm_ExpSet(cm, evset)) == NULL)                      return eslOK;
+
+  expA[exp_mode]->is_valid = FALSE;
+  if (cm->evsrc[evset][exp_mode] != NULL) { free(cm->evsrc[evset][exp_mode]); cm->evsrc[evset][exp_mode] = NULL; }
+  if (cm_ExpModeMask(cm, evset) == 0)
+    cm->flags &= (evset == CM_EVSET_NULL3) ? ~CMH_EXPTAIL_STATS : ~CMH_EXPTAIL_NONULL3_STATS;
+  return eslOK;
+}
+
+/* Function:  cm_ExpModeName()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return a short description of E-value mode <exp_mode>
+ *            for messages, e.g. "glocal CYK".
+ */
+char *
+cm_ExpModeName(int exp_mode)
+{
+  switch (exp_mode) {
+  case EXP_CM_LC: return "local CYK";
+  case EXP_CM_GC: return "glocal CYK";
+  case EXP_CM_LI: return "local Inside";
+  case EXP_CM_GI: return "glocal Inside";
+  default:        return "?";
+  }
+}
+
+/* Function:  cm_ExpModeTag()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return the INFERNAL1/e CM file tag of set <evset>'s
+ *            line for mode <exp_mode>, e.g. "ECM_N3ON_GC" or
+ *            "ECM_N3OFF_LI" (named "ECMGC" and "NONULL3_LI" before
+ *            brief 26_0821-224; INFERNAL1/a keeps Infernal 1.1's
+ *            "ECMGC").
+ */
+char *
+cm_ExpModeTag(int evset, int exp_mode)
+{
+  static char *tags[CM_EVSET_N][EXP_NMODES] = {
+    { "ECM_N3ON_GC",  "ECM_N3ON_GI",  "ECM_N3ON_LC",  "ECM_N3ON_LI"  },  /* order of EXP_CM_GC, _GI, _LC, _LI */
+    { "ECM_N3OFF_GC", "ECM_N3OFF_GI", "ECM_N3OFF_LC", "ECM_N3OFF_LI" },
+  };
+  if (evset < 0 || evset >= CM_EVSET_N || exp_mode < 0 || exp_mode >= EXP_NMODES) return "?";
+  return tags[evset][exp_mode];
+}
+
+/* Function:  cm_ExpModeCode()
+ * Incept:    EPN, Thu Dec 11 2026 (w/Claude)
+ *
+ * Purpose:   Return the two-letter code of E-value mode <exp_mode>,
+ *            as in the E-value lines' tags and the EVSOURCE lines'
+ *            mode lists: "LC", "GC", "LI" or "GI".
+ */
+char *
+cm_ExpModeCode(int exp_mode)
+{
+  switch (exp_mode) {
+  case EXP_CM_LC: return "LC";
+  case EXP_CM_GC: return "GC";
+  case EXP_CM_LI: return "LI";
+  case EXP_CM_GI: return "GI";
+  default:        return "?";
+  }
+}
+
+/* Function:  cm_EvsetTag()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return the word that names E-value set <evset> on an
+ *            EVSOURCE line: "ECM_N3ON" or "ECM_N3OFF", the prefix
+ *            of the set's own lines' tags (brief 26_0821-224).
+ */
+char *
+cm_EvsetTag(int evset)
+{
+  if (evset == CM_EVSET_NULL3)   return "ECM_N3ON";
+  if (evset == CM_EVSET_NONULL3) return "ECM_N3OFF";
+  return "?";
+}
+
+/* Function:  cm_SetEvalueSource()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Record where the modes <modemask> (bit (1 << exp_mode)
+ *            for each mode, EXP_MODES_ALL for all four) of <cm>'s
+ *            E-value parameter set <evset> came from: <evsrc> is
+ *            <CM_EVSRC_CMCALIBRATE> or <CM_EVSRC_FASTCAL>, and
+ *            <details> (may be NULL) a short description of the
+ *            settings, one line of space-separated words starting
+ *            with the Infernal version: e.g. "1.2 -L 1.6 --seed 181
+ *            ..." for cmcalibrate, "1.2 wgt-df cls-0bp" for cmbuild's
+ *            fast calibration. The writers save it as
+ *               EVSOURCE <ECM_N3ON|ECM_N3OFF> <modes> <cmcalibrate|fastcal> [<details>]
+ *            merging modes with the same record into one line, and
+ *            cmcalibrate's guard against replacing E-value
+ *            parameters by accident reads it back
+ *            (cm_GetEvalueSource()). Call it whenever a program
+ *            stores parameters for some modes of a set; a record
+ *            replaces any earlier one for those modes. A mode's
+ *            record is written only while the CM carries the mode.
+ *            (briefs 26_0821-223/26_0821-224)
+ *
+ * Returns:   <eslOK> on success; <eslEINVAL> on a bad <evset>,
+ *            <modemask> or <evsrc>, or <details> containing a
+ *            newline; <eslEMEM> on allocation failure.
+ */
+int
+cm_SetEvalueSource(CM_t *cm, int evset, int modemask, int evsrc, const char *details)
+{
+  char *prog;
+  char *rec = NULL;
+  int   m;
+  int   status;
+
+  if (evset != CM_EVSET_NULL3 && evset != CM_EVSET_NONULL3) return eslEINVAL;
+  if (modemask == 0 || (modemask & ~EXP_MODES_ALL))          return eslEINVAL;
+  if      (evsrc == CM_EVSRC_CMCALIBRATE) prog = "cmcalibrate";
+  else if (evsrc == CM_EVSRC_FASTCAL)     prog = "fastcal";
+  else return eslEINVAL;
+  if (details != NULL && strpbrk(details, "\r\n") != NULL) return eslEINVAL;
+
+  for (m = 0; m < EXP_NMODES; m++) {
+    if (! (modemask & (1 << m))) continue;
+    if (details != NULL && details[0] != '\0') { if ((status = esl_sprintf(&rec, "%s %s", prog, details)) != eslOK) return status; }
+    else                                        { if ((status = esl_strdup(prog, -1, &rec))               != eslOK) return status; }
+    if (cm->evsrc[evset][m] != NULL) free(cm->evsrc[evset][m]);
+    cm->evsrc[evset][m] = rec;
+    rec = NULL;
+  }
+  return eslOK;
+}
+
+/* Function:  cm_GetEvalueSource()
+ * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
+ *
+ * Purpose:   Return where mode <exp_mode> of <cm>'s E-value parameter
+ *            set <evset> came from: <CM_EVSRC_NONE> if <cm> doesn't
+ *            carry that mode; <CM_EVSRC_UNKNOWN> if it does with no
+ *            EVSOURCE record for it (e.g. a file written by a 1.2
+ *            development build); else <CM_EVSRC_CMCALIBRATE>,
+ *            <CM_EVSRC_FASTCAL>, or <CM_EVSRC_OTHER> for a program
+ *            this version doesn't know. Never inferred from anything
+ *            but the record. If <opt_details> is non-NULL,
+ *            <*opt_details> points at the record's text after the
+ *            program word ("" if none, or if there is no record).
+ *            (briefs 26_0821-223/26_0821-224)
+ */
+int
+cm_GetEvalueSource(const CM_t *cm, int evset, int exp_mode, const char **opt_details)
+{
+  const char *rec;
+  size_t      n;
+  int         evsrc;
+
+  if (opt_details != NULL) *opt_details = "";
+  if (! cm_ExpModeIsValid(cm, evset, exp_mode))        return CM_EVSRC_NONE;
+  if ((rec = cm->evsrc[evset][exp_mode]) == NULL)      return CM_EVSRC_UNKNOWN;
+
+  n = strcspn(rec, " \t");
+  if      (n == strlen("cmcalibrate") && strncmp(rec, "cmcalibrate", n) == 0) evsrc = CM_EVSRC_CMCALIBRATE;
+  else if (n == strlen("fastcal")     && strncmp(rec, "fastcal",     n) == 0) evsrc = CM_EVSRC_FASTCAL;
+  else                                                                         evsrc = CM_EVSRC_OTHER;
+  if (opt_details != NULL) {
+    rec += n;
+    while (*rec == ' ' || *rec == '\t') rec++;
+    *opt_details = rec;
+  }
+  return evsrc;
+}
+
 /* Function: UpdateExpsForDBSize()
  * Date:     EPN, Thu Jan 17 09:38:06 2008
  *
@@ -540,10 +785,15 @@ UpdateExpsForDBSize(CM_t *cm, char *errbuf, double dbsize)
 {
   int i;
   /* contract checks */
-  if(! (cm->flags & CMH_EXPTAIL_STATS)) ESL_FAIL(eslEINCOMPAT, errbuf, "UpdateExpsForDBSize(), cm does not have Exp stats\nYou may need to run cmcalibrate.");
+  /* either set will do: a CM calibrated only with cmcalibrate --nonull3
+   * has the null3-off set alone (brief 26_0821-223) */
+  if(! (cm->flags & (CMH_EXPTAIL_STATS | CMH_EXPTAIL_NONULL3_STATS))) ESL_FAIL(eslEINCOMPAT, errbuf, "UpdateExpsForDBSize(), cm does not have Exp stats\nYou may need to run cmcalibrate.");
 
-  for(i = 0; i < EXP_NMODES; i++) {
-    cm->expA[i]->cur_eff_dbsize = (dbsize / cm->expA[i]->dbsize) * ((double) cm->expA[i]->nrandhits);
+  /* only the modes the CM carries (brief 26_0821-223) */
+  if(cm->flags & CMH_EXPTAIL_STATS) {
+    for(i = 0; i < EXP_NMODES; i++) {
+      if(cm->expA[i]->is_valid) cm->expA[i]->cur_eff_dbsize = (dbsize / cm->expA[i]->dbsize) * ((double) cm->expA[i]->nrandhits);
+    }
   }
 
   /* If a stored null3-OFF set is present (store-both CMs), update its
@@ -553,7 +803,7 @@ UpdateExpsForDBSize(CM_t *cm, char *errbuf, double dbsize)
    * cm_pli_ExpInfoA() and briefs 26_0422-053/26_0422-069. */
   if(cm->flags & CMH_EXPTAIL_NONULL3_STATS) {
     for(i = 0; i < EXP_NMODES; i++) {
-      cm->expA_nonull3[i]->cur_eff_dbsize = (dbsize / cm->expA_nonull3[i]->dbsize) * ((double) cm->expA_nonull3[i]->nrandhits);
+      if(cm->expA_nonull3[i]->is_valid) cm->expA_nonull3[i]->cur_eff_dbsize = (dbsize / cm->expA_nonull3[i]->dbsize) * ((double) cm->expA_nonull3[i]->nrandhits);
     }
   }
 
