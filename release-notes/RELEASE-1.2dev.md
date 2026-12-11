@@ -334,6 +334,14 @@
    ... not matched" warnings to standard output, and in rare cases the
    run could hang. Alignments were not affected.
 
+ * fixes `--mpi` runs of `cmsearch`, `cmscan`, `cmcalibrate` and
+   `cmalign` printing stray bytes after an error message raised by a
+   worker (for example "You may need to run cmcalibrate." followed by
+   garbage characters), because the message was sent without its
+   terminating NUL. A worker's error message longer than 511
+   characters also made the worker read past the end of its message
+   buffer.
+
  * consensus structure lines now annotate single-stranded positions
    between top-level stems as `:` (full WUSS notation) instead of `-`
    or `,` (github issue #69).
