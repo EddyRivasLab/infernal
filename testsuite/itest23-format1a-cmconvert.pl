@@ -112,13 +112,16 @@ sub first_line { my @l = read_lines($_[0]); return (scalar(@l) > 0) ? $l[0] : ""
 sub slurp      { return join("", read_lines($_[0])); }
 sub write_lines { my ($f, @l) = @_; open(my $fh, ">", $f) || die "FAIL: couldn't write $f\n"; print $fh @l; close $fh; }
 # file contents without version-stamp lines (and COM lines if <nocom>),
-# with each run of whitespace collapsed to one space
+# with each run of whitespace collapsed to one space, and the E-value
+# lines' old 1/e names (ECMxx, NONULL3_xx, still in development-build
+# fixtures such as 4.c.cm) mapped to their names since brief
+# 26_0821-224 (ECM_N3ON_xx, ECM_N3OFF_xx); harmless for two 1/a files,
+# whose ECMxx lines are mapped alike
 sub normalized {
     my ($f, $nocom) = @_;
     my @l = grep { ! /^(INFERNAL1|HMMER3)\// } read_lines($f);
     # COM lines differ; F1F2F3CUT (no longer written) and EVSOURCE (1/a
-    # can't store it; converting records Infernal 1.1's cmcalibrate) don't
-    # round-trip through 1/a (brief 26_0821-223)
+    # can't store it) don't round-trip through 1/a (brief 26_0821-223)
     if ($nocom) { @l = grep { ! /^(COM|F1F2F3CUT|EVSOURCE) / } @l; }
-    return join("", map { s/[ \t]+/ /gr } @l);
+    return join("", map { s/[ \t]+/ /gr =~ s/^ECM([LG][CI]) /ECM_N3ON_$1 /r =~ s/^NONULL3_/ECM_N3OFF_/r } @l);
 }

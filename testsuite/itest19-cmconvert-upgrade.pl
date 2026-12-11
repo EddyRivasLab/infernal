@@ -121,7 +121,7 @@ if ($? != 0) { die "FAIL: subtest 3: cmconvert failed\n"; }
 if (stripped($up4) ne stripped($exp1e)) { die "FAIL: subtest 2: --outfmt 1/e and the default convert differently\n"; }
 my @fmt = grep { /^INFERNAL1/ } read_lines($up4);
 if (scalar(@fmt) != 4 || grep { ! /^INFERNAL1\/e/ } @fmt) { die "FAIL: subtest 3: expected 4 INFERNAL1/e CMs\n"; }
-if (join("", grep { /^ECM/ } read_lines($oldcm)) ne join("", grep { /^ECM/ } read_lines($up4))) { die "FAIL: subtest 3: ECM lines changed\n"; }
+if (join("", ecm_values($oldcm)) ne join("", ecm_values($up4))) { die "FAIL: subtest 3: E-value lines changed\n"; }
 if (join("", state_lines($oldcm)) ne join("", state_lines($up4))) { die "FAIL: subtest 3: CM parameters changed\n"; }
 foreach my $opts ("", "--hmmonly") {
     `$builddir/src/cmsearch --cpu 0 $opts $up4 $seqs > /dev/null 2>&1`;
@@ -211,9 +211,13 @@ sub check_prior_error {
     if (index($l[1], "Use $opt1 ") != 0 || index($l[1], " $opt2 ") < 0)          { die "FAIL: subtest 6: error doesn't name $opt1 and $opt2:\n@l"; }
 }
 sub slurp_err   { return join("", read_lines($_[0])); }
-# (NONULL3_ lines too: the INFERNAL1/a intermediate can't store cmbuild's
-# null3-off E-value set, so converting can't restore it)
-sub stripped    { return join("", grep { ! /^(DATE|COM|NONULL3_\S+) / } read_lines($_[0])); }
+# (null3-off E-value lines and their EVSOURCE record too: the INFERNAL1/a
+# intermediate can't store cmbuild's null3-off E-value set, so converting
+# can't restore it)
+sub stripped    { return join("", grep { ! /^(DATE|COM|ECM_N3OFF_\S+) / && ! /^EVSOURCE ECM_N3OFF / } read_lines($_[0])); }
+# the null3-on E-value lines as "<mode> <values>": 1/a's ECMxx and 1/e's
+# ECM_N3ON_xx lines carry the same values (brief 26_0821-224)
+sub ecm_values  { return map { /^ECM(?:_N3ON_)?([LG][CI])\s+(.*)$/ ? "$1 $2\n" : () } read_lines($_[0]); }
 sub header_value {
     my ($f, $tag) = @_;
     foreach my $l (read_lines($f)) { if ($l =~ /^\Q$tag\E\s+(.*?)\s*$/) { return $1; } if ($l =~ /^CM\s*$/) { last; } }
