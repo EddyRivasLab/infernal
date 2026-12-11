@@ -506,7 +506,9 @@ etarget_rule_of_format(int format)
  *            null3-off set is computed from them with fastcal's
  *            corrector, cm_FastCalibrate_Null3OffFromOn() using their
  *            stored tailp (brief 26_0823-032; the tailp choice is brief
- *            26_0823-006's). A 0-bp CM gets the corrector's 0-bp form,
+ *            26_0823-006's) and, for a structured CM, the mu_orig shift
+ *            table fit on cmcalibrate on-sets (briefs 26_0823-039/
+ *            26_0823-041). A 0-bp CM gets the corrector's 0-bp form,
  *            which was fit on Infernal 1.1.5 cmbuild --noss CMs (brief
  *            26_0422-070). A null3-off set already in the file is kept.
  *            A calibrated v1.0 file gets no null3-off set (brief
@@ -586,7 +588,7 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
   if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && ! (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) {
     int m;
     for (m = 0; m < EXP_NMODES; m++) cm->expA[m]->is_valid = TRUE;
-    if ((status = cm_FastCalibrate_Null3OffFromOn(cm, TRUE)) != eslOK)
+    if ((status = cm_FastCalibrate_Null3OffFromOn(cm, FASTCAL_ONSET_CMCALIBRATE)) != eslOK)
       ESL_XFAIL(status, errbuf, "CM %s: failed to compute its null3-off E-value parameters from its E-value parameters", cm->name);
   }
 

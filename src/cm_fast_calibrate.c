@@ -2127,9 +2127,11 @@ cm_FastCalibrate(CM_t *cm)
   }
 
   /* The null3-OFF E-value parameter set (cm->expA_nonull3), derived from the
+  /* The null3-OFF E-value parameter set (cm->expA_nonull3), derived from the
    * final on-set; see cm_FastCalibrate_Null3OffFromOn(). cmbuild's on-set has
-   * a placeholder tailp (0.01), so use the corrector's per-mode t_eff. */
-  if ((status = cm_FastCalibrate_Null3OffFromOn(cm, FALSE)) != eslOK) return status;
+   * a placeholder tailp (0.01), so use the corrector's per-mode t_eff
+   * (FASTCAL_ONSET_LEGACY). */
+  if ((status = cm_FastCalibrate_Null3OffFromOn(cm, FASTCAL_ONSET_LEGACY)) != eslOK) return status;
 
   return eslOK;
 
@@ -2194,6 +2196,82 @@ cm_FastCalibrate_HasEreCells(int is_noss, int clen, int *ret_has)
 }
 
 
+/* null3-off mu_orig shift tables (brief 26_0823-039 "S1"; installed in
+ * brief 26_0823-041): shift = a + b*gc (bits) added to a structured CM's
+ * mu_orig, per on-set source and mode, from the embedded n3corr_v2.json
+ * ("shift_coef"). Loaded on first use by cm_FastCalibrate_Null3OffFromOn(),
+ * separately from the predictor models, so cmconvert doesn't parse those.
+ * A table of zeros gives the corrector of before the shift (stored tailp,
+ * off = on outside the delta-lambda gate). The JSON also restates the
+ * delta-lambda coefficients, gate and t_eff; the loader checks that they
+ * equal the compiled-in ones. */
+static double g_n3shift[3][N_MODES][2];   /* [fastcal_onset_e][MODE_ECMxx][a|b] */
+static int    g_n3shift_loaded = FALSE;
+
+/* load_n3shift()
+ * Incept:    EPN, Fri Dec 11 2026 (w/Claude)
+ *
+ * Purpose:   Load g_n3shift[][][] from n3corr_v2.json: FASTCAL_ONSET_A3
+ *            from "A3_fastcal_onset", FASTCAL_ONSET_CMCALIBRATE from
+ *            "cmcalibrate_onset"; FASTCAL_ONSET_LEGACY is all zeros.
+ *
+ * Returns:   eslOK; eslFAIL if a field is missing or the restated
+ *            corrector constants differ from the compiled-in ones.
+ */
+static int
+load_n3shift(void)
+{
+  static const char *srcname[3] = { NULL, "cmcalibrate_onset", "A3_fastcal_onset" };
+  static const char *mname[N_MODES] = { "LC", "LI", "GC", "GI" };   /* MODE_ECMLC..MODE_ECMGI */
+  ESL_BUFFER *bf  = NULL;
+  ESL_JSON   *pi  = NULL;
+  double     *arr = NULL;
+  int         status = eslFAIL;
+  int         sh, src, m, i, idx, c;
+
+  if (g_n3shift_loaded) return eslOK;
+  if ((status = esl_buffer_OpenMem((const char *) __cm_fast_calibrate_data_n3corr_v2_json,
+                                   (esl_pos_t)    __cm_fast_calibrate_data_n3corr_v2_json_len, &bf)) != eslOK) return status;
+  if ((status = esl_json_Parse(bf, &pi)) != eslOK) goto DONE;
+  status = eslFAIL;
+
+  /* the restated corrector must be the compiled-in one */
+  if ((idx = json_find_key(pi, bf, 0, "dlambda_gate")) < 0 || json_tok_to_double(pi, idx, bf) != NONULL3_GC_GATE) goto DONE;
+  if ((idx = json_find_key(pi, bf, 0, "dlambda_coef")) < 0) goto DONE;
+  for (m = 0; m < N_MODES; m++)
+    {
+      if ((c = json_find_key(pi, bf, idx, mname[m])) < 0 || parse_double_array(pi, bf, c, &arr) != 4) goto DONE;
+      for (i = 0; i < 4; i++) if (arr[i] != nonull3_dlam_coef[m][i]) goto DONE;
+      free(arr); arr = NULL;
+    }
+  if ((idx = json_find_key(pi, bf, 0, "teff_legacy_FALSE_path")) < 0) goto DONE;
+  for (m = 0; m < N_MODES; m++)
+    if ((c = json_find_key(pi, bf, idx, mname[m])) < 0 || json_tok_to_double(pi, c, bf) != nonull3_teff[m]) goto DONE;
+
+  if ((sh = json_find_key(pi, bf, 0, "shift_coef")) < 0) goto DONE;
+  for (m = 0; m < N_MODES; m++) g_n3shift[FASTCAL_ONSET_LEGACY][m][0] = g_n3shift[FASTCAL_ONSET_LEGACY][m][1] = 0.;
+  for (src = FASTCAL_ONSET_CMCALIBRATE; src <= FASTCAL_ONSET_A3; src++)
+    {
+      if ((idx = json_find_key(pi, bf, sh, srcname[src])) < 0) goto DONE;
+      for (m = 0; m < N_MODES; m++)
+        {
+          if ((c = json_find_key(pi, bf, idx, mname[m])) < 0 || parse_double_array(pi, bf, c, &arr) != 2) goto DONE;
+          g_n3shift[src][m][0] = arr[0];
+          g_n3shift[src][m][1] = arr[1];
+          free(arr); arr = NULL;
+        }
+    }
+  g_n3shift_loaded = TRUE;
+  status = eslOK;
+
+ DONE:
+  if (arr) free(arr);
+  if (pi)  esl_json_Destroy(pi);
+  esl_buffer_Close(bf);
+  return status;
+}
+
+
 /* Function:  cm_FastCalibrate_Null3OffFromOn()
  *
  * Purpose:   Compute the null3-OFF E-value parameter set <cm->expA_nonull3>
@@ -2208,14 +2286,28 @@ cm_FastCalibrate_HasEreCells(int is_noss, int clen, int *ret_has)
  *            mode:
  *              lambda_off    = lambda_on + dlambda(gc, log10 clen)
  *              mu_extrap_off = mu_orig_on - ln(1/t) / lambda_off
- *            with mu_orig, K (nrandhits), dbsize and tailp reused from the
- *            on-set; lambda_off <= 0 keeps off = on.
+ *            with mu_orig (before any shift, below), K (nrandhits), dbsize
+ *            and tailp reused from the on-set; lambda_off <= 0 keeps the
+ *            on-set's lambda.
  *
- *            <use_onset_tailp> selects t: FALSE = the corrector's fixed
- *            per-mode t_eff (for cmbuild's predicted on-set, whose stored
- *            tailp is a placeholder); TRUE = the on-set's own stored tailp
- *            (for an on-set fit by cmcalibrate, where mu_orig and mu_extrap
- *            are related through that tailp). On the paired cmcalibrate
+ *            <onset_src> (a fastcal_onset_e) says where the on-set came
+ *            from, which selects t and, for structured CMs, a mu_orig
+ *            shift (brief 26_0823-039 "S1", installed in brief
+ *            26_0823-041):
+ *              FASTCAL_ONSET_LEGACY: t = the corrector's fixed per-mode
+ *                t_eff (cmbuild's older predictors, whose stored tailp is
+ *                a placeholder); no shift. Off = on outside the gate.
+ *              FASTCAL_ONSET_CMCALIBRATE (cmconvert, an on-set fit by
+ *                cmcalibrate) and FASTCAL_ONSET_A3 (cmbuild's
+ *                composition-blend predictor): t = the on-set's stored
+ *                tailp, and every structured CM, inside the gate or not,
+ *                gets
+ *                  mu_orig_off   = mu_orig_on + a + b*gc
+ *                  mu_extrap_off = mu_orig_off - ln(1/t) / lambda_off
+ *                with (a, b) from that source's table (n3corr_v2.json).
+ *                A mode whose (a, b) is (0, 0) keeps the unshifted
+ *                corrector exactly (off = on outside the gate).
+ *            0-bp CMs never get a shift. On the paired cmcalibrate
  *            null3-on/off data the corrector was fit to, TRUE gives fewer
  *            AT-rich family x mode cells > 2x permissive at E = 1: with
  *            the current (structured-only) coefficients, 67 vs 74 of 148
@@ -2223,11 +2315,12 @@ cm_FastCalibrate_HasEreCells(int is_noss, int clen, int *ret_has)
  *            earlier coefficients, 84 vs 89 of 168 cells, 0-bp families
  *            dispatched as here (off = on gives 132) (brief 26_0823-006).
  *
- * Returns:   eslOK on success; eslEINVAL if <cm> has no valid on-set;
- *            eslEMEM on allocation failure.
+ * Returns:   eslOK on success; eslEINVAL if <cm> has no valid on-set or
+ *            <onset_src> is not a fastcal_onset_e; eslEMEM on
+ *            allocation failure; eslFAIL if the shift tables fail to load.
  */
 int
-cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int use_onset_tailp)
+cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int onset_src)
 {
   static const int inf_to_model_mode[EXP_NMODES] = {
     MODE_ECMGC,  /* EXP_CM_GC = 0 */
@@ -2239,6 +2332,8 @@ cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int use_onset_tailp)
   double gc, lc, gate;
   int    apply_off;
 
+  if (onset_src != FASTCAL_ONSET_LEGACY && onset_src != FASTCAL_ONSET_CMCALIBRATE && onset_src != FASTCAL_ONSET_A3) return eslEINVAL;
+  if (load_n3shift() != eslOK) return eslFAIL;
   if (cm->expA == NULL || ! (cm->flags & CMH_EXPTAIL_STATS)) return eslEINVAL;
   for (i = 0; i < EXP_NMODES; i++)
     if (cm->expA[i] == NULL || ! cm->expA[i]->is_valid) return eslEINVAL;
@@ -2272,24 +2367,29 @@ cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int use_onset_tailp)
      * NOSS, a glocal mode that is not corrected) */
     CopyExpInfo(cm->expA[i], cm->expA_nonull3[i]);
 
-    if (apply_off) {
+    {
       int    mmode   = inf_to_model_mode[i];
+      double teff    = (onset_src != FASTCAL_ONSET_LEGACY) ? cm->expA[i]->tailp
+                     : (is_noss ? nonull3_noss_teff[mmode] : nonull3_teff[mmode]);
+      double lam_on  = cm->expA[i]->lambda;
+      double lam_off = lam_on;
+      /* mu_orig shift: structured CMs only, any gc (brief 26_0823-039) */
+      double sa      = is_noss ? 0. : g_n3shift[onset_src][mmode][0];
+      double sb      = is_noss ? 0. : g_n3shift[onset_src][mmode][1];
+      int    shifted = (sa != 0. || sb != 0.) && gc >= 0.0;
       /* NOSS corrects only the local modes; STR corrects all 4. */
-      int    correct = is_noss ? (mmode == MODE_ECMLC || mmode == MODE_ECMLI) : 1;
+      int    correct = apply_off && (is_noss ? (mmode == MODE_ECMLC || mmode == MODE_ECMLI) : 1);
       if (correct) {
-        double lam_on  = cm->expA[i]->lambda;
-        double dlam    = is_noss ? nonull3_noss_dlam(mmode, gc, lc)
-                                 : nonull3_dlam     (mmode, gc, lc);
-        double teff    = use_onset_tailp ? cm->expA[i]->tailp
-                       : (is_noss ? nonull3_noss_teff[mmode] : nonull3_teff[mmode]);
-        double lam_off = lam_on + dlam;
-        if (lam_off > 0.0 && teff > 0.0) {   /* else: degeneracy guard -> keep off=on */
-          double mu_orig_on = cm->expA[i]->mu_orig;
-          cm->expA_nonull3[i]->lambda    = lam_off;
-          cm->expA_nonull3[i]->mu_orig   = mu_orig_on;   /* delta mu_orig = 0 (brief 068/070) */
-          cm->expA_nonull3[i]->mu_extrap = mu_orig_on - log(1.0 / teff) / lam_off;
-          /* nrandhits (K), dbsize, tailp reused via CopyExpInfo */
-        }
+        double dlam  = is_noss ? nonull3_noss_dlam(mmode, gc, lc)
+                               : nonull3_dlam     (mmode, gc, lc);
+        if (lam_on + dlam > 0.0 && teff > 0.0) lam_off = lam_on + dlam;   /* else: degeneracy guard, keep lambda */
+      }
+      if ((lam_off != lam_on || shifted) && teff > 0.0) {
+        double mu_orig_off = cm->expA[i]->mu_orig + (shifted ? sa + sb * gc : 0.);
+        cm->expA_nonull3[i]->lambda    = lam_off;
+        cm->expA_nonull3[i]->mu_orig   = mu_orig_off;   /* unshifted: delta mu_orig = 0 (brief 068/070) */
+        cm->expA_nonull3[i]->mu_extrap = mu_orig_off - log(1.0 / teff) / lam_off;
+        /* nrandhits (K), dbsize, tailp reused via CopyExpInfo */
       }
     }
     cm->expA_nonull3[i]->is_valid = TRUE;

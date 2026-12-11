@@ -30,6 +30,7 @@
 #           feeds SetExpInfo()'s mu_orig argument directly.
 # brief 26_0823-041:
 #           v55_{large,huge} and v55_K_{large,huge} local cells refit with a capped gc input.
+#           n3corr_v2.json (null3-off mu_orig shift tables).
 
 set -e
 
@@ -60,6 +61,7 @@ JSONS=(
   "${JSON_DIR}/ere_predictor_huge_str.json"
   "${JSON_DIR}/ere_predictor_tiny_noss.json"
   "${JSON_DIR}/ere_predictor_small_noss.json"
+  "${JSON_DIR}/n3corr_v2.json"
 )
 
 # Verify all JSONs are accessible

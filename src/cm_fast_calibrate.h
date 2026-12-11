@@ -15,15 +15,34 @@
  */
 extern int  cm_FastCalibrate(CM_t *cm);
 
+/* Sources of a null3-ON E-value parameter set, for
+ * cm_FastCalibrate_Null3OffFromOn() (brief 26_0823-039/26_0823-041):
+ *   FASTCAL_ONSET_LEGACY      - cmbuild's older predictors (short CMs,
+ *                               0-bp CMs, large/huge, the ere predictor),
+ *                               whose stored tailp is a placeholder: fixed
+ *                               per-mode t_eff, no mu_orig shift.
+ *   FASTCAL_ONSET_CMCALIBRATE - fit by cmcalibrate (cmconvert): stored
+ *                               tailp, plus the cmcalibrate mu_orig shift
+ *                               table for structured CMs.
+ *   FASTCAL_ONSET_A3          - cmbuild's composition-blend predictor
+ *                               (structured, 40 <= clen <= 699): stored
+ *                               tailp, plus the A3 mu_orig shift table.
+ */
+enum fastcal_onset_e {
+  FASTCAL_ONSET_LEGACY      = 0,
+  FASTCAL_ONSET_CMCALIBRATE = 1,
+  FASTCAL_ONSET_A3          = 2
+};
+
 /* cm_FastCalibrate_Null3OffFromOn()
  *   Compute cm->expA_nonull3 (null3-OFF E-value parameters) from the
- *   null3-ON set in cm->expA with the gated delta-lambda corrector.
- *   use_onset_tailp: FALSE = fixed per-mode t_eff (cmbuild's predicted
- *   on-set); TRUE = each mode's stored tailp (an on-set fit by cmcalibrate).
- *   Called by cm_FastCalibrate() with FALSE.
- *   Returns eslOK, eslEINVAL (no valid on-set) or eslEMEM.
+ *   null3-ON set in cm->expA with the gated delta-lambda corrector and,
+ *   for structured CMs, a mu_orig shift selected by <onset_src>
+ *   (a fastcal_onset_e).
+ *   Returns eslOK, eslEINVAL (no valid on-set or bad <onset_src>),
+ *   eslEMEM, or eslFAIL if the shift tables fail to load.
  */
-extern int  cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int use_onset_tailp);
+extern int  cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int onset_src);
 
 /* cm_FastCalibrate_HasErePredictor()
  *   Set *ret_has TRUE if the ere predictor has a lambda cell for any ECM
