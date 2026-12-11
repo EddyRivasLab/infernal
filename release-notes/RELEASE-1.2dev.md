@@ -80,13 +80,16 @@
    CM whenever the file is read, and the file stores only their
    E-value parameters. The format also adds the null3-off E-value
    parameters above and consensus pseudoknot annotation (`PKNOT`).
-   Each set of CM E-value parameters records where it came from, on
-   an `EVSOURCE` line (`cmcalibrate` and its settings, or `cmbuild`'s
-   fast calibration); `cmconvert` records Infernal 1.1's
-   `cmcalibrate` for a calibrated 1.1 model. A CM may carry E-value
-   parameters for only some of the four search modes (local/glocal,
-   CYK/Inside); `cmsearch` and `cmscan` then refuse a search that
-   needs a missing mode, naming it, as they refuse an uncalibrated CM.
+   The CM E-value lines are renamed `ECM_N3ON_LC`, `_GC`, `_LI` and
+   `_GI` (Infernal 1.1's `ECMLC` etc.), and `ECM_N3OFF_LC` etc. for the
+   null3-off set. The file records where each search mode's CM E-value
+   parameters came from, on `EVSOURCE` lines (`cmcalibrate` and its
+   settings, or `cmbuild`'s fast calibration); `cmconvert` records
+   Infernal 1.1's `cmcalibrate` for a calibrated 1.1 model. A CM may
+   carry E-value parameters for only some of the four search modes
+   (local/glocal, CYK/Inside); `cmsearch` and `cmscan` then refuse a
+   search that needs a missing mode, naming it, as they refuse an
+   uncalibrated CM.
    Infernal 1.1 cannot read `INFERNAL1/e` files: it stops with a file
    format error rather than misreading them.
 
@@ -101,7 +104,7 @@
 
  * **`cmcalibrate` no longer replaces existing E-value parameters
    unless told to.** If a CM already has E-value parameters in the
-   set a run would write, `cmcalibrate` stops before doing any work,
+   modes a run would write, `cmcalibrate` stops before doing any work,
    says where the existing parameters came from (for an earlier
    `cmcalibrate` run, with its settings), and leaves the file
    unchanged. Give `--replace-cmcalibrate` to replace parameters from

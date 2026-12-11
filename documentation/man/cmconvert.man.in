@@ -62,11 +62,15 @@ does, so the output CM is the one that
 would have written, without needing the CM's training alignment.
 The CM itself and its own E-value parameters (from
 .BR cmcalibrate )
-are unchanged; the output records that those came from
+are unchanged; if the file was written by Infernal 1.1 (or v1.0), the
+output records that those came from that version's
 .B cmcalibrate
 (an
 .B EVSOURCE
-line). CMs already in the current format are written unchanged.
+line). An INFERNAL1/a file written by a later version (with
+.BR "cmconvert --outfmt 1/a" )
+gets no such record, so the source of its E-value parameters is
+unknown. CMs already in the current format are written unchanged.
 
 .PP
 How the HMM-only search HMM is made, and the calibration settings,

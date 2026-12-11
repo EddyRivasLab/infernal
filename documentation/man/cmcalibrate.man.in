@@ -147,20 +147,23 @@ convert it once with
 .PP
 .B cmcalibrate
 does not replace existing E-value parameters unless you say which
-kind it may replace. Each set of E-value parameters in a CM file
-records where it came from (an
-.B EVSOURCE
-line): from
+kind it may replace. A CM file records where the E-value parameters
+of each search mode (local or glocal, CYK or Inside) came from
+.RB ( EVSOURCE
+lines): from
 .BR cmbuild 's
 fast calibration, or from an earlier
 .B cmcalibrate
 run, with that run's settings. If a CM already has E-value parameters
-in the set this run would write (the null3-off set with
+for a mode this run would write (all four modes of the null3-off set
+with
 .BR --nonull3 ,
-else the default set),
+else of the default set),
 .B cmcalibrate
 stops before doing any work, lists each such CM and where its
-parameters came from, and leaves the file unchanged. Rerun it with
+parameters came from (for each group of modes, if they came from
+different places), and leaves the file unchanged. Modes the CM has no
+parameters for are added without either option. Rerun it with
 .B --replace-fastcal
 to replace parameters from
 .BR cmbuild ,
@@ -168,9 +171,9 @@ with
 .B --replace-cmcalibrate
 to replace parameters from an earlier
 .B cmcalibrate
-run, or with both. Parameters of unknown source (in a file written by
-a development version of Infernal 1.2) may be replaced with either
-option. Pipelines that recalibrate CMs on purpose should give the
+run, or with both (for a CM whose modes came from both). Parameters
+of unknown source (for example, in a file written by a development
+version of Infernal 1.2) may be replaced with either option. Pipelines that recalibrate CMs on purpose should give the
 option they need.
 
 .SH OPTIONS
