@@ -8,21 +8,33 @@
 #    parameters included: --ere 0.59 on Vault.sto (its default target),
 #    and --enone and a below-floor --ere 0.3 on se.sto (3 sequences,
 #    clen 24: default weighting already ends at eff seq # = nseq).
-# 2. --eset prints a WARNING that predicted E-values are less certain,
-#    and still writes E-value parameters; a default build prints no
-#    such WARNING.
+# 2. --eset prints a WARNING that predicted E-values are less accurate,
+#    and per model a WARNING with --eset's ratio to the default eff seq #
+#    and the accuracy measured in that ratio band, and still writes
+#    E-value parameters; a default build prints neither WARNING.
 # 3. --eforce at an unreachable --ere target (--ere 2.0 on Vault.sto)
 #    writes no ECM or NONULL3 lines and prints a WARNING.
 # 4. A 0-bp model with clen > 300 (Plant_SRP.sto with --noss, clen
 #    305): the default build has E-value parameters; an entropy-
 #    modified build (--enone) has none and prints a WARNING. cmsearch
 #    searches it by default (HMM-only), and refuses --nohmmonly.
+# 5. An entropy-modified build whose relative entropy is below the
+#    default target (--eset 1 on Vault, about 0.2x its default eff seq
+#    #) gets the default predictor, whose E-value parameters for this
+#    model carry a fitted tailp; a raised one (--eset 20) gets the ere
+#    predictor, which writes tailp 0.010000 (brief 26_0823-041).
+# 6. --ere 2.0 --emaxseq 1e6 on Vault (the target is missed even at
+#    eff seq # 1e6, like an unreachable --eforce): no ECM or NONULL3
+#    lines and a WARNING (brief 26_0823-041).
+# 7. --eset outside the measured ratio range to the default eff seq #
+#    (--eset 0.01 and --eset 2000 on Vault): no ECM or NONULL3 lines
+#    and a WARNING; no per-model accuracy WARNING (brief 26_0823-041).
 #
 # Usage:    ./itest28-fastcal-dispatch.pl <builddir> <srcdir> <tmpfile prefix>
 # Example:  ./itest28-fastcal-dispatch.pl ..         ..       tmpfoo
 #
 # EPN, Wed Nov 25 2026 (w/Claude)
-# brief 26_0823-031
+# brief 26_0823-031; subtests 5-7 brief 26_0823-041
 
 BEGIN {
     $builddir = shift;
@@ -50,7 +62,8 @@ my @tmpfiles = ();
 sub tmp { my $f = "$tmppfx.$_[0]"; push @tmpfiles, $f; unlink $f if -e $f; return $f; }
 my $err   = tmp("err");
 my $noev  = qr/^# WARNING: \S+: NO E-value statistics were written/;
-my $esetw = qr/^# WARNING: E-value parameters that cmbuild predicts are less certain for --eset models/;
+my $esetw = qr/^# WARNING: E-value parameters that cmbuild predicts are less accurate for --eset models/;
+my $esetm = qr/^# WARNING: \S+: --eset \S+ is \S+x its default effective sequence number \(\S+\);/;
 
 # build(): run cmbuild with <opts> on alignment <a>; return (cm file, output file)
 sub build {
@@ -76,8 +89,10 @@ if (strip($s03)   ne strip($sdef)) { die "FAIL: subtest 1: cmbuild --ere 0.3 on 
 my ($vset, $vset_out) = build("vset", "--eset 5", "Vault");
 my $n = grep { $_ =~ $esetw } read_lines($vset_out);
 if ($n != 1)          { die "FAIL: subtest 2: cmbuild --eset printed $n --eset WARNING lines, expected 1\n"; }
+$n = grep { $_ =~ $esetm } read_lines($vset_out);
+if ($n != 1)          { die "FAIL: subtest 2: cmbuild --eset printed $n per-model --eset WARNING lines, expected 1\n"; }
 if (nev($vset) == 0)  { die "FAIL: subtest 2: cmbuild --eset wrote no ECM lines\n"; }
-if (grep { $_ =~ $esetw } read_lines($vdef_out)) { die "FAIL: subtest 2: default build printed the --eset WARNING\n"; }
+if (grep { $_ =~ $esetw || $_ =~ $esetm } read_lines($vdef_out)) { die "FAIL: subtest 2: default build printed an --eset WARNING\n"; }
 
 # 3.
 my ($vunr, $vunr_out) = build("vunr", "--ere 2.0 --eforce", "Vault");
@@ -99,6 +114,28 @@ if ($? != 0) { die "FAIL: subtest 4: default cmsearch with the uncalibrated 0-bp
 `$builddir/src/cmsearch --cpu 1 --nohmmonly $pmod $seqfile > $sout 2> $err`;
 if ($? == 0) { die "FAIL: subtest 4: cmsearch --nohmmonly with the uncalibrated 0-bp CM succeeded\n"; }
 if (slurp($err) !~ /cmcalibrate/) { die "FAIL: subtest 4: cmsearch --nohmmonly error doesn't mention cmcalibrate:\n" . slurp($err); }
+
+# 5.
+my ($vlow)  = build("vlow",  "--eset 1",  "Vault");
+my ($vhigh) = build("vhigh", "--eset 20", "Vault");
+if (nev($vlow) == 0 || nev($vhigh) == 0) { die "FAIL: subtest 5: an --eset build of Vault wrote no ECM lines\n"; }
+if (grep { $_ =~ /^ECM\S*\s.*\s0\.010000\s*$/ } read_lines($vlow))  { die "FAIL: subtest 5: --eset 1 (lowered) build has tailp 0.010000: not the default predictor\n"; }
+if (grep { $_ =~ /^ECM\S*\s.*\s0\.010000\s*$/ } read_lines($vhigh)) { } else { die "FAIL: subtest 5: --eset 20 (raised) build has no tailp 0.010000: not the ere predictor\n"; }
+
+# 6.
+my ($vemx, $vemx_out) = build("vemx", "--ere 2.0 --emaxseq 1e6", "Vault");
+if (nev($vemx) != 0) { die "FAIL: subtest 6: --ere 2.0 --emaxseq 1e6 build wrote ECM/NONULL3 lines\n"; }
+$n = grep { $_ =~ $noev } read_lines($vemx_out);
+if ($n != 1) { die "FAIL: subtest 6: --ere 2.0 --emaxseq 1e6 build printed $n no-E-value WARNING lines, expected 1\n"; }
+
+# 7.
+for my $x ("0.01", "2000") {
+    my ($vr, $vr_out) = build("vr$x", "--eset $x", "Vault");
+    if (nev($vr) != 0) { die "FAIL: subtest 7: --eset $x build wrote ECM/NONULL3 lines\n"; }
+    $n = grep { $_ =~ $noev } read_lines($vr_out);
+    if ($n != 1) { die "FAIL: subtest 7: --eset $x build printed $n no-E-value WARNING lines, expected 1\n"; }
+    if (grep { $_ =~ $esetm } read_lines($vr_out)) { die "FAIL: subtest 7: --eset $x build printed a per-model accuracy WARNING\n"; }
+}
 
 foreach my $f (@tmpfiles) { unlink $f if -e $f; }
 print "ok\n";
