@@ -1067,7 +1067,7 @@ cm_p7_HMMOnlyPredictor(CM_t *cm)
  *           EgfN      - number of sequences to sample for glocal Fwd; the tau
  *                       shrinkage is applied at this N (gfcalib_shrink_tau(); brief
  *                       26_0824-106), so callers with a fixed N (cmconvert's v1.0
- *                       path, 200; cmbuild --Efitlam, 10000) get the right correction
+ *                       path, 200; cmbuild --Ebig, 10000) get the right correction
  *           ElfT      - fraction of tail mass to fit for  local Fwd (usually (HMMER3 is) 0.04)
  *           EgfT      - fraction of tail mass to fit for glocal Fwd
  *           seed      - RNG seed for calibration (0=one-time arbitrary)

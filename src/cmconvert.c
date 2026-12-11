@@ -493,7 +493,8 @@ etarget_rule_of_format(int format)
  *            - The calibration settings are cmbuild's defaults,
  *              changed by any of cmbuild's calibration options on its
  *              COM line (--ElL, --EgL, --Elcmult, --Egcmult, --EmN,
- *              --EvN, --ElfN, --EgfN, --Elftp, --Egftp, --Efitlam,
+ *              --EvN, --ElfN, --EgfN, --Elftp, --Egftp, --Ebig
+ *              (or its 1.1 name --Efitlam),
  *              --Eseed), as cmbuild applies them. (Model libraries of
  *              long CMs are often built with small --EmN etc.)
  *            The CM's own E-value parameters (ECM lines, from
@@ -556,7 +557,7 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
   else if (comlog_cmbuild_number(cm->comlog, "--Elcmult", &x)) co.lmsvL = co.lvitL = co.lfwdL = x * cm->clen;
   if      (comlog_cmbuild_number(cm->comlog, "--EgL",     &x)) co.gfwdL = (int) x;
   else if (comlog_cmbuild_number(cm->comlog, "--Egcmult", &x)) co.gfwdL = x * cm->clen;
-  if (comlog_cmbuild_option(cm->comlog, "--Efitlam", NULL)) {
+  if (comlog_cmbuild_option(cm->comlog, "--Ebig", NULL) || comlog_cmbuild_option(cm->comlog, "--Efitlam", NULL)) {
     co.lmsvN = co.lvitN = co.lfwdN = 10000;
     co.lftailp = 0.01;
     if (! do_sim) { co.gfwdN = 10000; co.gftailp = 0.01; }

@@ -62,7 +62,14 @@
      Use `--nohmmonly` for the 1.1 behavior.
    - New option `--hmmwindows`: with `--hmmonly` and `--noali`, stop
      after the third filter stage (Forward) and report the target
-     windows that survive it instead of hits.
+     windows that survive it instead of hits. It replaces the 1.1
+     developer option `--trmF3`, which is removed.
+
+ * **`cmbuild --Efitlam` (a developer option) is renamed `--Ebig`.**
+   It never fitted lambda; it calibrates the CM's HMMs with 10,000
+   sampled sequences and a 0.01 tail fraction. `cmconvert` still
+   recognizes `--Efitlam` on the command line recorded in older CM
+   files.
 
  * **`cmbuild` now calibrates E-value statistical parameters
    automatically**, using a fast analytical predictor

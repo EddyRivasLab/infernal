@@ -134,7 +134,7 @@ static ESL_OPTIONS options[] = {
   { "--Ereal",   eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,        "sample realistic, not iid genomic seqs, for p7 calibration",  107 },
   { "--Enull3",  eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,        "use null3 correction in p7 calibrations",                     107 },
   { "--Ebias",   eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,        "use bias correction in p7 calibrations",                      107 },
-  { "--Efitlam", eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,        "fit lambda, don't use a fixed one near 0.693",                107 },
+  { "--Ebig",    eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,        "calibrate HMMs with 10000 samples and a 0.01 tail (slower)",  107 },
   { "--Elcmult", eslARG_REAL,   "2.0", NULL, "x>0.",  NULL,  NULL, NULL,        "length of seqs to search for local stats is <x> * cm->clen",  107 },
   { "--Egcmult", eslARG_REAL,   "2.0", NULL, "x>0.",  NULL,  NULL, NULL,        "length of seqs to search for glocal stats is <x> * cm->clen", 107 },
   { "--ElL",     eslARG_INT,     NULL, NULL, "n>0",   NULL,  NULL, "--Elcmult", "length of seqs to search for local stats is <n>",             107 },
@@ -870,7 +870,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
   if (esl_opt_IsUsed(go, "--Ereal"))       { fprintf(ofp, "# sample realistic, not iid seqs for HMM calibration: yes\n"); }
   if (esl_opt_IsUsed(go, "--Enull3"))      { fprintf(ofp, "# use null3 correction during HMM calibration:        yes\n"); }
   if (esl_opt_IsUsed(go, "--Ebias"))       { fprintf(ofp, "# use bias correction during HMM calibration:         yes\n"); }
-  if (esl_opt_IsUsed(go, "--Efitlam"))     { fprintf(ofp, "# fit lambda for HMM calibration:                     yes\n"); }
+  if (esl_opt_IsUsed(go, "--Ebig"))        { fprintf(ofp, "# large samples for HMM calibration:                  yes\n"); }
   if (esl_opt_IsUsed(go, "--Elcmult"))     { fprintf(ofp, "# cm->clen multiplier for HMM local calib seq len:    %f\n", esl_opt_GetReal(go, "--Elcmult")); }
   if (esl_opt_IsUsed(go, "--Egcmult"))     { fprintf(ofp, "# cm->clen multiplier for HMM glocal calib seq len:   %f\n", esl_opt_GetReal(go, "--Egcmult")); }
   if (esl_opt_IsUsed(go, "--ElL"))         { fprintf(ofp, "# seq length for local filter HMM calibration:        %d\n", esl_opt_GetInteger(go, "--ElL")); }
@@ -2748,7 +2748,7 @@ build_and_calibrate_p7_filter(const ESL_GETOPTS *go, const struct cfg_s *cfg, ch
    * cm_p7_CalibrateDerivedFilterHMMs() decides from the CM as written
    * (briefs 26_0824-099/26_0824-102)). The glocal Fwd sample
    * size and tail fraction default to 5000 and 0.05 (brief 26_0824-086),
-   * overriding both the option-table defaults and --Efitlam's, unless
+   * overriding both the option-table defaults and --Ebig's, unless
    * --EgfN/--Egftp were typed (brief 26_0824-087).
    */
   do_sim = (esl_opt_GetBoolean(go, "--Esim") || esim_forced_by(go, TRUE) != NULL) ? TRUE : FALSE;
@@ -2782,7 +2782,7 @@ build_and_calibrate_p7_filter(const ESL_GETOPTS *go, const struct cfg_s *cfg, ch
     co.gfwdL = esl_opt_GetReal(go, "--Egcmult") * cm->clen;
   }
 
-  if(esl_opt_GetBoolean(go, "--Efitlam")) { 
+  if(esl_opt_GetBoolean(go, "--Ebig")) { /* was --Efitlam, which never fitted lambda */
     co.lmsvN   = 10000;
     co.lvitN   = 10000;
     co.lfwdN   = 10000;

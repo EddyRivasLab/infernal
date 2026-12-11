@@ -689,7 +689,7 @@
 1  exercise  build:se/Ereal        @src/cmbuild@ -F --Ereal %SE.CM% !testsuite/se.sto!
 1  exercise  build:se/Enull3       @src/cmbuild@ -F --Enull3 %SE.CM% !testsuite/se.sto!
 1  exercise  build:se/Ebias        @src/cmbuild@ -F --Ebias %SE.CM% !testsuite/se.sto!
-1  exercise  build:se/Efitlam      @src/cmbuild@ -F --Efitlam %SE.CM% !testsuite/se.sto!
+1  exercise  build:se/Ebig         @src/cmbuild@ -F --Ebig %SE.CM% !testsuite/se.sto!
 1  exercise  build:se/Elcmult      @src/cmbuild@ -F --Elcmult 1.5 %SE.CM% !testsuite/se.sto!
 1  exercise  build:se/Egcmult      @src/cmbuild@ -F --Egcmult 2.5 %SE.CM% !testsuite/se.sto!
 1  exercise  build:se/ElL          @src/cmbuild@ -F --ElL 200 %SE.CM% !testsuite/se.sto!
