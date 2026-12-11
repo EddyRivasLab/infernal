@@ -137,6 +137,8 @@ static int   pli_check_overlap_envelopes(int64_t **sAA, int64_t **eAA, int *nA, 
  *            | --noF2b      |  turn off Viterbi composition bias filter    |   FALSE   |
  *            | --noF3b      |  turn off local forward bias filter          |   FALSE   |
  *            | --noF4b      |  turn off glocal forward bias filter         |   FALSE   |
+ *            | --noF4bsplit |  don't rescore pieces of merged windows      |   FALSE   |
+ *            |              |  that fail the glocal forward bias filter    |           |
  *            | --doF5b      |  turn on  per-envelope bias filter           |   TRUE    |
  * *** options for defining filter thresholds, usually NULL bc set in DB-size dependent manner
  *            | --F1         |  Stage 1  (MSV)         P value threshold    |    NULL   |
@@ -737,6 +739,7 @@ cm_pipeline_Create(ESL_GETOPTS *go, ESL_ALPHABET *abc, int clen_hint, int L_hint
   if(esl_opt_GetBoolean(go, "--noF2b"))    pli->do_vitbias  = FALSE;
   if(esl_opt_GetBoolean(go, "--noF3b"))    pli->do_fwdbias  = FALSE;
   if(esl_opt_GetBoolean(go, "--noF4b"))    pli->do_gfwdbias = FALSE;
+  if(esl_opt_GetBoolean(go, "--noF4bsplit")) pli->do_f4bsplit = FALSE;
   if(esl_opt_GetBoolean(go, "--doF5b"))    pli->do_edefbias = TRUE;
 
   /* set HMM only thresholds and filter stage on/off parameters, these
@@ -3958,7 +3961,7 @@ pli_p7_split_window(CM_PIPELINE *pli, int i, int *nwin, int64_t **ws, int64_t **
  *            is not simply discarded: it is split into overlapping
  *            pieces of length 2W, which are scored like any other
  *            window (see pli_p7_split_window()). This is on unless
- *            pli->do_f4bsplit is FALSE.
+ *            pli->do_f4bsplit is FALSE (--noF4bsplit).
  *
  *            In a normal pipeline run, this function call should be
  *            just after a call to pli_p7_filter() and just
