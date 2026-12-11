@@ -97,6 +97,7 @@
 #define DEFAULT_HB_MXSIZE_MAX_W     3000.          /* a CM window size (cm->W) of this or higher results in max matrix size (DEFAULT_HB_MXSIZE_MAX_MB) */
 #define DEFAULT_HB_MXSIZE_MIN_MB    256.           /* minimum for auto-determined maximum HMM banded matrix size */
 #define DEFAULT_HB_MXSIZE_MIN_W     1000.          /* a CM window size (cm->W) of this or lower results in min matrix size (DEFAULT_HB_MXSIZE_MIN_MB) */
+#define DEFAULT_F4BSPLIT_P          1e-3           /* max glocal Forward P-value for rescoring pieces of a merged window that fails the gFwd bias filter */
 #define CM_KMERCHAIN_DEFAULT_MINM   4000           /* cmalign: models with CLEN > this get kmerchain p7 bands by default (brief 26_0821-155) */
 #define CM_CP9ENV_DEFAULT_MINM      1000           /* cmalign: structured models with CM_CP9ENV_DEFAULT_MINM <= CLEN <= CM_KMERCHAIN_DEFAULT_MINM get CP9-envelope bands by default (brief 26_0821-219) */
 #define CM_CP9ENV_DELTA             20000          /* CP9 envelope margin, milli-bits (20 bits; brief 26_0821-206) */
@@ -2641,6 +2642,7 @@ typedef struct cm_pipeline_s {
   double  F2b;		        /* bias-corrected Viterbi filter threshold  */
   double  F3b;		        /* bias-corrected Forward filter threshold  */
   double  F4b;		        /* bias-corrected gloc Forward filter threshold */
+  double  F4bsplitP;	        /* split a merged window failing F4b only if its F4 P-value is <= this */
   double  F5b;		        /* bias-corrected env def filter threshold  */
   /* original (pipeline-default) F1/F2/F3 thresholds, saved before any
    * per-CM override (CMH_FILTER_PVAL_CUTOFFS). Used in cm_pli_NewModel()
@@ -2674,6 +2676,7 @@ typedef struct cm_pipeline_s {
   int     do_vitbias;      	/* TRUE to use biased comp HMM filter w/Vit */
   int     do_fwdbias;     	/* TRUE to use biased comp HMM filter w/Fwd */
   int     do_gfwdbias;     	/* TRUE to use biased comp HMM filter w/gFwd*/
+  int     do_f4bsplit;          /* TRUE to rescore pieces of merged windows that pass gFwd but fail its bias filter */
   int     do_edefbias;     	/* TRUE to use biased comp HMM filter w/edef*/
 
   /* truncated sequence detection parameters */
