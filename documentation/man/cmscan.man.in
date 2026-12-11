@@ -491,6 +491,11 @@ options. As well as turn each stage on or off with the
 and
 .B --noF6.
 options.
+The
+.B --noF4bsplit
+option turns off the rescoring of pieces of long merged windows that
+pass the glocal Forward stage but fail its bias filter (see the
+pipeline section of the user guide).
 These options are only displayed if the 
 .B --devhelp 
 option is used 
