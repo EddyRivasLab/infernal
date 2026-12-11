@@ -573,6 +573,10 @@ static const double gfcalib_p7mlemod_shrink_coefb[5] = {
  *
  * Domain: filter mean_H >= GFCALIB_LOWRE_MIN_MEANH, AND clen <=
  * GFCALIB_LOWRE_MAX_CLEN or cshare < GFCALIB_LOWRE_MAX_CSHARE.
+ * GFCALIB_LOWRE_MAX_CLEN is 800, a round number just inside the
+ * training maximum of 807 (it was 807 until 2026-12; only biased-
+ * composition models of clen 801-807 are affected, and they are now
+ * simulated).
  * Below a filter mean_H of 0.10 bits no form tried was safe (up to
  * 2,000x permissive on single draws). Above clen 807, the training
  * maximum, references for the in-domain filters of every non-rRNA
@@ -582,7 +586,7 @@ static const double gfcalib_p7mlemod_shrink_coefb[5] = {
  * there grows with mean_H and with cshare: all of them were within
  * 10x at P=1e-8 except Sacc_telomerase (cshare 0.06-0.09), whose
  * lambda is overpredicted by 9-16%, 14-18x permissive at P=1e-8 on
- * the real cmbuild draw. So above clen 807 a filter is in the domain
+ * the real cmbuild draw. So above clen 800 a filter is in the domain
  * only if its cshare is below 0.04. That threshold was chosen after
  * seeing Sacc_telomerase; brief 26_0824-105 then confirmed the
  * direction (error rising with cshare, slope as before) out of sample
@@ -592,7 +596,7 @@ static const double gfcalib_p7mlemod_shrink_coefb[5] = {
  * (cm_p7_CalibrateDerivedFilterHMMs()).
  */
 #define GFCALIB_LOWRE_MIN_MEANH  0.10  /* lower-entropy block domain: filter mean_H >= this (bits)      */
-#define GFCALIB_LOWRE_MAX_CLEN   807   /* lower-entropy block domain: clen <= this, or ...              */
+#define GFCALIB_LOWRE_MAX_CLEN   800   /* lower-entropy block domain: clen <= this, or ...              */
 #define GFCALIB_LOWRE_MAX_CSHARE 0.04  /*   ... cshare < this (brief 26_0824-106; see above)            */
 
 static const double gfcalib_lowre_feat_mu[8] = {

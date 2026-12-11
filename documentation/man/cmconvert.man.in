@@ -261,7 +261,7 @@ treats it (see
 in the
 .B cmbuild
 man page): if its filter HMM's mean match relative entropy is below
-0.10 bits, or it has more than 807 consensus positions and a strongly
+0.10 bits, or it has more than 800 consensus positions and a strongly
 biased composition, its filter HMM statistics are simulated, with a
 NOTE on standard error; this takes minutes, or hours for CMs of more
 than a thousand positions. Otherwise they are predicted.
