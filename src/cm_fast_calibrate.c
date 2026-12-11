@@ -315,6 +315,12 @@ typedef struct {
   FastCalRidge ere_noss_mu_extrap[N_BUCKETS][N_MODES];
   FastCalRidge ere_noss_mu_orig  [N_BUCKETS][N_MODES];
   FastCalRidge ere_noss_K        [N_BUCKETS][N_MODES];
+  /* brief 26_0823-041: local (ECMLC, ECMLI) lambda/mu_extrap/K ridges for
+   * 0-bp CMs with clen >= 700, default path (brief 26_0823-038 Part C);
+   * glocal slots stay undefined (the hybrid predictor keeps them). */
+  FastCalRidge noss_long_lambda   [N_MODES];
+  FastCalRidge noss_long_mu_extrap[N_MODES];
+  FastCalRidge noss_long_K        [N_MODES];
   char         models_version[65];   /* SHA-256 hex of concatenated JSONs + NUL */
   int          loaded;
 } FastCalModelSet;
@@ -1288,6 +1294,9 @@ check_feature_names(void)
   check_ridge_table(g_models.ere_noss_mu_extrap, N_BUCKETS,        "ere 0-bp mu_extrap");
   check_ridge_table(g_models.ere_noss_mu_orig,   N_BUCKETS,        "ere 0-bp mu_orig");
   check_ridge_table(g_models.ere_noss_K,         N_BUCKETS,        "ere 0-bp K");
+  check_ridge_table(&g_models.noss_long_lambda,    1,               "long 0-bp lambda");
+  check_ridge_table(&g_models.noss_long_mu_extrap, 1,               "long 0-bp mu_extrap");
+  check_ridge_table(&g_models.noss_long_K,         1,               "long 0-bp K");
   return eslOK;
 }
 
@@ -1608,6 +1617,30 @@ load_models(void)
   LOAD_ERE(small_noss,   BUCKET_SMALL,    noss);
 #undef LOAD_ERE
 
+  /* 12. brief 26_0823-041: local ridges for 0-bp CMs with clen >= 700
+   * (brief 26_0823-038 Part C), flat MODE_target schema, one set for
+   * both large and huge. */
+  {
+    ESL_BUFFER *bf = NULL;
+    ESL_JSON   *pi = NULL;
+    FastCalRidge (*one)[N_MODES];
+    if ((status = esl_buffer_OpenMem(
+           (const char *)__cm_fast_calibrate_data_noss_long_local_v1_json,
+           (esl_pos_t)  __cm_fast_calibrate_data_noss_long_local_v1_json_len,
+           &bf)) != eslOK) return status;
+    if ((status = esl_json_Parse(bf, &pi)) != eslOK)
+      { esl_buffer_Close(bf); return status; }
+    one = &g_models.noss_long_lambda;    status = parse_v55_flat(pi, bf, "lambda",    0, one);
+    one = &g_models.noss_long_mu_extrap; if (status == eslOK) status = parse_v55_flat(pi, bf, "mu_extrap", 0, one);
+    one = &g_models.noss_long_K;         if (status == eslOK) status = parse_v55_flat(pi, bf, "K",         0, one);
+    esl_json_Destroy(pi);
+    esl_buffer_Close(bf);
+    if (status != eslOK) return status;
+    if (! g_models.noss_long_lambda[MODE_ECMLC].defined || ! g_models.noss_long_lambda[MODE_ECMLI].defined ||
+        ! g_models.noss_long_mu_extrap[MODE_ECMLC].defined || ! g_models.noss_long_mu_extrap[MODE_ECMLI].defined ||
+        ! g_models.noss_long_K[MODE_ECMLC].defined || ! g_models.noss_long_K[MODE_ECMLI].defined) return eslFAIL;
+  }
+
   /* Every feature name in every loaded ridge must be one the extractor
    * computes: ridge_predict() cannot score an unknown name, and silently
    * skipping it would give wrong predictions. */
@@ -1847,6 +1880,9 @@ cm_FastCalibrate(CM_t *cm)
                          atrich_gc >= 0.0 && atrich_gc <= ATRICH_GC_GATE);
   /* Short structured CMs: B2/B1i override (default path only; see shortcm_b2[]). */
   int    shortcm_route = (!is_noss && !g_fastcal_ere_mode && cm->clen < SHORTCM_CLEN_MAX);
+  /* 0-bp CMs with clen >= 700, default path: local modes from their own
+   * ridges (brief 26_0823-038 Part C, installed in brief 26_0823-041). */
+  int    noss_long_route = (is_noss && !g_fastcal_ere_mode && cm->clen >= 700);
   {
     /* Optional validation dump (n_cons must == clen; gc must match Python). */
     const char *gc_dump = getenv("FASTCAL_GC_DUMP");
@@ -2055,6 +2091,18 @@ cm_FastCalibrate(CM_t *cm)
       } else {
         K_pred = predict_K(mode, is_noss, bucket, feats);
       }
+      /* Long 0-bp CMs, local modes: their own lambda/mu_extrap/K ridges;
+       * mu_orig is derived from them with the 0-bp corrector's t_eff, so
+       * that its null3-off set is anchored on this on-set (as for the
+       * short-CM route below). Not in ere mode. */
+      int noss_long_local = (noss_long_route && (mode == MODE_ECMLC || mode == MODE_ECMLI));
+      if (noss_long_local) {
+        lam    = ridge_predict(&g_models.noss_long_lambda   [mode], feats);
+        mu_e   = ridge_predict(&g_models.noss_long_mu_extrap[mode], feats);
+        K_pred = ridge_predict(&g_models.noss_long_K        [mode], feats);
+        mu_o   = mu_e + log(1.0 / nonull3_noss_teff[mode]) / lam;
+      }
+
       /* Short structured CMs (clen < SHORTCM_CLEN_MAX): B2 (local) / B1i
        * (glocal) override everything above; mu_orig is derived from them
        * (see the comment at shortcm_b2[]). Not in ere mode. */
@@ -2080,7 +2128,7 @@ cm_FastCalibrate(CM_t *cm)
       SetExpInfo(cm->expA[i], lam, mu_o, 1.6e6, nrh, 0.01);
       /* Override mu_extrap with the directly-predicted value
        * (SetExpInfo would recompute it from mu_orig/lambda/tailp). */
-      if (r_mue->nfeat > 0 || shortcm_route)
+      if (r_mue->nfeat > 0 || shortcm_route || noss_long_local)
         cm->expA[i]->mu_extrap = mu_e;
     }
 
@@ -2448,6 +2496,12 @@ cm_FastCalibrateCleanup(void)
         ridge_free(&g_models.ere_noss_mu_orig  [b][m]);
         ridge_free(&g_models.ere_noss_K        [b][m]);
       }
+  for (m = 0; m < N_MODES; m++)
+    {
+      ridge_free(&g_models.noss_long_lambda   [m]);
+      ridge_free(&g_models.noss_long_mu_extrap[m]);
+      ridge_free(&g_models.noss_long_K        [m]);
+    }
   /* brief 67: AT-rich slots (tiny + small only) */
   for (b = 0; b < N_ATRICH_BUCKETS; b++)
     for (m = 0; m < N_MODES; m++)

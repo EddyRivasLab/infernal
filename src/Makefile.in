@@ -141,6 +141,7 @@ MODEL_JSONS = \
 	$(FASTCAL_DATA_DIR)/ere_predictor_huge_str.json \
 	$(FASTCAL_DATA_DIR)/ere_predictor_tiny_noss.json \
 	$(FASTCAL_DATA_DIR)/ere_predictor_small_noss.json \
+	$(FASTCAL_DATA_DIR)/noss_long_local_v1.json \
 	$(FASTCAL_DATA_DIR)/n3corr_v2.json
 
 OBJS  = cm.o\
