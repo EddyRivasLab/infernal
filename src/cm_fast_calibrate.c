@@ -394,6 +394,16 @@ int    g_localmu_fitlambda      = 1;     /* if 1, refit lambda jointly with mu i
  * set it, keep the byte-identical default path. */
 int    g_fastcal_ere_mode       = 0;
 
+/* brief 26_0823-041: 1 when cmbuild routes an entropy-modified CM whose
+ * relative entropy is below the default target ("lowered", e.g. --eset
+ * below the default eff seq #) to the default path. The medlarge
+ * composition-blend predictor is then not used: on lowered --eset builds
+ * it extrapolated far outside its training (95% interval up to 1e14-fold
+ * too high in glocal), while the default ridges it replaced stayed within
+ * ~200-fold; the tiny/small one was the best of the predictors tested
+ * (brief 26_0823-041, re-scoring brief 26_0823-033's builds). */
+int    g_fastcal_lowered        = 0;
+
 
 /* =========================================================================
  * Internal helper: free a single ridge
@@ -2398,7 +2408,7 @@ cm_FastCalibrate(CM_t *cm)
   const FastCalA3 *a3 = NULL;
   if (!is_noss && !g_fastcal_ere_mode && cm->clen >= A3_CLEN_MIN && cm->clen <= A3_CLEN_MAX) {
     if      (bucket == BUCKET_TINY || bucket == BUCKET_SMALL) a3 = &g_a3[A3_TINYSMALL];
-    else                                                      a3 = &g_a3[A3_MEDLARGE];
+    else if (! g_fastcal_lowered)                             a3 = &g_a3[A3_MEDLARGE];  /* see g_fastcal_lowered */
   }
   /* 0-bp CMs with clen >= 700, default path: local modes from their own
    * ridges (brief 26_0823-038 Part C, installed in brief 26_0823-041). */

@@ -1491,6 +1491,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
     */
    int no_evalue = NOEV_NONE; /* fastcal skipped for an entropy-modified build? (brief 26_0823-031) */
    int has_ere;
+   int use_ere   = FALSE;     /* fastcal's ere predictor, not the default one? */
    int nondefault_construct =
         esl_opt_IsUsed(go, "--pbegin")  || esl_opt_IsUsed(go, "--pebegin") ||
         esl_opt_IsUsed(go, "--pend")    || esl_opt_IsUsed(go, "--pfend")   ||
@@ -1519,8 +1520,19 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * non-default construction above, they get NO E-value statistics
       * (all or nothing: a CM file can't omit some modes' ECM lines),
       * and output_no_evalue_note() says why. */
+     /* An entropy-modified CM whose relative entropy is BELOW the
+      * default target (its eff seq # ended below the default solve's:
+      * --eset below the default, --ere below the default target) gets
+      * the default predictor: the ere predictor was trained only on
+      * raised ones, and was the less accurate of the two on lowered
+      * --eset builds in local modes (brief 26_0823-033) [EPN 2026-12-07]
+      * (brief 26_0823-041). This is the relative-entropy split the
+      * filter's lower-entropy predictor uses too. Medlarge CMs among
+      * them get the default ridges, not the composition-blend predictor
+      * (g_fastcal_lowered; brief 26_0823-041). */
+     use_ere = (g_lowre.emod && g_lowre.relent >= g_lowre.target) ? TRUE : FALSE;
      if (g_ere.outcome == ERE_UNREACHABLE) no_evalue = NOEV_ERE_UNREACHABLE;
-     else if (g_lowre.emod) {
+     else if (use_ere) {
        if ((status = cm_FastCalibrate_HasErePredictor(cm, &has_ere)) != eslOK) ESL_FAIL(status, errbuf, "failed to load the E-value prediction models");
        if (! has_ere) no_evalue = NOEV_NO_ERE_CELLS;
      }
@@ -1537,7 +1549,8 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * same one that chose its filter's E-value predictor in
       * build_and_calibrate_p7_filter(). */
      ESL_STOPWATCH *w_fc = NULL;
-     g_fastcal_ere_mode = g_lowre.emod ? 1 : 0;
+     g_fastcal_ere_mode = use_ere ? 1 : 0;
+     g_fastcal_lowered  = (g_lowre.emod && ! use_ere) ? 1 : 0;
 #ifdef HMMER_THREADS
      g_fastcal_ncpus = ESL_MIN(esl_opt_GetInteger(go, "--cpu"), esl_threads_GetCPUCount());
 #endif

@@ -98,6 +98,11 @@ extern int    g_localmu_fitlambda;   /* if 1, refit lambda in cm_LocalMu (defaul
  * not from the command line (brief 26_0823-031). */
 extern int    g_fastcal_ere_mode;
 
+/* 1 = the CM is entropy-modified with relative entropy below the default
+ * target, routed to the default path by cmbuild: the medlarge
+ * composition-blend predictor is not used for it (brief 26_0823-041). */
+extern int    g_fastcal_lowered;
+
 /* Number of threads cm_FastCalibrate() may use for its filter-HMM
  * simulation (cmbuild --cpu; 0 or 1 = serial). The result does not
  * depend on it. */
