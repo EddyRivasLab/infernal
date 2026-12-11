@@ -548,8 +548,11 @@ typedef struct expinfo_s {
 
 /* The two E-value parameter sets a CM can carry, each with any subset
  * of the EXP_NMODES modes (brief 26_0821-223):
- *   CM_EVSET_NULL3:   cm->expA,         ECMxx lines,     CMH_EXPTAIL_STATS
- *   CM_EVSET_NONULL3: cm->expA_nonull3, NONULL3_xx lines, CMH_EXPTAIL_NONULL3_STATS
+ *   CM_EVSET_NULL3:   cm->expA,         ECM_N3ON_xx lines,  CMH_EXPTAIL_STATS
+ *   CM_EVSET_NONULL3: cm->expA_nonull3, ECM_N3OFF_xx lines, CMH_EXPTAIL_NONULL3_STATS
+ * (INFERNAL1/e; until brief 26_0821-224 the lines were ECMxx and
+ * NONULL3_xx, which the 1/e reader still accepts. INFERNAL1/a has
+ * Infernal 1.1's ECMxx lines.)
  * When a set's array is allocated it holds all EXP_NMODES objects, and
  * a mode is present iff its <is_valid> is TRUE. A set's flag is up iff
  * at least one of its modes is present.

@@ -720,6 +720,46 @@ cm_file_CreateLock(CM_FILE *cmfp)
  *****************************************************************/
 static int multiline(FILE *fp, const char *pfx, char *s);
 
+/* asc_exptag()
+ * The ASCII tag of set <evset>'s E-value line for mode <exp_mode> in
+ * <format>: INFERNAL1/e's ECM_N3ON_xx / ECM_N3OFF_xx (cm_ExpModeTag()),
+ * or INFERNAL1/a's ECMxx, as Infernal 1.1 wrote them (brief 26_0821-224).
+ */
+static char *
+asc_exptag(int format, int evset, int exp_mode)
+{
+  static char *tags1a[EXP_NMODES] = { "ECMGC", "ECMGI", "ECMLC", "ECMLI" }; /* order of EXP_CM_GC, _GI, _LC, _LI */
+  if (format < CM_FILE_1e && evset == CM_EVSET_NULL3 && exp_mode >= 0 && exp_mode < EXP_NMODES) return tags1a[exp_mode];
+  return cm_ExpModeTag(evset, exp_mode);
+}
+
+/* parse_asc_exptag()
+ * If <tag> is the tag of an E-value line in <format>, return its set
+ * (CM_EVSET_NULL3 or CM_EVSET_NONULL3) and its mode in <*ret_mode>.
+ * INFERNAL1/e: ECM_N3ON_xx and ECM_N3OFF_xx, and the names 1.2
+ * development builds wrote before brief 26_0821-224, ECMxx (null3-on)
+ * and NONULL3_xx (null3-off). INFERNAL1/a: ECMxx. Return -1 if <tag>
+ * isn't an E-value line's tag, -2 if it starts like one but names no
+ * mode.
+ */
+static int
+parse_asc_exptag(int format, const char *tag, int *ret_mode)
+{
+  static char *codes[EXP_NMODES] = { "GC", "GI", "LC", "LI" }; /* order of EXP_CM_GC, _GI, _LC, _LI */
+  const char  *sfx;
+  int          evset;
+  int          m;
+
+  if      (format >= CM_FILE_1e && strncmp(tag, "ECM_N3OFF_", 10) == 0) { evset = CM_EVSET_NONULL3; sfx = tag + 10; }
+  else if (format >= CM_FILE_1e && strncmp(tag, "ECM_N3ON_",   9) == 0) { evset = CM_EVSET_NULL3;   sfx = tag + 9;  }
+  else if (format >= CM_FILE_1e && strncmp(tag, "NONULL3_",    8) == 0) { evset = CM_EVSET_NONULL3; sfx = tag + 8;  } /* old name */
+  else if (                        strncmp(tag, "ECM",         3) == 0) { evset = CM_EVSET_NULL3;   sfx = tag + 3;  } /* 1/a's name; old name in 1/e */
+  else return -1;
+  for (m = 0; m < EXP_NMODES; m++)
+    if (strcmp(sfx, codes[m]) == 0) { *ret_mode = m; return evset; }
+  return -2;
+}
+
 /* write_asc_expset()
  * Write set <evset>'s E-value lines for the modes <cm> carries, in the
  * order LC, GC, LI, GI; nothing if <cm> doesn't carry the set. In 1/e,
@@ -740,8 +780,8 @@ write_asc_expset(FILE *fp, int format, CM_t *cm, int evset)
   for (z = 0; z < EXP_NMODES; z++) {
     m = order[z];
     if (! expA[m]->is_valid) continue;
-    if (expA[m]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) on %s line", cm_ExpModeTag(evset, m));
-    fprintf(fp, "%-8s %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n", cm_ExpModeTag(evset, m),
+    if (expA[m]->dbsize > (2000. * 1000000.)) ESL_EXCEPTION(eslEINVAL, "invalid dbsize (too big) on %s line", asc_exptag(format, evset, m));
+    fprintf(fp, "%-*s %.5f  %10.5f  %10.5f  %10ld  %10d  %.6f\n", (format >= CM_FILE_1e) ? 12 : 8, asc_exptag(format, evset, m), /* 1/a: as 1.1 wrote it */
             expA[m]->lambda, expA[m]->mu_extrap, expA[m]->mu_orig,
             (long) (expA[m]->dbsize + 0.5), expA[m]->nrandhits, expA[m]->tailp);
   }
@@ -849,13 +889,13 @@ cm_file_WriteASCII(FILE *fp, int format, CM_t *cm)
   else if (cm->flags & CMH_FP7) {
     fprintf(fp, "EFP7GF   %.4f %.5f\n", cm->fp7_evparam[CM_p7_GFMU],  cm->fp7_evparam[CM_p7_GFLAMBDA]);
   }
-  /* CM E-value parameters: the null3-on set (ECMxx lines), then the
-   * optional null3-OFF set (NONULL3_xx lines, 1/e only), each with only
-   * the modes the CM carries (brief 26_0821-223). The NONULL3_ tag does
-   * NOT begin with "ECM" on purpose: an "ECM"-prefixed tag would trip the
-   * reader's ECM branch (briefs 26_0422-053/26_0422-068/26_0422-069).
-   * INFERNAL1/a can store neither the off-set nor a partial on-set
-   * (brief 26_0821-185). */
+  /* CM E-value parameters: the null3-on set (ECM_N3ON_xx lines; ECMxx
+   * in 1/a), then the optional null3-OFF set (ECM_N3OFF_xx lines, 1/e
+   * only), each with only the modes the CM carries (briefs
+   * 26_0821-223/26_0821-224). A 1.1 (1/a) reader rejects any other
+   * "ECM"-prefixed tag, but it never sees these lines: it refuses the
+   * INFERNAL1/e tag first. INFERNAL1/a can store neither the off-set
+   * nor a partial on-set (brief 26_0821-185). */
   if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != EXP_MODES_ALL)
     ESL_EXCEPTION(eslEINVAL, "can't write CM %s in format 1/a: it has E-value parameters for only some search modes", cm->name);
   if ((status = write_asc_expset(fp, format, cm, CM_EVSET_NULL3)) != eslOK) return status;
@@ -1136,7 +1176,7 @@ cm_file_WriteBinary(FILE *fp, int format, CM_t *cm, off_t *opt_fp7_offset, off_t
 
   /* null3-OFF E-value parameters (1/e, flag-gated optional block).
    * Written here, immediately after the on-set block, mirroring the
-   * ASCII order (ECMxx then NONULL3_xx). Binary CM records are positional
+   * ASCII order (ECM_N3ON_xx then ECM_N3OFF_xx). Binary CM records are positional
    * with no length framing, so it lives behind the 1/e magic
    * (briefs 26_0422-053/26_0422-069). */
   if (format >= CM_FILE_1e && (status = write_bin_expset(fp, format, cm, CM_EVSET_NONULL3)) != eslOK) return status;
@@ -2012,9 +2052,10 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
   int           read_hp7_lstats = FALSE; /* 1/e: EHP7L line read */
   int           read_hp7_xform  = FALSE; /* 1/e: HP7 line read */
   int           read_hp7_alpha  = FALSE; /* 1/e: HP7A line read */
-  uint32_t      cm_statstracker = 0; /* bit (1 << exp_mode) set for each ECMxx line read */
-  uint32_t      cm_nonull3_statstracker = 0; /* same, for the optional null3-off NONULL3_xx lines */
+  uint32_t      statstracker[CM_EVSET_N] = { 0, 0 }; /* bit (1 << exp_mode) set for each E-value line read, per set */
+  ExpInfo_t  ***expAp;                             /* &(cm->expA) or &(cm->expA_nonull3) */
   int           exp_mode;
+  int           evset;
   int           read_el_selfsc = FALSE; /* set to true when we read ELSELF line */
 
   /* temporary parameters, for storing values prior to their allocation in the CM */
@@ -2131,7 +2172,7 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
 	else if (strcasecmp(tok1, "no")  != 0)                                            ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "MAP header line must say yes/no, not %s", tok1);
       }
 
-      /* P7NODEPAD, PKNOT, EVSOURCE and NONULL3_ lines are 1/e's; in a
+      /* P7NODEPAD, PKNOT, EVSOURCE and null3-off E-value lines are 1/e's; in a
        * 1/a file they are skipped like any unknown tag, as a released
        * 1/a reader skips them (brief 26_0821-185) */
       else if (cmfp->format >= CM_FILE_1e && strcmp(tag, "P7NODEPAD") == 0) {
@@ -2308,59 +2349,36 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
 	}
       }
 
-      else if (strncmp(tag, "ECM", 3) == 0) { /* one of 4 possible CM E-value lines */
-	/* determine which one */
-	if      (strncmp(tag+3, "LC", 2) == 0) { exp_mode = EXP_CM_LC; }
-	else if (strncmp(tag+3, "GC", 2) == 0) { exp_mode = EXP_CM_GC; }
-	else if (strncmp(tag+3, "LI", 2) == 0) { exp_mode = EXP_CM_LI; }
-	else if (strncmp(tag+3, "GI", 2) == 0) { exp_mode = EXP_CM_GI; }
-	else                                   { ESL_XFAIL(status, cmfp->errbuf, "Invalid tag beginning with ECM"); }
-	if (cm_statstracker & (1 << exp_mode))   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Duplicate %s line", tag);
-	cm_statstracker |= (1 << exp_mode);
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* lambda    */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok2, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* mu_extrap */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok3, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* mu_orig   */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok4, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* dbsize    */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok5, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* nrandhits */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok6, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on ECM.. line"); /* tailp     */
-	if (cm->expA == NULL) { 
-	  ESL_ALLOC(cm->expA, sizeof(ExpInfo_t *) * EXP_NMODES);
-	  for(x = 0; x < EXP_NMODES; x++) { cm->expA[x] = CreateExpInfo(); }
+      /* one of the CM E-value lines: ECM_N3ON_xx / ECM_N3OFF_xx in 1/e
+       * (or their old names ECMxx / NONULL3_xx), ECMxx in 1/a. A set
+       * may have any subset of the four modes in 1/e (brief
+       * 26_0821-223); a mode given twice, under either name, is an
+       * error (brief 26_0821-224). */
+      else if ((evset = parse_asc_exptag(cmfp->format, tag, &exp_mode)) != -1) {
+	if (evset == -2) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Invalid E-value line tag %s", tag);
+	if (statstracker[evset] & (1 << exp_mode)) {
+	  if (strcmp(tag, asc_exptag(cmfp->format, evset, exp_mode)) == 0) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Duplicate %s line", tag);
+	  else ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Duplicate %s line (given as %s)", asc_exptag(cmfp->format, evset, exp_mode), tag);
 	}
-	cm->expA[exp_mode]->lambda    = atof(tok1);
-	cm->expA[exp_mode]->mu_extrap = atof(tok2);
-	cm->expA[exp_mode]->mu_orig   = atof(tok3);
-	cm->expA[exp_mode]->dbsize    = atof(tok4); /* store as double, even though it was written as a long */
-	cm->expA[exp_mode]->nrandhits = atoi(tok5);
-	cm->expA[exp_mode]->tailp     = atof(tok6);
-	cm->expA[exp_mode]->is_valid  = TRUE;
-      }
-      else if (cmfp->format >= CM_FILE_1e && strncmp(tag, "NONULL3_", 8) == 0) { /* one of 4 optional null3-off CM E-value lines */
-	/* determine which one (tag+8 == LC/GC/LI/GI). Same 6 fields as ECMxx. */
-	if      (strncmp(tag+8, "LC", 2) == 0) { exp_mode = EXP_CM_LC; }
-	else if (strncmp(tag+8, "GC", 2) == 0) { exp_mode = EXP_CM_GC; }
-	else if (strncmp(tag+8, "LI", 2) == 0) { exp_mode = EXP_CM_LI; }
-	else if (strncmp(tag+8, "GI", 2) == 0) { exp_mode = EXP_CM_GI; }
-	else                                   { ESL_XFAIL(status, cmfp->errbuf, "Invalid tag beginning with NONULL3_"); }
-	if (cm_nonull3_statstracker & (1 << exp_mode)) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Duplicate %s line", tag);
-	cm_nonull3_statstracker |= (1 << exp_mode);
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* lambda    */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok2, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* mu_extrap */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok3, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* mu_orig   */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok4, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* dbsize    */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok5, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* nrandhits */
-	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok6, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on NONULL3_ line"); /* tailp     */
-	if (cm->expA_nonull3 == NULL) {
-	  ESL_ALLOC(cm->expA_nonull3, sizeof(ExpInfo_t *) * EXP_NMODES);
-	  for(x = 0; x < EXP_NMODES; x++) { cm->expA_nonull3[x] = CreateExpInfo(); }
+	statstracker[evset] |= (1 << exp_mode);
+	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on %s line", tag); /* lambda    */
+	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok2, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on %s line", tag); /* mu_extrap */
+	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok3, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on %s line", tag); /* mu_orig   */
+	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok4, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on %s line", tag); /* dbsize    */
+	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok5, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on %s line", tag); /* nrandhits */
+	if ((status = esl_fileparser_GetTokenOnLine(cmfp->efp, &tok6, NULL))   != eslOK)  ESL_XFAIL(status,     cmfp->errbuf, "Too few fields on %s line", tag); /* tailp     */
+	expAp = (evset == CM_EVSET_NULL3) ? &(cm->expA) : &(cm->expA_nonull3);
+	if (*expAp == NULL) {
+	  ESL_ALLOC(*expAp, sizeof(ExpInfo_t *) * EXP_NMODES);
+	  for(x = 0; x < EXP_NMODES; x++) { (*expAp)[x] = CreateExpInfo(); }
 	}
-	cm->expA_nonull3[exp_mode]->lambda    = atof(tok1);
-	cm->expA_nonull3[exp_mode]->mu_extrap = atof(tok2);
-	cm->expA_nonull3[exp_mode]->mu_orig   = atof(tok3);
-	cm->expA_nonull3[exp_mode]->dbsize    = atof(tok4); /* store as double, even though it was written as a long */
-	cm->expA_nonull3[exp_mode]->nrandhits = atoi(tok5);
-	cm->expA_nonull3[exp_mode]->tailp     = atof(tok6);
-	cm->expA_nonull3[exp_mode]->is_valid  = TRUE;
+	(*expAp)[exp_mode]->lambda    = atof(tok1);
+	(*expAp)[exp_mode]->mu_extrap = atof(tok2);
+	(*expAp)[exp_mode]->mu_orig   = atof(tok3);
+	(*expAp)[exp_mode]->dbsize    = atof(tok4); /* store as double, even though it was written as a long */
+	(*expAp)[exp_mode]->nrandhits = atoi(tok5);
+	(*expAp)[exp_mode]->tailp     = atof(tok6);
+	(*expAp)[exp_mode]->is_valid  = TRUE;
       }
       else if (strcmp(tag, "CM") == 0) {
 	/* skip the remainder of this line */
@@ -2405,11 +2423,11 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
   /* A 1/e CM may carry E-value parameters for any subset of the four
    * modes, in each set; a set's flag is up if it has at least one
    * (brief 26_0821-223). Infernal 1.1 (1/a) always wrote all four. */
-  if (cm_statstracker != 0) {
-    if (cmfp->format < CM_FILE_1e && cm_statstracker != 15) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Missing one or more ECM.. parameter lines");
+  if (statstracker[CM_EVSET_NULL3] != 0) {
+    if (cmfp->format < CM_FILE_1e && statstracker[CM_EVSET_NULL3] != EXP_MODES_ALL) ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Missing one or more ECM.. parameter lines");
     cm->flags |= CMH_EXPTAIL_STATS;
   }
-  if (cm_nonull3_statstracker != 0) cm->flags |= CMH_EXPTAIL_NONULL3_STATS;
+  if (statstracker[CM_EVSET_NONULL3] != 0) cm->flags |= CMH_EXPTAIL_NONULL3_STATS;
   /* a source record for a set the CM doesn't carry describes nothing */
   if (! (cm->flags & CMH_EXPTAIL_STATS)         && cm->evsrc[CM_EVSET_NULL3]   != NULL) { free(cm->evsrc[CM_EVSET_NULL3]);   cm->evsrc[CM_EVSET_NULL3]   = NULL; }
   if (! (cm->flags & CMH_EXPTAIL_NONULL3_STATS) && cm->evsrc[CM_EVSET_NONULL3] != NULL) { free(cm->evsrc[CM_EVSET_NONULL3]); cm->evsrc[CM_EVSET_NONULL3] = NULL; }

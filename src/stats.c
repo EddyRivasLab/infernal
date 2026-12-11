@@ -629,15 +629,18 @@ cm_ExpModeName(int exp_mode)
 /* Function:  cm_ExpModeTag()
  * Incept:    EPN, Mon Dec  7 2026 (w/Claude)
  *
- * Purpose:   Return the CM file tag of set <evset>'s line for mode
- *            <exp_mode>, e.g. "ECMGC" or "NONULL3_LI".
+ * Purpose:   Return the INFERNAL1/e CM file tag of set <evset>'s
+ *            line for mode <exp_mode>, e.g. "ECM_N3ON_GC" or
+ *            "ECM_N3OFF_LI" (named "ECMGC" and "NONULL3_LI" before
+ *            brief 26_0821-224; INFERNAL1/a keeps Infernal 1.1's
+ *            "ECMGC").
  */
 char *
 cm_ExpModeTag(int evset, int exp_mode)
 {
   static char *tags[CM_EVSET_N][EXP_NMODES] = {
-    { "ECMGC",      "ECMGI",      "ECMLC",      "ECMLI"      },  /* order of EXP_CM_GC, _GI, _LC, _LI */
-    { "NONULL3_GC", "NONULL3_GI", "NONULL3_LC", "NONULL3_LI" },
+    { "ECM_N3ON_GC",  "ECM_N3ON_GI",  "ECM_N3ON_LC",  "ECM_N3ON_LI"  },  /* order of EXP_CM_GC, _GI, _LC, _LI */
+    { "ECM_N3OFF_GC", "ECM_N3OFF_GI", "ECM_N3OFF_LC", "ECM_N3OFF_LI" },
   };
   if (evset < 0 || evset >= CM_EVSET_N || exp_mode < 0 || exp_mode >= EXP_NMODES) return "?";
   return tags[evset][exp_mode];
