@@ -240,6 +240,7 @@ cm_file_OpenBuffer(char *buffer, int size, int allow_old, CM_FILE **ret_cmfp)
   cmfp->syncRead      = FALSE;
 #endif
   cmfp->parser        = NULL;
+  cmfp->version[0]    = '\0';
   cmfp->efp           = NULL;
   cmfp->ffp           = NULL;
   cmfp->pfp           = NULL;
@@ -310,6 +311,7 @@ open_engine(char *filename, char *env, CM_FILE **ret_cmfp, int do_ascii_only, in
   cmfp->syncRead      = FALSE;
 #endif
   cmfp->parser        = NULL;
+  cmfp->version[0]    = '\0';
   cmfp->efp           = NULL;
   cmfp->hfp           = NULL;
   cmfp->ffp           = NULL;
@@ -2199,6 +2201,17 @@ read_asc_1p1_cm(CM_FILE *cmfp, int read_fp7, ESL_ALPHABET **ret_abc, CM_t **opt_
       else if (cmfp->format == CM_FILE_1e) { if (strcmp(tag, "INFERNAL1/e") != 0)   ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "Didn't find INFERNAL1/e tag: bad format or not an INFERNAL save file?"); }
       else                                                                           ESL_XFAIL(eslEFORMAT, cmfp->errbuf, "No such CM file format code: this shouldn't happen");
     }
+
+  /* The rest of the first line, "[<version> | <date>]": keep the
+   * version, for cmconvert to tell a genuine Infernal 1.1 file from a
+   * 1/a file written by a later version (brief 26_0821-224). */
+  cmfp->version[0] = '\0';
+  if (esl_fileparser_GetTokenOnLine(cmfp->efp, &tok1, NULL) == eslOK && tok1[0] == '[') {
+    size_t vlen = strcspn(tok1 + 1, "|]");
+    if (vlen >= sizeof(cmfp->version)) vlen = sizeof(cmfp->version) - 1;
+    memcpy(cmfp->version, tok1 + 1, vlen);
+    cmfp->version[vlen] = '\0';
+  }
 
   if ((cm = CreateCMShell()) == NULL)   ESL_XFAIL(eslEMEM,    cmfp->errbuf, "allocation failure, CM shell");
   cm->offset = offset;

@@ -6,6 +6,7 @@
 #include <esl_config.h>
 #include <p7_config.h>
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +64,7 @@ static int  configure_model(CM_t *cm, char *errbuf, int set_filter);
 static int  upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_pri, char *errbuf);
 static int  comlog_cmbuild_option(const char *comlog, const char *opt, char **opt_arg);
 static int  comlog_cmbuild_number(const char *comlog, const char *opt, double *ret_x);
+static int  is_infernal_1p1(const char *version);
 
 int
 main(int argc, char **argv)
@@ -250,10 +252,14 @@ main(int argc, char **argv)
        * for the derived filter HMM. */
       if (do_upgrade) {
         if ((status = upgrade_model(go, cm, cmfp->format, user_pri, errbuf)) != eslOK) cm_Fail(errbuf);
-        /* E-value parameters in an older-format file came from that
-         * Infernal's cmcalibrate: record that, as cmcalibrate itself
-         * would, for cmcalibrate's replace guard (brief 26_0821-223). */
-        if ((cm->flags & CMH_EXPTAIL_STATS) &&
+        /* E-value parameters in a v1.0 file or an Infernal 1.1 1/a
+         * file came from that Infernal's cmcalibrate: record that, as
+         * cmcalibrate itself would (just the version: its settings
+         * weren't recorded), for cmcalibrate's replace guard (brief
+         * 26_0821-223). A 1/a file written by a later version (e.g.
+         * cmconvert --outfmt 1/a of a fast-calibrated CM) gets no
+         * record: its source is unknown (brief 26_0821-224). */
+        if ((cm->flags & CMH_EXPTAIL_STATS) && (cmfp->format == CM_FILE_1 || is_infernal_1p1(cmfp->version)) &&
             cm_SetEvalueSource(cm, CM_EVSET_NULL3, cm_ExpModeMask(cm, CM_EVSET_NULL3), CM_EVSRC_CMCALIBRATE,
                                (cmfp->format == CM_FILE_1) ? "1.0" : "1.1") != eslOK)
           cm_Fail("failed to record E-value source for CM %s", cm->name);
@@ -591,4 +597,29 @@ comlog_cmbuild_number(const char *comlog, const char *opt, double *ret_x)
   }
   if (arg != NULL) free(arg);
   return found;
+}
+
+/* is_infernal_1p1()
+ * Incept:    EPN, Thu Dec 11 2026 (w/Claude)
+ *
+ * Purpose:   Return TRUE if <version>, from a 1/a CM file's header line
+ *            ("INFERNAL1/a [<version> | <date>]"), is an Infernal 1.1
+ *            version (1.1, 1.1.5, 1.1rc2, ...), or if it can't be
+ *            parsed or is empty. Genuine 1.1 ASCII files always carry a
+ *            version, so this keeps the 1.1 label for hand-edited
+ *            files and for binary 1/a files, which carry none. Return
+ *            FALSE for any other version, e.g. a 1/a file written by
+ *            Infernal 1.2's cmconvert --outfmt 1/a (brief 26_0821-224).
+ */
+static int
+is_infernal_1p1(const char *version)
+{
+  char *end1, *end2;
+  long  major, minor;
+
+  if (version == NULL || ! isdigit((unsigned char) version[0])) return TRUE;
+  major = strtol(version, &end1, 10);
+  if (*end1 != '.' || ! isdigit((unsigned char) end1[1]))       return TRUE;
+  minor = strtol(end1 + 1, &end2, 10);
+  return (major == 1 && minor == 1) ? TRUE : FALSE;
 }

@@ -2301,6 +2301,8 @@ typedef struct cm_file_s {
 
   int            format;	/* CM file format code */
   int           (*parser)(struct cm_file_s *, int, ESL_ALPHABET **, CM_t **);  
+  char           version[32];   /* Infernal version on the header line of the CM read last,
+                                 * "INFERNAL1/a [<version> | <date>]"; "" if none (binary or v1.0 file) */
   ESL_FILEPARSER *efp;
 
   P7_HMMFILE   *hfp;            /* for reading p7 HMMs within the CM file */
