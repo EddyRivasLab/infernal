@@ -272,23 +272,18 @@ enum {
      * (cmcalibrate's genomic HMM states 0, 1, 2 and 4). Not computed by
      * cm_FastCalibrate_ExtractFeatures() (NaN there); cm_FastCalibrate()
      * fills the ones its predictor needs.
-     *   h_gfwd_<k>:    glocal, L = max(100, M)   (tiny/small)
-     *   h_lfwd_L2_<k>: local,  L = max(100, 2M)  (medlarge)
-     *   h_gfwd_L2_<k>: glocal, L = max(100, 2M)  (medlarge) */
+     *   h_gfwd_<k>: glocal, L = max(100, M)  (tiny/small and medlarge)
+     *   h_lfwd_<k>: local,  L = max(100, M)  (medlarge) */
     FAST_CAL_FEAT_h_gfwd_0,                /* 71 */
     FAST_CAL_FEAT_h_gfwd_1,
     FAST_CAL_FEAT_h_gfwd_2,
     FAST_CAL_FEAT_h_gfwd_4,
-    FAST_CAL_FEAT_h_lfwd_L2_0,             /* 75 */
-    FAST_CAL_FEAT_h_lfwd_L2_1,
-    FAST_CAL_FEAT_h_lfwd_L2_2,
-    FAST_CAL_FEAT_h_lfwd_L2_4,
-    FAST_CAL_FEAT_h_gfwd_L2_0,             /* 79 */
-    FAST_CAL_FEAT_h_gfwd_L2_1,
-    FAST_CAL_FEAT_h_gfwd_L2_2,
-    FAST_CAL_FEAT_h_gfwd_L2_4,             /* 82 */
+    FAST_CAL_FEAT_h_lfwd_0,                /* 75 */
+    FAST_CAL_FEAT_h_lfwd_1,
+    FAST_CAL_FEAT_h_lfwd_2,
+    FAST_CAL_FEAT_h_lfwd_4,                /* 78 */
 
-    FAST_CAL_NFEAT = 83,                 /* sentinel; total feature count */
+    FAST_CAL_NFEAT = 79,                 /* sentinel; total feature count */
     FAST_CAL_NFEAT_PHASE2 = 20          /* Phase 2 backward-compat alias */
 };
 

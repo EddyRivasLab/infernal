@@ -347,9 +347,8 @@ typedef struct {
   double       w[A3_NSTATE];            /* blend weights                          */
   double       comp[A3_NSTATE][4];      /* ACGU composition of each state         */
   double       tailn[N_MODES];          /* depth (hits/Mb) of the collapse point  */
-  int          need_g1;                 /* uses h_gfwd_<k>    (glocal, L = M)     */
-  int          need_l2;                 /* uses h_lfwd_L2_<k> (local,  L = 2M)    */
-  int          need_g2;                 /* uses h_gfwd_L2_<k> (glocal, L = 2M)    */
+  int          need_g1;                 /* uses h_gfwd_<k> (glocal, L = M)        */
+  int          need_l1;                 /* uses h_lfwd_<k> (local,  L = M)        */
   FastCalRidge lam[A3_NSTATE][N_MODES];
   FastCalRidge mue[A3_NSTATE][N_MODES];
   FastCalRidge K  [A3_NSTATE][N_MODES];
@@ -1674,8 +1673,8 @@ load_models(void)
    * (brief 26_0823-038) and medlarge (briefs 26_0823-037/26_0823-041). */
   if ((status = load_a3(__cm_fast_calibrate_data_a3_tinysmall_v1_json,
                         __cm_fast_calibrate_data_a3_tinysmall_v1_json_len, &g_a3[A3_TINYSMALL])) != eslOK) return status;
-  if ((status = load_a3(__cm_fast_calibrate_data_a3_medlarge_v1_json,
-                        __cm_fast_calibrate_data_a3_medlarge_v1_json_len,  &g_a3[A3_MEDLARGE]))  != eslOK) return status;
+  if ((status = load_a3(__cm_fast_calibrate_data_a3_medlarge_v2_json,
+                        __cm_fast_calibrate_data_a3_medlarge_v2_json_len,  &g_a3[A3_MEDLARGE]))  != eslOK) return status;
   {  /* the two sets must simulate the same compositions */
     int k, i;
     for (k = 0; k < A3_NSTATE; k++)
@@ -1815,7 +1814,10 @@ predict_K(int mode, int is_noss, int bucket, const double *feats)
  * The ridges' features are the extractor's plus filter-HMM simulation
  * features (FAST_CAL_FEAT_h_*), computed here from the CM's ML p7 HMM.
  * Two model sets: tiny/small (clen <= 300; glocal simulation at L = M)
- * and medlarge (glocal and local simulation at L = 2M). Their JSONs
+ * and medlarge (local and glocal simulation at L = M: the L = 2M
+ * simulation the medlarge model was designed with costs twice as much,
+ * and its accuracy differed from L = M's by no more than its own
+ * seed-to-seed noise; brief 26_0823-041). Their JSONs
  * (schema fastcal_a3_blend_v1) carry the blend weights, compositions and
  * tail depths; the Python reference implementations are
  * a3_reference.py (briefs 26_0823-038/26_0823-041).
@@ -1920,9 +1922,8 @@ load_a3(const unsigned char *json, unsigned int json_len, FastCalA3 *A)
           status = eslFAIL;
         }
 
-  A->need_g1 = a3_ridge_uses(A, FAST_CAL_FEAT_h_gfwd_0,    FAST_CAL_FEAT_h_gfwd_4);
-  A->need_l2 = a3_ridge_uses(A, FAST_CAL_FEAT_h_lfwd_L2_0, FAST_CAL_FEAT_h_lfwd_L2_4);
-  A->need_g2 = a3_ridge_uses(A, FAST_CAL_FEAT_h_gfwd_L2_0, FAST_CAL_FEAT_h_gfwd_L2_4);
+  A->need_g1 = a3_ridge_uses(A, FAST_CAL_FEAT_h_gfwd_0, FAST_CAL_FEAT_h_gfwd_4);
+  A->need_l1 = a3_ridge_uses(A, FAST_CAL_FEAT_h_lfwd_0, FAST_CAL_FEAT_h_lfwd_4);
   A->defined = TRUE;
   status     = eslOK;
 
@@ -2147,18 +2148,13 @@ fastcal_a3_sim_features(CM_t *cm, const FastCalA3 *A, double *feats)
       if ((status = cm_Configure(ccm, errbuf, -1))     != eslOK) goto ERROR;
       if ((hmm = ccm->mlp7) == NULL) { status = eslEINCONCEIVABLE; goto ERROR; }
     }
-  if (A->need_g1)
+  if (A->need_g1 || A->need_l1)
     {
-      if ((status = fastcal_hmm_sim(hmm, (const double (*)[4]) A->comp, 1, FALSE, TRUE, g_fastcal_ncpus, NULL, g)) != eslOK) goto ERROR;
-      for (k = 0; k < A3_NSTATE; k++) feats[FAST_CAL_FEAT_h_gfwd_0 + k] = g[k];
-    }
-  if (A->need_l2 || A->need_g2)
-    {
-      if ((status = fastcal_hmm_sim(hmm, (const double (*)[4]) A->comp, 2, A->need_l2, A->need_g2, g_fastcal_ncpus, l, g)) != eslOK) goto ERROR;
+      if ((status = fastcal_hmm_sim(hmm, (const double (*)[4]) A->comp, 1, A->need_l1, A->need_g1, g_fastcal_ncpus, l, g)) != eslOK) goto ERROR;
       for (k = 0; k < A3_NSTATE; k++)
         {
-          if (A->need_l2) feats[FAST_CAL_FEAT_h_lfwd_L2_0 + k] = l[k];
-          if (A->need_g2) feats[FAST_CAL_FEAT_h_gfwd_L2_0 + k] = g[k];
+          if (A->need_l1) feats[FAST_CAL_FEAT_h_lfwd_0 + k] = l[k];
+          if (A->need_g1) feats[FAST_CAL_FEAT_h_gfwd_0 + k] = g[k];
         }
     }
   status = eslOK;
@@ -3649,14 +3645,10 @@ static const char *fast_cal_feature_names[] = {
     "h_gfwd_1",
     "h_gfwd_2",
     "h_gfwd_4",
-    "h_lfwd_L2_0",                   /* 75 */
-    "h_lfwd_L2_1",
-    "h_lfwd_L2_2",
-    "h_lfwd_L2_4",
-    "h_gfwd_L2_0",                   /* 79 */
-    "h_gfwd_L2_1",
-    "h_gfwd_L2_2",
-    "h_gfwd_L2_4",                   /* 82 */
+    "h_lfwd_0",                      /* 75 */
+    "h_lfwd_1",
+    "h_lfwd_2",
+    "h_lfwd_4",                      /* 78 */
     NULL
 };
 
@@ -5971,7 +5963,7 @@ cm_FastCalibrate_ExtractFeatures(CM_t *cm, double *feats)
    * only when its predictor needs them (brief 26_0823-041). */
   {
     int h;
-    for (h = FAST_CAL_FEAT_h_gfwd_0; h <= FAST_CAL_FEAT_h_gfwd_L2_4; h++) feats[h] = eslNaN;
+    for (h = FAST_CAL_FEAT_h_gfwd_0; h <= FAST_CAL_FEAT_h_lfwd_4; h++) feats[h] = eslNaN;
   }
 
   STAGE_BEGIN();
