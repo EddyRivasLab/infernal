@@ -1341,7 +1341,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 	dest = mpistatus.MPI_SOURCE;
 	MPI_Recv(mpibuf, buf_size, MPI_PACKED, dest, mpistatus.MPI_TAG, MPI_COMM_WORLD, &mpistatus);
 	
-	if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)  mpi_failure("MPI client %d raised error:\n%s\n", dest, mpibuf);
+	if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)  mpi_failure("MPI client %d raised error:\n%.*s\n", dest, buf_size, mpibuf);
 	if (mpistatus.MPI_TAG != INFERNAL_READY_TAG)  mpi_failure("Unexpected tag %d from %d\n", mpistatus.MPI_TAG, dest);
 
 	nready_recd++;
@@ -1375,7 +1375,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 	dest = mpistatus.MPI_SOURCE;
 	MPI_Recv(mpibuf, buf_size, MPI_PACKED, dest, mpistatus.MPI_TAG, MPI_COMM_WORLD, &mpistatus);
 
-	if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)  mpi_failure("MPI client %d raised error:\n%s\n", dest, mpibuf);
+	if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)  mpi_failure("MPI client %d raised error:\n%.*s\n", dest, buf_size, mpibuf);
 	if (mpistatus.MPI_TAG != INFERNAL_READY_TAG)  mpi_failure("Unexpected tag %d from %d\n", mpistatus.MPI_TAG, dest);
 #if DEBUGMPI
 	printf("master done sending indices, received INFERNAL_READY_TAG from worker %d\n", dest);
@@ -1413,7 +1413,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 	printf("master received results from worker %d\n", dest);
 #endif 
 
-	if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)  mpi_failure("MPI client %d raised error:\n%s\n", dest, mpibuf);
+	if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)  mpi_failure("MPI client %d raised error:\n%.*s\n", dest, buf_size, mpibuf);
 	if (mpistatus.MPI_TAG != INFERNAL_SCORES_TAG) mpi_failure("Unexpected tag %d from %d\n", mpistatus.MPI_TAG, dest);
 	pos = 0;
 	if (MPI_Unpack(mpibuf, buf_size, &pos, &nhits, 1, MPI_LONG_LONG_INT, MPI_COMM_WORLD) != 0) ESL_XEXCEPTION(eslESYS, "unpack failed");
@@ -1644,7 +1644,6 @@ mpi_failure(char *format, ...)
 {
   va_list  argp;
   int      status = eslFAIL;
-  int      len;
   int      rank;
   char     str[512];
 
@@ -1652,7 +1651,7 @@ mpi_failure(char *format, ...)
 
   /* format the error mesg */
   va_start(argp, format);
-  len = vsnprintf(str, sizeof(str), format, argp);
+  vsnprintf(str, sizeof(str), format, argp);
   va_end(argp);
 
   /* make sure the error string is terminated */
@@ -1671,7 +1670,10 @@ mpi_failure(char *format, ...)
     }
   else
     {
-      MPI_Send(str, len, MPI_CHAR, 0, INFERNAL_ERROR_TAG, MPI_COMM_WORLD);
+      /* send the terminating '\0' too, so the master can print <str>
+       * as a string; <str> is terminated above, so this never reads
+       * past it (brief 26_0821-226) */
+      MPI_Send(str, strlen(str) + 1, MPI_CHAR, 0, INFERNAL_ERROR_TAG, MPI_COMM_WORLD);
       pause();
     }
 }
