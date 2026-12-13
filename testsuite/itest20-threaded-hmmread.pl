@@ -2,7 +2,7 @@
 
 # Test threaded reads of a pressed INFERNAL1/e CM database, as a
 # threaded cmscan does them, on the tutorial's minifam.cm, a released
-# INFERNAL1/a file upgraded with cmconvert --upgrade (brief
+# INFERNAL1/a file converted with cmconvert (brief
 # 26_0821-186; upgrading it again changes nothing).
 #
 # A 1/e CM with an HMM-only HMM stores two HMMs. Reading the CM used
@@ -10,7 +10,7 @@
 # thread could have moved it, so a threaded cmscan of an upgraded
 # Rfam library failed with "bad file format for HMM filter".
 #
-# 1. cmconvert --upgrade on tutorial/minifam.cm (1/e) gives a 1/e file
+# 1. cmconvert on tutorial/minifam.cm (1/e) gives a 1/e file
 #    with HMM-only HMMs; cmpress presses it.
 # 2. itest_hmmread reads it from several threads (one reading CMs, the
 #    others filter HMMs): every read must succeed and give the right
@@ -45,8 +45,8 @@ my $cm = "$tmppfx.cm";
 unlink glob("$cm.i1*");
 
 # 1. upgrade and press
-system("$builddir/src/cmconvert --upgrade --cpu 1 $oldcm > $cm 2> $tmppfx.err");
-if ($? != 0) { die "FAIL: cmconvert --upgrade failed\n"; }
+system("$builddir/src/cmconvert --cpu 1 $oldcm > $cm 2> $tmppfx.err");
+if ($? != 0) { die "FAIL: cmconvert failed\n"; }
 open(my $fh, "<", $cm) or die "FAIL: can't open $cm\n";
 my $line1 = <$fh>;
 my $nh3   = 0;

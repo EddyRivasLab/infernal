@@ -12,8 +12,8 @@
 #    lower-entropy block's domain): EHP7GF lambda 0.55648 (h3pri block
 #    alone 0.54716).
 # 3. A default build is not corrected: EHP7GF lambda 0.53690.
-# 4. The CMs from 1 and 2, written in INFERNAL1/a and converted back with
-#    cmconvert --upgrade, get the same EFP7GF and EHP7GF lines as cmbuild
+# 4. The CMs from 1 and 2, written in INFERNAL1/a and converted back by
+#    cmconvert, get the same EFP7GF and EHP7GF lines as cmbuild
 #    wrote.
 #
 # Usage:    ./itest29-h3pri-c1.pl <builddir> <srcdir> <tmpfile prefix>
@@ -61,9 +61,9 @@ foreach my $c (@cases) {
   my ($cm1a, $cmup) = (tmp("$i.1a.cm"), tmp("$i.up.cm"));
   `$builddir/src/cmconvert --outfmt 1/a $cm > $cm1a 2> $err`;
   if ($? != 0) { die "FAIL: subtest 4 ($desc): cmconvert --outfmt 1/a failed:\n" . slurp($err); }
-  `$builddir/src/cmconvert --cpu 1 --upgrade $cm1a > $cmup 2> $err`;
-  if ($? != 0) { die "FAIL: subtest 4 ($desc): cmconvert --upgrade failed:\n" . slurp($err); }
-  if (hmmstats($cmup) ne hmmstats($cm)) { die "FAIL: subtest 4 ($desc): cmconvert --upgrade EFP7GF/EHP7GF differ from cmbuild's:\n" . hmmstats($cm) . hmmstats($cmup); }
+  `$builddir/src/cmconvert --cpu 1 $cm1a > $cmup 2> $err`;
+  if ($? != 0) { die "FAIL: subtest 4 ($desc): cmconvert failed:\n" . slurp($err); }
+  if (hmmstats($cmup) ne hmmstats($cm)) { die "FAIL: subtest 4 ($desc): cmconvert EFP7GF/EHP7GF differ from cmbuild's:\n" . hmmstats($cm) . hmmstats($cmup); }
 }
 
 foreach my $f (@tmpfiles) { unlink $f if -e $f; }
