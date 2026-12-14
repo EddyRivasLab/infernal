@@ -83,8 +83,11 @@
      more CPU time; with the default thresholds for 100 Mb, no true
      hits are gained and CPU time rises by about 1%. In these
      searches no hit found before was lost or changed score.
-   - The developer option `--noF4bsplit` restores the previous
-     behavior.
+   - This also applies to glocal HMM-only searches (`--hmmonly -g`).
+   - The developer options `--F4bsplit <x>` (the glocal Forward
+     P-value threshold for splitting, default 0.001) and `--noF4bsplit`
+     (restores the previous behavior) control it, and `--verbose`
+     reports how many windows were split.
 
  * **CMs can now store both a null3-on and a null3-off E-value
    parameter set ("store-both").** `cmcalibrate` fills the null3-on

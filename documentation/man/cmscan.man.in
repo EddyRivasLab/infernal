@@ -491,11 +491,14 @@ options. As well as turn each stage on or off with the
 and
 .B --noF6.
 options.
-The
+Long merged windows that pass the glocal Forward stage but fail its
+bias filter are split into pieces that are scored on their own (see
+the pipeline section of the user guide);
+.BI --F4bsplit " <x>"
+sets the glocal Forward P-value threshold for splitting (default
+0.001), and
 .B --noF4bsplit
-option turns off the rescoring of pieces of long merged windows that
-pass the glocal Forward stage but fail its bias filter (see the
-pipeline section of the user guide).
+turns splitting off.
 These options are only displayed if the 
 .B --devhelp 
 option is used 

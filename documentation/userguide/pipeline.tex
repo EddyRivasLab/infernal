@@ -681,7 +681,12 @@ is split into overlapping pieces of length $2W$ (starting $W$
 nucleotides apart, as for long SSV windows), and each piece is then
 evaluated by the glocal Forward filter and its bias filter like any
 other window. This only happens in the standard (non-truncated)
-pipeline pass. The \ccode{--noF4bsplit} option turns it off.
+pipeline pass, and also applies in glocal HMM-only mode
+(\ccode{--hmmonly -g}). The \ccode{--F4bsplit <x>} option sets the
+glocal Forward P-value threshold for splitting (default $10^{-3}$), and
+the \ccode{--noF4bsplit} option turns splitting off. With
+\ccode{--verbose}, the summary output reports how many windows were
+split and into how many pieces.
 
 The glocal Forward filter threshold used depends on
 the search space $Z$ (Table~\ref{tbl:thresholds}). For the tRNA search
