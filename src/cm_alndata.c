@@ -1572,7 +1572,7 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	      }
 	      else if(status == eslERANGE)
 	        ESL_XFAIL(eslERANGE, errbuf,
-			"non-banded CP9 F/B band derivation needs %.1f > %.1f Mb limit.\nUse --mxsize, --maxtau or --tau (this seq needs a p7-banded/--ckpt path).",
+			"non-banded CP9 F/B band derivation needs %.1f > %.1f Mb limit.\nUse --mxsize (this seq needs --ckpt or p7 bands).",
 			cp9fb_Mb, (float) mxsize);
 	      else
 	        /* brief 26_0430-312: status is a real error (eslEINCOMPAT, eslEMEM,
