@@ -149,6 +149,7 @@ static int   pli_check_overlap_envelopes(int64_t **sAA, int64_t **eAA, int *nA, 
  *            | --F3b        |  Stage 3b (lFwd bias)   P value threshold    |    NULL   |
  *            | --F4         |  Stage 4  (gFwd)        P value threshold    |    NULL   |
  *            | --F4b        |  Stage 4b (gFwd bias)   P value threshold    |    NULL   |
+ *            | --F4bsplit   |  split merged windows failing 4b if F4 P <= x|    1e-3   |
  *            | --F5         |  Stage 5  (envdef)      P value threshold    |    NULL   |
  *            | --F5b        |  Stage 5b (envdef bias) P value threshold    |    NULL   |
  *            | --F6         |  Stage 6  (CYK)         P value threshold    |    NULL   |
@@ -740,6 +741,7 @@ cm_pipeline_Create(ESL_GETOPTS *go, ESL_ALPHABET *abc, int clen_hint, int L_hint
   if(esl_opt_GetBoolean(go, "--noF3b"))    pli->do_fwdbias  = FALSE;
   if(esl_opt_GetBoolean(go, "--noF4b"))    pli->do_gfwdbias = FALSE;
   if(esl_opt_GetBoolean(go, "--noF4bsplit")) pli->do_f4bsplit = FALSE;
+  if(esl_opt_IsOn(go, "--F4bsplit"))         pli->F4bsplitP   = esl_opt_GetReal(go, "--F4bsplit");
   if(esl_opt_GetBoolean(go, "--doF5b"))    pli->do_edefbias = TRUE;
 
   /* set HMM only thresholds and filter stage on/off parameters, these
@@ -4010,7 +4012,8 @@ pli_p7_split_window(CM_PIPELINE *pli, int i, int pc_id, int *nwin, int64_t **ws,
  *            is not simply discarded: it is split into overlapping
  *            pieces of length 2W, which are scored like any other
  *            window (see pli_p7_split_window()). This is on unless
- *            pli->do_f4bsplit is FALSE (--noF4bsplit).
+ *            pli->do_f4bsplit is FALSE (--noF4bsplit); pli->F4bsplitP
+ *            is DEFAULT_F4BSPLIT_P unless set with --F4bsplit.
  *
  *            In a normal pipeline run, this function call should be
  *            just after a call to pli_p7_filter() and just
