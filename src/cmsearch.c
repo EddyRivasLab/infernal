@@ -248,17 +248,6 @@ static ESL_OPTIONS options[] = {
   { "--p7mcprob",  eslARG_REAL,  "0.0", NULL, "0<=x<=1", NULL, "--msvband", NULL, "min cumul match phi prob for pruning",                                106 },
   { "--p7iprob",   eslARG_REAL,  "1.0", NULL, "0<=x<=1", NULL, "--msvband", NULL, "max insert phi prob for pruning",                                     106 },
   { "--p7ilprob",  eslARG_REAL,  "1.0", NULL, "0<=x<=1", NULL, "--msvband", NULL, "max left-insert phi prob for pruning",                                106 },
-  /* per-CM F1/F2/F3 cutoff caps (CMH_FILTER_PVAL_CUTOFFS pcut). Search-time
-   * caps on the CLEN-scaled tightening factor; effective_factor = min(logistic, cap).
-   * Whole feature is opt-in via --use-fil-pcut; without that flag, F1F2F3CUT in
-   * the CM file is ignored. cmbuild writes F1F2F3CUT only with --fil-pcut
-   * (brief 26_0821-160); a CM without it searches with the default
-   * thresholds. With --use-fil-pcut, default cap is 10 per stage
-   * (validated as the strict-improvement Pareto point on rmark4). */
-  { "--use-fil-pcut", eslARG_NONE, FALSE, NULL, NULL,    NULL, NULL, "--max,--nohmm", "use per-CM F1/F2/F3 P-value cutoffs (F1F2F3CUT, from cmbuild --fil-pcut)", 106 },
-  { "--pcut-F1cap", eslARG_REAL, "10.0", NULL, "x>=1.0", NULL, "--use-fil-pcut", NULL, "with --use-fil-pcut: max F1 tightening factor",                          106 },
-  { "--pcut-F2cap", eslARG_REAL, "10.0", NULL, "x>=1.0", NULL, "--use-fil-pcut", NULL, "with --use-fil-pcut: max F2 tightening factor",                          106 },
-  { "--pcut-F3cap", eslARG_REAL, "10.0", NULL, "x>=1.0", NULL, "--use-fil-pcut", NULL, "with --use-fil-pcut: max F3 tightening factor",                          106 },
   /* Options for timing individual pipeline stages */
   /* name          type         default  env  range  toggles   reqs  incomp            help                                                  docgroup*/
   { "--timeF1",    eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL, /* see *** above */ "abort after Stage 1 SSV; for timing expts",          107 },
@@ -630,7 +619,11 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
        (   esl_opt_GetBoolean(go, "--nohmm"))      || 
        ((! esl_opt_GetBoolean(go, "--hmmonly"))    && (nbps > 0))) { 
       /* we're NOT running an HMM-only pipeline variant, we need CM E-value stats */
-      if(! (tinfo->cm->flags & CMH_EXPTAIL_STATS)) cm_Fail("no E-value parameters were read for CM: %s.\nYou may need to run cmcalibrate.", tinfo->cm->name);
+      /* (under --nonull3, a null3-off set alone will do; which modes are
+       * needed is checked per model in cm_pli_NewModel(), brief 26_0821-223) */
+      if(! (tinfo->cm->flags & CMH_EXPTAIL_STATS) &&
+         ! (esl_opt_GetBoolean(go, "--nonull3") && (tinfo->cm->flags & CMH_EXPTAIL_NONULL3_STATS)))
+        cm_Fail("no E-value parameters were read for CM: %s.\nYou may need to run cmcalibrate.", tinfo->cm->name);
     }
        
     /* seqfile may need to be rewound (multiquery mode) */
@@ -1268,7 +1261,9 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
        (   esl_opt_GetBoolean(go, "--nohmm"))      || 
        ((! esl_opt_GetBoolean(go, "--hmmonly"))    && (nbps > 0))) { 
       /* we're NOT running an HMM-only pipeline variant, we need CM E-value stats */
-      if(! (info->cm->flags & CMH_EXPTAIL_STATS)) mpi_failure("no E-value parameters were read for CM: %s\n", info->cm->name);
+      if(! (info->cm->flags & CMH_EXPTAIL_STATS) &&
+         ! (esl_opt_GetBoolean(go, "--nonull3") && (info->cm->flags & CMH_EXPTAIL_NONULL3_STATS)))
+        mpi_failure("no E-value parameters were read for CM: %s\n", info->cm->name);
     }
     
     fprintf(ofp, "Query:       %s  [CLEN=%d]\n", info->cm->name, info->cm->clen);
@@ -1343,7 +1338,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 	  MPI_Recv(mpi_buf, size, MPI_PACKED, dest, mpistatus.MPI_TAG, MPI_COMM_WORLD, &mpistatus);
 	    
 	  if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)
-	    mpi_failure("MPI client %d raised error:\n%s\n", dest, mpi_buf);
+	    mpi_failure("MPI client %d raised error:\n%.*s\n", dest, size, mpi_buf);
 	  if (mpistatus.MPI_TAG != INFERNAL_READY_TAG)
 	    mpi_failure("Unexpected tag %d from %d\n", mpistatus.MPI_TAG, dest);
 	  
@@ -1382,7 +1377,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
       MPI_Recv(mpi_buf, size, MPI_PACKED, dest, mpistatus.MPI_TAG, MPI_COMM_WORLD, &mpistatus);
       
       if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)
-	mpi_failure("MPI client %d raised error:\n%s\n", dest, mpi_buf);
+	mpi_failure("MPI client %d raised error:\n%.*s\n", dest, size, mpi_buf);
       if (mpistatus.MPI_TAG != INFERNAL_READY_TAG)
 	mpi_failure("Unexpected tag %d from %d\n", mpistatus.MPI_TAG, dest);
     }
@@ -1530,7 +1525,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
       MPI_Recv(mpi_buf, size, MPI_PACKED, dest, mpistatus.MPI_TAG, MPI_COMM_WORLD, &mpistatus);
 
       if (mpistatus.MPI_TAG == INFERNAL_ERROR_TAG)
-	mpi_failure("MPI client %d raised error:\n%s\n", dest, mpi_buf);
+	mpi_failure("MPI client %d raised error:\n%.*s\n", dest, size, mpi_buf);
       if (mpistatus.MPI_TAG != INFERNAL_TERMINATING_TAG)
 	mpi_failure("Unexpected tag %d from %d\n", mpistatus.MPI_TAG, dest);
     }
@@ -2786,7 +2781,6 @@ mpi_failure(char *format, ...)
 {
   va_list  argp;
   int      status = eslFAIL;
-  int      len;
   int      rank;
   char     str[512];
 
@@ -2794,7 +2788,7 @@ mpi_failure(char *format, ...)
 
   /* format the error mesg */
   va_start(argp, format);
-  len = vsnprintf(str, sizeof(str), format, argp);
+  vsnprintf(str, sizeof(str), format, argp);
   va_end(argp);
 
   /* make sure the error string is terminated */
@@ -2811,7 +2805,10 @@ mpi_failure(char *format, ...)
     exit(1);
   }
   else { 
-    MPI_Send(str, len, MPI_CHAR, 0, INFERNAL_ERROR_TAG, MPI_COMM_WORLD);
+    /* send the terminating '\0' too, so the master can print <str>
+     * as a string; <str> is terminated above, so this never reads
+     * past it (brief 26_0821-226) */
+    MPI_Send(str, strlen(str) + 1, MPI_CHAR, 0, INFERNAL_ERROR_TAG, MPI_COMM_WORLD);
     pause();
   }
 }

@@ -140,9 +140,41 @@ must be in the model file format of Infernal 1.2 (INFERNAL1/e).
 .B cmcalibrate
 refuses a model file written by Infernal 1.1 (INFERNAL1/a):
 convert it once with
-.B cmconvert --upgrade
+.B cmconvert
 (see
 .BR cmconvert (1)).
+
+.PP
+.B cmcalibrate
+does not replace existing E-value parameters unless you say which
+kind it may replace. A CM file records where the E-value parameters
+of each search mode (local or glocal, CYK or Inside) came from
+.RB ( EVSOURCE
+lines): from
+.BR cmbuild 's
+fast calibration, or from an earlier
+.B cmcalibrate
+run, with that run's settings. If a CM already has E-value parameters
+for a mode this run would write (all four modes of the null3-off set
+with
+.BR --nonull3 ,
+else of the default set),
+.B cmcalibrate
+stops before doing any work, lists each such CM and where its
+parameters came from (for each group of modes, if they came from
+different places), and leaves the file unchanged. Modes the CM has no
+parameters for are added without either option. Rerun it with
+.B --replace-fastcal
+to replace parameters from
+.BR cmbuild ,
+with
+.B --replace-cmcalibrate
+to replace parameters from an earlier
+.B cmcalibrate
+run, or with both (for a CM whose modes came from both). Parameters
+of unknown source (for example, in a file written by a development
+version of Infernal 1.2) may be replaced with either option. Pipelines that recalibrate CMs on purpose should give the
+option they need.
 
 .SH OPTIONS
 
@@ -475,6 +507,25 @@ support turned off.
 Run as an MPI parallel program. This option will only be available if
 Infernal has been configured and built with the "--enable-mpi" flag
 (see the Installation section of the user guide for more information).
+
+
+.SH OPTIONS FOR REPLACING EXISTING E-VALUE PARAMETERS
+
+.TP
+.B --replace-fastcal
+Allow
+.B cmcalibrate
+to replace E-value parameters that came from
+.BR cmbuild 's
+fast calibration, or whose source is unknown.
+
+.TP
+.B --replace-cmcalibrate
+Allow
+.B cmcalibrate
+to replace E-value parameters that came from an earlier
+.B cmcalibrate
+run, or whose source is unknown.
 
 
 .SH SEE ALSO 

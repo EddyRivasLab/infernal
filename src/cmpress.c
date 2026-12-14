@@ -278,7 +278,10 @@ write_filter_profile(FILE *ffp, FILE *pfp, P7_HMM *hmm, float *evparam, P7_BG *b
   if ((om->offs[p7_FOFFSET] = ftello(ffp)) == -1) ESL_XFAIL(eslESYS, errbuf, "Failed to ftello() current disk position of MSV db file");
   if ((om->offs[p7_POFFSET] = ftello(pfp)) == -1) ESL_XFAIL(eslESYS, errbuf, "Failed to ftello() current disk position of profile db file");
   om->offs[p7_MOFFSET] = hmm_offset;
-  if ((status = cm_p7_oprofile_Write(ffp, pfp, cm_offset, cm->clen, cm->W, CMCountNodetype(cm, MATP_nd), evparam[CM_p7_GFMU], evparam[CM_p7_GFLAMBDA], om)) != eslOK) 
+  /* the CM's E-value mode masks, so cmscan can check a model has the E-value
+   * parameters a search needs before it reads the CM (brief 26_0821-223) */
+  if ((status = cm_p7_oprofile_Write(ffp, pfp, cm_offset, cm->clen, cm->W, CMCountNodetype(cm, MATP_nd), evparam[CM_p7_GFMU], evparam[CM_p7_GFLAMBDA],
+                                     cm_ExpModeMask(cm, CM_EVSET_NULL3) | (cm_ExpModeMask(cm, CM_EVSET_NONULL3) << EXP_NMODES), om)) != eslOK) 
     ESL_XFAIL(status, errbuf, "Failed to write profile of CM %s", cm->name);
 
   p7_profile_Destroy(gm);

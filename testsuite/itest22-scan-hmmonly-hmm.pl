@@ -12,9 +12,9 @@
 #
 # We press a mixed database of three models built from tRNA.sto:
 #   trnaP: 0 basepairs, with no separate hp7 (HP7 ml), as cmconvert
-#          --upgrade gives an old-format 0-bp CM: built with --noss,
+#          gives a converted old-format 0-bp CM: built with --noss,
 #          written as INFERNAL1/a with cmconvert --outfmt 1/a, and
-#          upgraded with cmconvert --upgrade. (cmbuild no longer
+#          converted with cmconvert. (cmbuild no longer
 #          builds such a model itself, brief 26_0821-182.)
 #   trnaN: 0 basepairs (--noss), which has an hp7 (HP7 h3pri)
 #   trnaS: with its structure, calibrated with cmcalibrate (cmbuild
@@ -69,7 +69,7 @@ if ($ok) {
     if ($m eq "trnaP") {
       `$cmconvert --outfmt 1/a $tmp.$m.raw.cm > $tmp.$m.1a.cm`;
       if ($? != 0) { $ok = 0; last; }
-      `$cmconvert --upgrade $tmp.$m.1a.cm > $tmp.$m.raw.cm`;
+      `$cmconvert $tmp.$m.1a.cm > $tmp.$m.raw.cm`;
       if ($? != 0) { $ok = 0; last; }
     }
     if ($m eq "trnaS") {

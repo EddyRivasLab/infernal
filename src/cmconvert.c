@@ -6,6 +6,7 @@
 #include <esl_config.h>
 #include <p7_config.h>
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,12 +43,11 @@ static ESL_OPTIONS options[] = {
   { "--mlhmm",   eslARG_NONE,   FALSE, NULL, NULL,   OUTOPTS,       NULL,       NULL, "output maximum likelihood HMM for CM in HMMER3 format",            1 },
   { "--fhmm",    eslARG_NONE,   FALSE, NULL, NULL,   OUTOPTS,       NULL,       NULL, "output filter HMM for CM in HMMER3 format (1/e: the ML HMM)",     1 },
   { "--cp9ascm", eslARG_NONE,   FALSE, NULL, NULL,   OUTOPTS,       NULL,       NULL, "output CM's ML CP9 HMM as an unstructured (MATL-chain) CM", 1 },
-  { "--outfmt",  eslARG_STRING, NULL,  NULL, NULL,      NULL,       NULL,"-1,--mlhmm,--fhmm,--cp9ascm", "output format 1/a or 1/e (default: 1/e, or 1/a for a 1/a CM)", 1 },
+  { "--outfmt",  eslARG_STRING, NULL,  NULL, NULL,      NULL,       NULL,"-1,--mlhmm,--fhmm,--cp9ascm", "output format 1/a or 1/e (default: 1/e)",                         1 },
   { "--dropknots",eslARG_NONE,   FALSE, NULL, NULL,      NULL,       NULL,       NULL, "allow dropping pseudoknots the output format can't store", 1 },
-  { "--upgrade", eslARG_NONE,   FALSE, NULL, NULL,      NULL,       NULL,"-1,--mlhmm,--fhmm,--cp9ascm,--outfmt", "convert older-format CMs to the current format", 1 },
-  { "--prior",   eslARG_INFILE, NULL,  NULL, NULL,      NULL,"--upgrade", "--noprior", "with --upgrade: CMs were built with prior file <f>",      1 },
-  { "--noprior", eslARG_NONE,   FALSE, NULL, NULL,      NULL,"--upgrade",  "--prior", "with --upgrade: convert --prior-built CMs without their prior", 1 },
-  { "--cpu",     eslARG_INT,  CMNCPU,"INFERNAL_NCPU","n>=0",NULL,       NULL,  CPUOPTS, "CPUs for calibration (--upgrade, v1.0 input)",  1 },
+  { "--prior",   eslARG_INFILE, NULL,  NULL, NULL,      NULL,       NULL, "--noprior,-1,--mlhmm,--fhmm,--cp9ascm", "older-format CMs were built with prior file <f>",       1 },
+  { "--noprior", eslARG_NONE,   FALSE, NULL, NULL,      NULL,       NULL,  "--prior,-1,--mlhmm,--fhmm,--cp9ascm", "convert --prior-built CMs without their prior file",     1 },
+  { "--cpu",     eslARG_INT,  CMNCPU,"INFERNAL_NCPU","n>=0",NULL,       NULL,  CPUOPTS, "CPUs for converting older-format CMs",                         1 },
   /* options for controlling p7 per-node band pad computation: shown only by --devhelp */
   { "--p7pad",      eslARG_NONE,    FALSE, NULL, NULL,    NULL,  NULL,    "--no-p7pad", "compute p7 per-node band pads (O(M^2) memory)",   2 },
   { "--no-p7pad",   eslARG_NONE,    FALSE, NULL, NULL,    NULL,  NULL,       "--p7pad", "don't compute p7 per-node band pads (default)",   2 },
@@ -64,6 +64,7 @@ static int  configure_model(CM_t *cm, char *errbuf, int set_filter);
 static int  upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_pri, char *errbuf);
 static int  comlog_cmbuild_option(const char *comlog, const char *opt, char **opt_arg);
 static int  comlog_cmbuild_number(const char *comlog, const char *opt, double *ret_x);
+static int  is_infernal_1p1(const char *version);
 
 int
 main(int argc, char **argv)
@@ -74,10 +75,10 @@ main(int argc, char **argv)
   CM_FILE       *cmfp    = NULL;
   CM_t          *cm      = NULL;
   FILE          *ofp     = NULL;
-  int            fmtcode = -1;	/* -1: INFERNAL1/e, or INFERNAL1/a for a CM with a stored filter HMM that isn't upgraded; set by --outfmt */
+  int            fmtcode = -1;	/* -1: INFERNAL1/e (the default); set by --outfmt */
   int            status;
   char           errbuf[eslERRBUFSIZE];
-  Prior_t       *user_pri = NULL;   /* --prior <f>: the prior the CMs were built with, for --upgrade */
+  Prior_t       *user_pri = NULL;   /* --prior <f>: the prior older-format CMs were built with, for converting them */
 
   go = esl_getopts_Create(options);
   if (esl_opt_ProcessCmdline(go, argc, argv) != eslOK ||
@@ -116,11 +117,12 @@ main(int argc, char **argv)
   cmfile = esl_opt_GetArg(go, 1);
 
   /* --outfmt <s>: choose the 1.x output format for -a/-b. Default (NULL,
-   * fmtcode -1) writes INFERNAL1/e, or for a CM read from a 1/a file (with a
-   * stored filter HMM), INFERNAL1/a, unless --upgrade (<wfmt> below). 1/a
-   * predates the consensus pseudoknot annotation, so writing to it drops
-   * pknots (handled below). The development formats 1/b, 1/c and 1/d were
-   * never released, and can't be selected (brief 26_0821-185).
+   * fmtcode -1) writes INFERNAL1/e, converting older-format CMs to it, as
+   * Infernal 1.1's cmconvert converted v1.0 CMs (brief 26_0821-223; this
+   * was --upgrade before). --outfmt 1/a writes INFERNAL1/a, for Infernal
+   * 1.1. 1/a predates the consensus pseudoknot annotation, so writing to
+   * it drops pknots (handled below). The development formats 1/b, 1/c and
+   * 1/d were never released, and can't be selected (brief 26_0821-185).
    */
   {
     char *outfmt = esl_opt_GetString(go, "--outfmt");
@@ -131,6 +133,8 @@ main(int argc, char **argv)
     }
     if (fmtcode == CM_FILE_1a && esl_opt_GetBoolean(go, "--p7pad"))
       cm_Fail("--p7pad can't be used with --outfmt 1/a: the INFERNAL1/a format can't store p7 band pads.\n");
+    if (fmtcode == CM_FILE_1a && (esl_opt_IsOn(go, "--prior") || esl_opt_GetBoolean(go, "--noprior")))
+      cm_Fail("--prior and --noprior apply to converting older-format CMs to the current format, not to --outfmt 1/a.\n");
   }
 
   status = cm_file_Open(cmfile, NULL, TRUE, &cmfp, errbuf); /* TRUE: also read INFERNAL1/a and v1.0-v1.0.2 files, which only cmconvert reads (brief 26_0821-186) */
@@ -138,7 +142,7 @@ main(int argc, char **argv)
   else if (status == eslEFORMAT)   cm_Fail("File format problem in trying to open CM file %s.\n%s\n",                cmfile, errbuf);
   else if (status != eslOK)        cm_Fail("Unexpected error %d in opening CM file %s.\n%s\n",                       status, cmfile, errbuf);
 
-  /* --prior <f> (with --upgrade) */
+  /* --prior <f>, for converting older-format CMs */
   if (esl_opt_IsOn(go, "--prior")) {
     FILE *pfp;
     if ((pfp = fopen(esl_opt_GetString(go, "--prior"), "r")) == NULL) cm_Fail("Failed to open prior file %s\n", esl_opt_GetString(go, "--prior"));
@@ -179,33 +183,22 @@ main(int argc, char **argv)
         }
       }
 
-      /* --upgrade, or a v1.0-format CM written in the default format:
-       * give it derived, calibrated filter HMMs (current format) instead
-       * of storing its calibrated ML p7 HMM as a filter HMM block (brief
-       * 26_0821-171). 1/e models are already current. */
-      int   is_v1p0_default = (cmfp->format == CM_FILE_1 && fmtcode == -1 &&
-                               (esl_opt_GetBoolean(go, "-a") || esl_opt_GetBoolean(go, "-b"))) ? TRUE : FALSE;
-      int   do_upgrade  = ((esl_opt_GetBoolean(go, "--upgrade") || is_v1p0_default) && ! (cm->flags & CMH_FP7_DERIVED)) ? TRUE : FALSE;
-      /* this CM's output format for -a/-b: --outfmt's, or by default 1/a
-       * for a CM that keeps the filter HMM stored in its 1/a file, else
-       * 1/e. The writers' own default is 1/e: cmconvert is the only
-       * program that holds a 1/a CM (brief 26_0821-186). */
-      int   wfmt        = (fmtcode != -1) ? fmtcode :
-                          ((cm->flags & CMH_FP7) && ! (cm->flags & CMH_FP7_DERIVED) && ! do_upgrade) ? CM_FILE_1a : CM_FILE_1e;
+      /* An older-format CM (INFERNAL1/a, v1.0) written with -a or -b is
+       * converted to the current format, unless --outfmt 1/a: it gets
+       * derived, calibrated filter HMMs instead of its stored filter HMM
+       * (briefs 26_0821-165/26_0821-171). This is the default since brief
+       * 26_0821-223, which removed the --upgrade option that asked for it.
+       * 1/e models are already current. */
+      int   do_upgrade  = ((esl_opt_GetBoolean(go, "-a") || esl_opt_GetBoolean(go, "-b")) && fmtcode != CM_FILE_1a &&
+                           ! (cm->flags & CMH_FP7_DERIVED)) ? TRUE : FALSE;
+      /* this CM's output format for -a/-b: --outfmt's, else 1/e */
+      int   wfmt        = (fmtcode != -1) ? fmtcode : CM_FILE_1e;
 
-      /* A CM with a filter HMM stored in an older format is written as
-       * INFERNAL1/a unless it is upgraded. --outfmt 1/e asks for the
-       * current format, which needs --upgrade. --p7pad needs the current
-       * format, to store the pads. Both are checked before any work on
-       * the CM (brief 26_0821-185). */
-      if ((esl_opt_GetBoolean(go, "-a") || esl_opt_GetBoolean(go, "-b")) && ! do_upgrade) {
-        if (fmtcode == CM_FILE_1e && ! (cm->flags & CMH_FP7_DERIVED))
-          cm_Fail("CM %s is in an older format. Use --upgrade, not --outfmt 1/e, to convert it to the current format.", cm->name);
-        if (fmtcode == -1 &&
-            cm_file_Check1aStorable(cm, esl_opt_GetBoolean(go, "--p7pad") ? CMH_P7NODEPAD : 0, errbuf) != eslOK)
-          cm_Fail("CM %s is in the INFERNAL1/a format, which can't store %s.\n"
-                  "Convert it to the current format first, with cmconvert --upgrade, and rerun.", cm->name, errbuf);
-      }
+      /* INFERNAL1/a needs all four E-value modes or none: a CM with
+       * only some can't be written in it (brief 26_0821-223). */
+      if ((esl_opt_GetBoolean(go, "-a") || esl_opt_GetBoolean(go, "-b")) && wfmt == CM_FILE_1a &&
+          (cm->flags & CMH_EXPTAIL_STATS) && cm_ExpModeMask(cm, CM_EVSET_NULL3) != EXP_MODES_ALL)
+        cm_Fail("CM %s has E-value parameters for only some search modes, which the INFERNAL1/a format can't store.", cm->name);
 
       /* Some old CM files (e.g. Infernal v1.0 models converted during
        * 1.1 development) carry a garbage E-value database size, which
@@ -217,8 +210,8 @@ main(int argc, char **argv)
           (cm->flags & CMH_EXPTAIL_STATS)) {
         int x;
         for (x = 0; x < EXP_NMODES; x++) {
-          double dbsize = cm->expA[x]->dbsize;
-          if ((cm->flags & CMH_EXPTAIL_NONULL3_STATS) && cm->expA_nonull3 != NULL && cm->expA_nonull3[x]->dbsize > dbsize) dbsize = cm->expA_nonull3[x]->dbsize;
+          double dbsize = cm_ExpModeIsValid(cm, CM_EVSET_NULL3, x) ? cm->expA[x]->dbsize : 0.; /* a CM may carry only some modes (brief 26_0821-223) */
+          if (cm_ExpModeIsValid(cm, CM_EVSET_NONULL3, x) && cm->expA_nonull3[x]->dbsize > dbsize) dbsize = cm->expA_nonull3[x]->dbsize;
           if (dbsize > (2000. * 1000000.) || dbsize < 0.)
             cm_Fail("CM %s has invalid E-value parameters (database size %.0f), so it can't be written.\n"
                     "Recalibrate it first with the cmcalibrate of the Infernal version that wrote it (for an INFERNAL1/a file, Infernal 1.1), then convert it.",
@@ -230,16 +223,12 @@ main(int argc, char **argv)
        * to derive its HMM-only search HMM; without it, that HMM can only
        * be the filter HMM (HP7 ml). That's an error unless --noprior
        * allows it, as --dropknots does for pknots (brief 26_0821-179).
-       * Checked before any other work on the CM. --prior and --noprior
-       * require --upgrade, so a v1.0 CM upgraded by default is told to
-       * add it. */
+       * Checked before any other work on the CM. */
       if (do_upgrade && user_pri == NULL && ! esl_opt_GetBoolean(go, "--noprior") &&
           comlog_cmbuild_option(cm->comlog, "--prior", NULL))
         cm_Fail("CM %s was built with cmbuild --prior, and converting it needs that prior file.\n"
-                "Use %s--prior <f> to give it, or %s--noprior to convert it anyway with its filter HMM as its HMM-only search HMM.",
-                cm->name,
-                esl_opt_GetBoolean(go, "--upgrade") ? "" : "--upgrade ",
-                esl_opt_GetBoolean(go, "--upgrade") ? "" : "--upgrade ");
+                "Use --prior <f> to give it, or --noprior to convert it anyway with its filter HMM as its HMM-only search HMM.",
+                cm->name);
 
       if(cmfp->format == CM_FILE_1 || esl_opt_GetBoolean(go, "--mlhmm") || esl_opt_GetBoolean(go, "--cp9ascm")) {
 	/* if format == CM_FILE_1, we need to calculate QDBs
@@ -250,19 +239,30 @@ main(int argc, char **argv)
 	 * built (globally, i.e. without CM_CONFIG_LOCAL), which
 	 * configure_model() also does as a side effect of cm_Configure()
 	 * (CP9_2_CM() gives the new CM its own filter HMMs, so the input
-	 * CM's filter isn't needed). With --upgrade, the filter HMMs are
+	 * CM's filter isn't needed). When converting, the filter HMMs are
 	 * derived and calibrated below instead.
 	 */
 	if ((status = configure_model(cm, errbuf, ! do_upgrade && ! esl_opt_GetBoolean(go, "--cp9ascm"))) != eslOK) cm_Fail(errbuf);
       }
 
-      /* --upgrade: replace the filter HMM stored in an older-format CM
+      /* converting: replace the filter HMM stored in an older-format CM
        * with the derived filter and HMM-only HMMs, calibrated as cmbuild
        * would, so the CM is written in the current format (brief
        * 26_0821-165). Before the pads, so that --p7pad computes them
        * for the derived filter HMM. */
       if (do_upgrade) {
         if ((status = upgrade_model(go, cm, cmfp->format, user_pri, errbuf)) != eslOK) cm_Fail(errbuf);
+        /* E-value parameters in a v1.0 file or an Infernal 1.1 1/a
+         * file came from that Infernal's cmcalibrate: record that, as
+         * cmcalibrate itself would (just the version: its settings
+         * weren't recorded), for cmcalibrate's replace guard (brief
+         * 26_0821-223). A 1/a file written by a later version (e.g.
+         * cmconvert --outfmt 1/a of a fast-calibrated CM) gets no
+         * record: its source is unknown (brief 26_0821-224). */
+        if ((cm->flags & CMH_EXPTAIL_STATS) && (cmfp->format == CM_FILE_1 || is_infernal_1p1(cmfp->version)) &&
+            cm_SetEvalueSource(cm, CM_EVSET_NULL3, cm_ExpModeMask(cm, CM_EVSET_NULL3), CM_EVSRC_CMCALIBRATE,
+                               (cmfp->format == CM_FILE_1) ? "1.0" : "1.1") != eslOK)
+          cm_Fail("failed to record E-value source for CM %s", cm->name);
       }
 
       /* Compute p7 per-node band pads and embed in CM, only with --p7pad and
@@ -413,7 +413,8 @@ configure_model(CM_t *cm, char *errbuf, int set_filter)
 /* upgrade_model()
  * Incept:    EPN, Fri Oct 30 2026 (w/Claude)
  *
- * Purpose:   cmconvert --upgrade (brief 26_0821-165): give <cm>, read
+ * Purpose:   cmconvert's conversion of an older-format CM (brief
+ *            26_0821-165; the --upgrade option until brief 26_0821-223): give <cm>, read
  *            from a CM file in older format <format>, the filter HMMs
  *            that cmbuild gives a CM now, so that it is written in the
  *            current format: discard its stored filter HMM, derive the
@@ -536,7 +537,7 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
  *            and if <opt_arg> isn't NULL, return the token after it
  *            in <*opt_arg> (newly allocated; NULL if none). Return
  *            FALSE if <comlog> is NULL or has no cmbuild command.
- *            Used by cmconvert --upgrade (brief 26_0821-165).
+ *            Used to convert older-format CMs (brief 26_0821-165).
  */
 static int
 comlog_cmbuild_option(const char *comlog, const char *opt, char **opt_arg)
@@ -596,4 +597,29 @@ comlog_cmbuild_number(const char *comlog, const char *opt, double *ret_x)
   }
   if (arg != NULL) free(arg);
   return found;
+}
+
+/* is_infernal_1p1()
+ * Incept:    EPN, Thu Dec 11 2026 (w/Claude)
+ *
+ * Purpose:   Return TRUE if <version>, from a 1/a CM file's header line
+ *            ("INFERNAL1/a [<version> | <date>]"), is an Infernal 1.1
+ *            version (1.1, 1.1.5, 1.1rc2, ...), or if it can't be
+ *            parsed or is empty. Genuine 1.1 ASCII files always carry a
+ *            version, so this keeps the 1.1 label for hand-edited
+ *            files and for binary 1/a files, which carry none. Return
+ *            FALSE for any other version, e.g. a 1/a file written by
+ *            Infernal 1.2's cmconvert --outfmt 1/a (brief 26_0821-224).
+ */
+static int
+is_infernal_1p1(const char *version)
+{
+  char *end1, *end2;
+  long  major, minor;
+
+  if (version == NULL || ! isdigit((unsigned char) version[0])) return TRUE;
+  major = strtol(version, &end1, 10);
+  if (*end1 != '.' || ! isdigit((unsigned char) end1[1]))       return TRUE;
+  minor = strtol(end1 + 1, &end2, 10);
+  return (major == 1 && minor == 1) ? TRUE : FALSE;
 }

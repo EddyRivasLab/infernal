@@ -126,7 +126,7 @@ pressed by Infernal 1.2's
 .B cmscan
 refuses a model file written by Infernal 1.1 (INFERNAL1/a), and a
 database pressed by Infernal 1.1: convert the model file once with
-.B cmconvert --upgrade
+.B cmconvert
 (see
 .BR cmconvert (1)),
 then press it again with
