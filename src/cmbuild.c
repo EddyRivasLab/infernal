@@ -284,6 +284,7 @@ static struct {
   double             etarget;     /* effective target: max(--ere, length floor) */
   double             max_neff;    /* the cap the final solve used */
   int                esim_forced; /* TRUE if ERE_UNREACHABLE made this model's filter stats simulated (--Esim) */
+  double             default_effn; /* ERE_SHORT with --emaxseq: the default solve's eff seq #; else 0 (brief 26_0823-041) */
 } g_ere;
 
 /* Whether the CM most recently passed through
@@ -321,7 +322,7 @@ enum noev_reason_e {
   NOEV_NONE            = 0,  /* E-value statistics written (or skipped for --pbegin etc.) */
   NOEV_ERE_UNREACHABLE = 1,  /* --eforce at an unreachable --ere target */
   NOEV_NO_ERE_CELLS    = 2,  /* entropy-modified, and the ere predictor has no cells for this model */
-  NOEV_EMAXSEQ_MAX     = 3,  /* --ere target missed at an --emaxseq >= EFORCE_MAX_NEFF (brief 26_0823-041) */
+  NOEV_EMAXSEQ_MAX     = 3,  /* --ere target missed at an --emaxseq > ESET_RATIO_MAX x the default eff seq # (brief 26_0823-041) */
   NOEV_ESET_RANGE      = 4   /* --eset outside the measured ratio range to the default eff seq # (brief 26_0823-041) */
 };
 
@@ -355,6 +356,7 @@ static int    determine_hp7_xform(const struct cfg_s *cfg, double *alpha);
 static char  *esim_forced_by(const ESL_GETOPTS *go, int filter_is_mlp7);
 static int    set_msa_name(const ESL_GETOPTS *go, struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
 static double set_target_relent(const ESL_GETOPTS *go, const ESL_ALPHABET *abc, int clen);
+static int    default_effn(const ESL_GETOPTS *go, CM_t *cm, const Prior_t *pri, char *errbuf, double *ret_effn);
 static int    refine_msa(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, CM_t *orig_cm, ESL_MSA *input_msa, Parsetree_t **input_msa_tr, CM_t **ret_cm, ESL_MSA **ret_msa, Parsetree_t **ret_mtr, Parsetree_t ***ret_trA, int *ret_niter);
 static int    convert_parsetrees_to_unaln_coords(Parsetree_t **tr, ESL_MSA *msa);
 /* static void   model_trace_info_dump(FILE *ofp, CM_t *cm, Parsetree_t *tr, char *aseq); */
@@ -1553,12 +1555,13 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * (g_fastcal_lowered; brief 26_0823-041). */
      use_ere = (g_lowre.emod && g_lowre.relent >= g_lowre.target) ? TRUE : FALSE;
      /* Two more builds fastcal can't predict (brief 26_0823-041): an
-      * --ere target missed at an --emaxseq as large as --eforce's maximum
-      * (the same model as an unreachable --eforce build), and an --eset
+      * --ere target missed at an --emaxseq cap more than ESET_RATIO_MAX
+      * times the default eff seq # (pegged there, like an unreachable
+      * --eforce build at its maximum) [EPN 2026-12-14], and an --eset
       * outside the range of ratios to the default eff seq # that its
       * E-values were measured at. */
      if (g_ere.outcome == ERE_UNREACHABLE) no_evalue = NOEV_ERE_UNREACHABLE;
-     else if (g_ere.outcome == ERE_SHORT && esl_opt_IsOn(go, "--emaxseq") && esl_opt_GetReal(go, "--emaxseq") >= EFORCE_MAX_NEFF) no_evalue = NOEV_EMAXSEQ_MAX;
+     else if (g_ere.outcome == ERE_SHORT && g_ere.default_effn > 0. && cm->eff_nseq / g_ere.default_effn > ESET_RATIO_MAX) no_evalue = NOEV_EMAXSEQ_MAX;
      else if (g_eset.ratio >= 0. && (g_eset.ratio < ESET_RATIO_MIN || g_eset.ratio > ESET_RATIO_MAX)) no_evalue = NOEV_ESET_RANGE;
      else if (use_ere) {
        if ((status = cm_FastCalibrate_HasErePredictor(cm, &has_ere)) != eslOK) ESL_FAIL(status, errbuf, "failed to load the E-value prediction models");
@@ -2468,6 +2471,7 @@ set_effective_seqnumber(const ESL_GETOPTS *go, const struct cfg_s *cfg,
   g_lowre.emod        = -1;    /* set by build_and_calibrate_p7_filter() (brief 26_0823-031) */
   g_eset.default_effn = 0.;
   g_eset.ratio        = -1.;
+  g_ere.default_effn  = 0.;
 
   if(cfg->be_verbose) { 
     w = esl_stopwatch_Create();
@@ -2484,23 +2488,9 @@ set_effective_seqnumber(const ESL_GETOPTS *go, const struct cfg_s *cfg,
   else if(esl_opt_IsOn(go, "--eset")) 
     {
       neff = esl_opt_GetReal(go, "--eset");
-      /* the default solve, as the --eent branch below does it with
-       * default options, for the --eset ratio (brief 26_0823-041) */
-      {
-        double hmm_re, dtarget;
-        int    dclen = 0;
-        int    nd;
-        for(nd = 0; nd < cm->nodes; nd++) { 
-          if     (cm->ndtype[nd] == MATP_nd) dclen += 2;
-          else if(cm->ndtype[nd] == MATL_nd) dclen += 1;
-          else if(cm->ndtype[nd] == MATR_nd) dclen += 1;
-        }
-        dtarget = esl_opt_GetBoolean(go, "--v1p0") ? cm_DefaultTargetRelEntropy(dclen, 0, CM_ETARGET_RULE_V1P0) : set_target_relent(go, cm->abc, dclen);
-        status  = cm_EntropyWeight(cm, pri, dtarget, esl_opt_GetReal(go, "--eminseq"), (double) cm->nseq, FALSE, &hmm_re, &(g_eset.default_effn));
-        if      (status == eslEMEM) ESL_FAIL(status, errbuf, "memory allocation failed");
-        else if (status != eslOK)   ESL_FAIL(status, errbuf, "internal failure in entropy weighting algorithm");
-        g_eset.ratio = neff / g_eset.default_effn;
-      }
+      /* the --eset ratio to the default solve's eff seq # (brief 26_0823-041) */
+      if ((status = default_effn(go, cm, pri, errbuf, &(g_eset.default_effn))) != eslOK) return status;
+      g_eset.ratio = neff / g_eset.default_effn;
       if(cfg->be_verbose) fprintf(cfg->ofp, "done.  ");
       cm->eff_nseq = neff;
       cm_Rescale(cm, neff / (float) msa->nseq);
@@ -2554,6 +2544,12 @@ set_effective_seqnumber(const ESL_GETOPTS *go, const struct cfg_s *cfg,
           g_ere.outcome = (neff >= max_neff) ? ERE_UNREACHABLE : ERE_RAISED;
         }
         g_ere.max_neff = max_neff;
+        /* a target missed at an --emaxseq cap: compare the cap with the
+         * default solve's eff seq #, for output_result()'s gate (brief
+         * 26_0823-041) */
+        if(g_ere.outcome == ERE_SHORT && esl_opt_IsOn(go, "--emaxseq")) {
+          if ((status = default_effn(go, cm, pri, errbuf, &(g_ere.default_effn))) != eslOK) return status;
+        }
       }
       /* if --ehmmre <x> enabled, ensure HMM relative entropy per match column is at least <x>, if not,
        * recalculate neff so HMM relative entropy of <x> is achieved.
@@ -3025,7 +3021,9 @@ output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, 
   }
   else if(reason == NOEV_EMAXSEQ_MAX) {
     fprintf(cfg->ofp, "# WARNING: %s: NO E-value statistics were written: cmbuild can't predict them\n", cm->name);
-    fprintf(cfg->ofp, "# reliably for a model whose --ere target is not reached even at --emaxseq %g.\n", esl_opt_GetReal(go, "--emaxseq"));
+    fprintf(cfg->ofp, "# reliably for a model whose --ere target is not reached even at --emaxseq %g,\n", esl_opt_GetReal(go, "--emaxseq"));
+    fprintf(cfg->ofp, "# %.*fx its default effective sequence number (%.2f); they were tested only up to %.1fx.\n",
+            (cm->eff_nseq / g_ere.default_effn < 100. ? 1 : 0), cm->eff_nseq / g_ere.default_effn, g_ere.default_effn, ESET_RATIO_MAX);
     fprintf(cfg->ofp, "# Run 'cmcalibrate' on this CM before using cmsearch/cmscan\n");
     fprintf(cfg->ofp, "# (use 'cmcalibrate --nonull3' if you will search with --nonull3).\n");
   }
@@ -3198,6 +3196,40 @@ set_target_relent(const ESL_GETOPTS *go, const ESL_ALPHABET *abc, int clen)
   }
   /* the defn of etarget is identical to how hmmer3 does it in hmmer/src/p7_builder.c as of svn rev 3986 (04.16.12) */
   return cm_TargetRelEntropy(clen, re_target, esigma);
+}
+
+/* default_effn()
+ * Incept:    EPN, Mon Dec 14 2026 (w/Claude)
+ *
+ * Purpose:   The eff seq # default entropy weighting would give <cm>
+ *            (a count-based CM, not modified): the default target
+ *            (cm_TargetRelEntropy() with DEFAULT_ETARGET and
+ *            DEFAULT_ESIGMA, or the v1.0 rule with --v1p0), between
+ *            DEFAULT_EMINSEQ and nseq, whatever weighting options were
+ *            given. For the --eset ratio and the --emaxseq gate (brief
+ *            26_0823-041).
+ *
+ * Returns:   eslOK, with the eff seq # in <*ret_effn>; an error code
+ *            with <errbuf> filled if the solve fails.
+ */
+static int
+default_effn(const ESL_GETOPTS *go, CM_t *cm, const Prior_t *pri, char *errbuf, double *ret_effn)
+{
+  double hmm_re, dtarget;
+  int    dclen = 0;
+  int    nd;
+  int    status;
+
+  for(nd = 0; nd < cm->nodes; nd++) { 
+    if     (cm->ndtype[nd] == MATP_nd) dclen += 2;
+    else if(cm->ndtype[nd] == MATL_nd) dclen += 1;
+    else if(cm->ndtype[nd] == MATR_nd) dclen += 1;
+  }
+  dtarget = esl_opt_GetBoolean(go, "--v1p0") ? cm_DefaultTargetRelEntropy(dclen, 0, CM_ETARGET_RULE_V1P0) : cm_TargetRelEntropy(dclen, DEFAULT_ETARGET, DEFAULT_ESIGMA);
+  status  = cm_EntropyWeight(cm, pri, dtarget, DEFAULT_EMINSEQ, (double) cm->nseq, FALSE, &hmm_re, ret_effn);
+  if      (status == eslEMEM) ESL_FAIL(status, errbuf, "memory allocation failed");
+  else if (status != eslOK)   ESL_FAIL(status, errbuf, "internal failure in entropy weighting algorithm");
+  return eslOK;
 }
 
 /* set_msa_name() 

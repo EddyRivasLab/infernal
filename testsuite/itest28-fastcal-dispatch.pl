@@ -23,9 +23,11 @@
 #    #) gets the default predictor, whose E-value parameters for this
 #    model carry a fitted tailp; a raised one (--eset 20) gets the ere
 #    predictor, which writes tailp 0.010000 (brief 26_0823-041).
-# 6. --ere 2.0 --emaxseq 1e6 on Vault (the target is missed even at
-#    eff seq # 1e6, like an unreachable --eforce): no ECM or NONULL3
-#    lines and a WARNING (brief 26_0823-041).
+# 6. --ere 2.0 with an --emaxseq cap the target is missed at: at 1e6
+#    and 1000 (above 59.5x Vault's default eff seq # of 4.70, the range
+#    E-value predictions were measured over) no ECM or NONULL3 lines and
+#    a WARNING, like an unreachable --eforce; at 50 (11x) E-value
+#    parameters and no such WARNING (brief 26_0823-041).
 # 7. --eset outside the measured ratio range to the default eff seq #
 #    (--eset 0.01 and --eset 2000 on Vault): no ECM or NONULL3 lines
 #    and a WARNING; no per-model accuracy WARNING (brief 26_0823-041).
@@ -123,10 +125,15 @@ if (grep { $_ =~ /^ECM\S*\s.*\s0\.010000\s*$/ } read_lines($vlow))  { die "FAIL:
 if (grep { $_ =~ /^ECM\S*\s.*\s0\.010000\s*$/ } read_lines($vhigh)) { } else { die "FAIL: subtest 5: --eset 20 (raised) build has no tailp 0.010000: not the ere predictor\n"; }
 
 # 6.
-my ($vemx, $vemx_out) = build("vemx", "--ere 2.0 --emaxseq 1e6", "Vault");
-if (nev($vemx) != 0) { die "FAIL: subtest 6: --ere 2.0 --emaxseq 1e6 build wrote ECM/NONULL3 lines\n"; }
-$n = grep { $_ =~ $noev } read_lines($vemx_out);
-if ($n != 1) { die "FAIL: subtest 6: --ere 2.0 --emaxseq 1e6 build printed $n no-E-value WARNING lines, expected 1\n"; }
+for my $x ("1e6", "1000") {
+    my ($vemx, $vemx_out) = build("vemx$x", "--ere 2.0 --emaxseq $x", "Vault");
+    if (nev($vemx) != 0) { die "FAIL: subtest 6: --ere 2.0 --emaxseq $x build wrote ECM/NONULL3 lines\n"; }
+    $n = grep { $_ =~ $noev } read_lines($vemx_out);
+    if ($n != 1) { die "FAIL: subtest 6: --ere 2.0 --emaxseq $x build printed $n no-E-value WARNING lines, expected 1\n"; }
+}
+my ($vem50, $vem50_out) = build("vem50", "--ere 2.0 --emaxseq 50", "Vault");
+if (nev($vem50) == 0) { die "FAIL: subtest 6: --ere 2.0 --emaxseq 50 build wrote no ECM lines\n"; }
+if (grep { $_ =~ $noev } read_lines($vem50_out)) { die "FAIL: subtest 6: --ere 2.0 --emaxseq 50 build printed a no-E-value WARNING\n"; }
 
 # 7.
 for my $x ("0.01", "2000") {
