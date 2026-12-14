@@ -2434,6 +2434,8 @@ typedef struct cm_pipeline_accounting_s {
   uint64_t      pos_past_gfwdbias; /* # positions that pass gFwd bias filter*/
   uint64_t      pos_past_edefbias; /* # positions that pass dom def bias filter */
   uint64_t      n_overflow_fcyk;   /* # hits that couldn't use an HMM banded mx in CYK filter stage */
+  uint64_t      n_f4bsplit;        /* # merged windows split into pieces after passing gFwd and failing its bias filter */
+  uint64_t      n_f4bsplit_pieces; /* # pieces those windows were split into */
   uint64_t      n_overflow_final;  /* # hits that couldn't use an HMM banded mx in final stage */
   uint64_t      n_aln_hb;          /* # HMM banded alignments computed */
   uint64_t      n_aln_dccyk;       /* # nonbanded divide and conquer CYK alignments computed */
