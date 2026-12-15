@@ -144,7 +144,7 @@ MODEL_JSONS = \
 	$(FASTCAL_DATA_DIR)/a3_tinysmall_v1.json \
 	$(FASTCAL_DATA_DIR)/a3_medlarge_v2.json \
 	$(FASTCAL_DATA_DIR)/noss_long_local_v1.json \
-	$(FASTCAL_DATA_DIR)/n3corr_v2.json
+	$(FASTCAL_DATA_DIR)/n3corr_v3.json
 
 OBJS  = cm.o\
 	cm_fast_calibrate.o\

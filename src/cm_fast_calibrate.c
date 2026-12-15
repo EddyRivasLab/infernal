@@ -2803,23 +2803,33 @@ cm_FastCalibrate_HasEreCells(int is_noss, int clen, int *ret_has)
 }
 
 
-/* null3-off mu_orig shift tables (brief 26_0823-039 "S1"; installed in
- * brief 26_0823-041): shift = a + b*gc (bits) added to a structured CM's
- * mu_orig, per on-set source and mode, from the embedded n3corr_v2.json
- * ("shift_coef"). Loaded on first use by cm_FastCalibrate_Null3OffFromOn(),
- * separately from the predictor models, so cmconvert doesn't parse those.
- * A table of zeros gives the corrector of before the shift (stored tailp,
- * off = on outside the delta-lambda gate). The JSON also restates the
- * delta-lambda coefficients, gate and t_eff; the loader checks that they
- * equal the compiled-in ones. */
-static double g_n3shift[3][N_MODES][2];   /* [fastcal_onset_e][MODE_ECMxx][a|b] */
+/* null3-off mu_orig shift tables, added to a structured CM's mu_orig per
+ * on-set source and mode, from the embedded n3corr_v3.json (brief
+ * 26_0823-041; Eric's decisions of 2026-12-15):
+ *   40 <= clen <= 300 ("f4_domain"): brief 26_0823-042's F4 form,
+ *     b0 + b1 g + b2 max(g - 0.40, 0) + b3 max(g - 0.48, 0)
+ *        + b4 (log10(min(clen, 300)) - 2),
+ *     g = corrected gc clamped to [0.31, 0.72] ("f4_coef");
+ *   other clen: brief 26_0823-039's linear form a + b*gc ("shift_coef";
+ *     cmbuild's medlarge composition-blend on-sets, cmconvert's clen > 300
+ *     and clen < 40).
+ * Loaded on first use by cm_FastCalibrate_Null3OffFromOn(), separately
+ * from the predictor models, so cmconvert doesn't parse those. A source
+ * and form whose coefficients are all zero gives the corrector of before
+ * the shift (stored tailp, off = on outside the delta-lambda gate). The
+ * JSON also restates the delta-lambda coefficients, gate and t_eff; the
+ * loader checks that they equal the compiled-in ones. */
+static double g_n3shift[3][N_MODES][2];   /* linear: [fastcal_onset_e][MODE_ECMxx][a|b] */
+static double g_n3f4[3][N_MODES][5];      /* F4: [fastcal_onset_e][MODE_ECMxx][b0..b4] */
+static double g_n3f4_clen_min, g_n3f4_clen_max, g_n3f4_clen_cap, g_n3f4_gc_lo, g_n3f4_gc_hi;
 static int    g_n3shift_loaded = FALSE;
 
 /* load_n3shift()
  * Incept:    EPN, Fri Dec 11 2026 (w/Claude)
  *
- * Purpose:   Load g_n3shift[][][] from n3corr_v2.json: FASTCAL_ONSET_A3
- *            from "A3_fastcal_onset", FASTCAL_ONSET_CMCALIBRATE from
+ * Purpose:   Load the shift tables (g_n3shift[][][], g_n3f4[][][] and the
+ *            F4 domain) from n3corr_v3.json: FASTCAL_ONSET_A3 from
+ *            "A3_fastcal_onset", FASTCAL_ONSET_CMCALIBRATE from
  *            "cmcalibrate_onset"; FASTCAL_ONSET_LEGACY is all zeros.
  *
  * Returns:   eslOK; eslFAIL if a field is missing or the restated
@@ -2837,8 +2847,8 @@ load_n3shift(void)
   int         sh, src, m, i, idx, c;
 
   if (g_n3shift_loaded) return eslOK;
-  if ((status = esl_buffer_OpenMem((const char *) __cm_fast_calibrate_data_n3corr_v2_json,
-                                   (esl_pos_t)    __cm_fast_calibrate_data_n3corr_v2_json_len, &bf)) != eslOK) return status;
+  if ((status = esl_buffer_OpenMem((const char *) __cm_fast_calibrate_data_n3corr_v3_json,
+                                   (esl_pos_t)    __cm_fast_calibrate_data_n3corr_v3_json_len, &bf)) != eslOK) return status;
   if ((status = esl_json_Parse(bf, &pi)) != eslOK) goto DONE;
   status = eslFAIL;
 
@@ -2868,6 +2878,25 @@ load_n3shift(void)
           free(arr); arr = NULL;
         }
     }
+
+  if ((sh = json_find_key(pi, bf, 0, "f4_coef")) < 0) goto DONE;
+  for (m = 0; m < N_MODES; m++) for (i = 0; i < 5; i++) g_n3f4[FASTCAL_ONSET_LEGACY][m][i] = 0.;
+  for (src = FASTCAL_ONSET_CMCALIBRATE; src <= FASTCAL_ONSET_A3; src++)
+    {
+      if ((idx = json_find_key(pi, bf, sh, srcname[src])) < 0) goto DONE;
+      for (m = 0; m < N_MODES; m++)
+        {
+          if ((c = json_find_key(pi, bf, idx, mname[m])) < 0 || parse_double_array(pi, bf, c, &arr) != 5) goto DONE;
+          for (i = 0; i < 5; i++) g_n3f4[src][m][i] = arr[i];
+          free(arr); arr = NULL;
+        }
+    }
+  if ((idx = json_find_key(pi, bf, 0, "f4_domain")) < 0) goto DONE;
+  if ((c = json_find_key(pi, bf, idx, "clen_min")) < 0) goto DONE; g_n3f4_clen_min = json_tok_to_double(pi, c, bf);
+  if ((c = json_find_key(pi, bf, idx, "clen_max")) < 0) goto DONE; g_n3f4_clen_max = json_tok_to_double(pi, c, bf);
+  if ((c = json_find_key(pi, bf, idx, "clen_cap")) < 0) goto DONE; g_n3f4_clen_cap = json_tok_to_double(pi, c, bf);
+  if ((c = json_find_key(pi, bf, idx, "gc_lo"))    < 0) goto DONE; g_n3f4_gc_lo    = json_tok_to_double(pi, c, bf);
+  if ((c = json_find_key(pi, bf, idx, "gc_hi"))    < 0) goto DONE; g_n3f4_gc_hi    = json_tok_to_double(pi, c, bf);
   g_n3shift_loaded = TRUE;
   status = eslOK;
 
@@ -2876,6 +2905,36 @@ load_n3shift(void)
   if (pi)  esl_json_Destroy(pi);
   esl_buffer_Close(bf);
   return status;
+}
+
+
+/* n3_shift()
+ * Incept:    EPN, Tue Dec 15 2026 (w/Claude)
+ *
+ * Purpose:   The mu_orig shift (bits) for a structured CM's null3-off set,
+ *            on-set source <src> (fastcal_onset_e), model mode <mmode>,
+ *            corrected gc <gc> and consensus length <clen>: the F4 form
+ *            inside its clen domain, the linear form outside it (see
+ *            g_n3f4[]). <*ret_shifted> is FALSE (and the shift 0) when the
+ *            form's coefficients are all zero.
+ */
+static double
+n3_shift(int src, int mmode, double gc, int clen, int *ret_shifted)
+{
+  int i;
+  *ret_shifted = FALSE;
+  if ((double) clen >= g_n3f4_clen_min && (double) clen <= g_n3f4_clen_max)
+    {
+      const double *b = g_n3f4[src][mmode];
+      double g = ESL_MIN(ESL_MAX(gc, g_n3f4_gc_lo), g_n3f4_gc_hi);
+      for (i = 0; i < 5; i++) if (b[i] != 0.) *ret_shifted = TRUE;
+      if (! *ret_shifted) return 0.;
+      return b[0] + b[1] * g + b[2] * ESL_MAX(g - 0.40, 0.) + b[3] * ESL_MAX(g - 0.48, 0.)
+           + b[4] * (log10(ESL_MIN((double) clen, g_n3f4_clen_cap)) - 2.);
+    }
+  if (g_n3shift[src][mmode][0] == 0. && g_n3shift[src][mmode][1] == 0.) return 0.;
+  *ret_shifted = TRUE;
+  return g_n3shift[src][mmode][0] + g_n3shift[src][mmode][1] * gc;
 }
 
 
@@ -2909,10 +2968,13 @@ load_n3shift(void)
  *                composition-blend predictor): t = the on-set's stored
  *                tailp, and every structured CM, inside the gate or not,
  *                gets
- *                  mu_orig_off   = mu_orig_on + a + b*gc
+ *                  mu_orig_off   = mu_orig_on + shift(gc, clen)
  *                  mu_extrap_off = mu_orig_off - ln(1/t) / lambda_off
- *                with (a, b) from that source's table (n3corr_v2.json).
- *                A mode whose (a, b) is (0, 0) keeps the unshifted
+ *                with the shift from that source's tables (n3_shift(),
+ *                n3corr_v3.json: the F4 form for 40 <= clen <= 300,
+ *                briefs 26_0823-042/26_0823-041; the linear form of
+ *                brief 26_0823-039 otherwise). A form whose
+ *                coefficients are all zero keeps the unshifted
  *                corrector exactly (off = on outside the gate).
  *            0-bp CMs never get a shift. On the paired cmcalibrate
  *            null3-on/off data the corrector was fit to, TRUE gives fewer
@@ -2980,10 +3042,9 @@ cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int onset_src)
                      : (is_noss ? nonull3_noss_teff[mmode] : nonull3_teff[mmode]);
       double lam_on  = cm->expA[i]->lambda;
       double lam_off = lam_on;
-      /* mu_orig shift: structured CMs only, any gc (brief 26_0823-039) */
-      double sa      = is_noss ? 0. : g_n3shift[onset_src][mmode][0];
-      double sb      = is_noss ? 0. : g_n3shift[onset_src][mmode][1];
-      int    shifted = (sa != 0. || sb != 0.) && gc >= 0.0;
+      /* mu_orig shift: structured CMs only, any gc (n3_shift()) */
+      int    shifted = FALSE;
+      double shift   = (is_noss || gc < 0.0) ? 0. : n3_shift(onset_src, mmode, gc, cm->clen, &shifted);
       /* NOSS corrects only the local modes; STR corrects all 4. */
       int    correct = apply_off && (is_noss ? (mmode == MODE_ECMLC || mmode == MODE_ECMLI) : 1);
       if (correct) {
@@ -2992,7 +3053,7 @@ cm_FastCalibrate_Null3OffFromOn(CM_t *cm, int onset_src)
         if (lam_on + dlam > 0.0 && teff > 0.0) lam_off = lam_on + dlam;   /* else: degeneracy guard, keep lambda */
       }
       if ((lam_off != lam_on || shifted) && teff > 0.0) {
-        double mu_orig_off = cm->expA[i]->mu_orig + (shifted ? sa + sb * gc : 0.);
+        double mu_orig_off = cm->expA[i]->mu_orig + (shifted ? shift : 0.);
         cm->expA_nonull3[i]->lambda    = lam_off;
         cm->expA_nonull3[i]->mu_orig   = mu_orig_off;   /* unshifted: delta mu_orig = 0 (brief 068/070) */
         cm->expA_nonull3[i]->mu_extrap = mu_orig_off - log(1.0 / teff) / lam_off;

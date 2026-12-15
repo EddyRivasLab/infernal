@@ -30,7 +30,8 @@
 #           feeds SetExpInfo()'s mu_orig argument directly.
 # brief 26_0823-041:
 #           v55_{large,huge} and v55_K_{large,huge} local cells refit with a capped gc input.
-#           n3corr_v2.json (null3-off mu_orig shift tables).
+#           n3corr_v3.json (null3-off mu_orig shift tables: F4 for clen 40-300,
+#           linear otherwise).
 #           noss_long_local_v1.json (local ridges for 0-bp clen >= 700).
 #           a3_tinysmall_v1.json + a3_medlarge_v2.json (the composition-blend predictor
 #           for structured clen 40-699, default path).
@@ -67,7 +68,7 @@ JSONS=(
   "${JSON_DIR}/a3_tinysmall_v1.json"
   "${JSON_DIR}/a3_medlarge_v2.json"
   "${JSON_DIR}/noss_long_local_v1.json"
-  "${JSON_DIR}/n3corr_v2.json"
+  "${JSON_DIR}/n3corr_v3.json"
 )
 
 # Verify all JSONs are accessible
