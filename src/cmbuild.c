@@ -3081,13 +3081,16 @@ static const struct {
 };
 
 /* fold_phrase(): "N-fold too low" / "N-fold too high" for a signed
- * log10 E-value error <x>: N with one decimal below 10, else rounded to
- * 2 significant digits. */
+ * log10 E-value error <x>: N with one decimal below 2-fold, else a whole
+ * number, with 2 significant digits from 100 up. The interval ends rest
+ * on 1-2 of 44 builds, so more digits would only suggest precision they
+ * don't have [EPN 2026-12-14]. */
 static void
 fold_phrase(double x, char *buf, int n)
 {
   double f = pow(10., fabs(x));
-  if (f < 10.) snprintf(buf, n, "%.1f-fold too %s", f, x < 0. ? "low" : "high");
+  if      (f < 2.)   snprintf(buf, n, "%.1f-fold too %s", f, x < 0. ? "low" : "high");
+  else if (f < 100.) snprintf(buf, n, "%.0f-fold too %s", f, x < 0. ? "low" : "high");
   else {
     double p = pow(10., floor(log10(f)) - 1.);
     snprintf(buf, n, "%.0f-fold too %s", floor(f / p + 0.5) * p, x < 0. ? "low" : "high");
