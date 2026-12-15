@@ -3927,9 +3927,9 @@ pli_p7_filter(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, P
  *            <*nwin> is updated to the new number of windows.
  *
  * Returns:   <eslOK> on success.
- *
- * Throws:    <eslEMEM> on allocation failure.
- *            <eslEINVAL> if window <i> is not longer than 2W.
+ *            <eslEMEM> on allocation failure, and <eslEINVAL> if
+ *            window <i> is not longer than 2W; in both cases
+ *            pli->errbuf is set.
  */
 static int
 pli_p7_split_window(CM_PIPELINE *pli, int i, int pc_id, int *nwin, int64_t **ws, int64_t **we, int **wnmerged, int64_t **own_ws, int64_t **own_we, int **own_nm, int **own_pc, int *own_nalloc)
