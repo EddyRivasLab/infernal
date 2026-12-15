@@ -750,7 +750,7 @@
 1  exercise    calibrate:se/gc      @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --gc !testsuite/emitted-tRNA.fa! %SE.CM%
 
 # split/part/merge options (--cbash is only one not tested in general testing above)
-1  exercise    calibrate:se/cbash   @src/cmcalibrate@ --replace-cmcalibrate --proot se.tmp --cbash --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
+1  exercise    calibrate:se/cbash   @src/cmcalibrate@ --replace-fastcal --proot se.tmp --cbash --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
 
 # repeat some exercises runs with a multi-cm file. 
 1  prep        calibrate:build/m    @src/cmbuild@ -F %SE.DBL.CM% !testsuite/se.dbl.sto!
