@@ -579,18 +579,13 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
             cm->name, relent, target);
 
   /* null3-off set from an Infernal 1.1 cmcalibrate on-set (briefs
-   * 26_0823-032/26_0823-035; INFERNAL1/a only). The binary reader, like
-   * Infernal 1.1's, doesn't raise is_valid on the E-value parameters it
-   * reads, which the corrector requires; CMH_EXPTAIL_STATS says they
-   * are all there. The is_valid loop can go once the binary reader in
-   * cm_file.c sets the flag itself. */
+   * 26_0823-032/26_0823-035; INFERNAL1/a only), text or binary (both
+   * readers set each mode's is_valid, which the corrector requires),
+   * recorded as fastcal's, derived from the null3-on set: the on-set
+   * keeps its own record (brief 26_0823-043). */
   if (format == CM_FILE_1a && (cm->flags & CMH_EXPTAIL_STATS) && ! (cm->flags & CMH_EXPTAIL_NONULL3_STATS)) {
-    int m;
-    for (m = 0; m < EXP_NMODES; m++) cm->expA[m]->is_valid = TRUE;
     if ((status = cm_FastCalibrate_Null3OffFromOn(cm, TRUE)) != eslOK)
       ESL_XFAIL(status, errbuf, "CM %s: failed to compute its null3-off E-value parameters from its E-value parameters", cm->name);
-    /* recorded as fastcal's, derived from the null3-on set; the on-set
-     * keeps its own record (brief 26_0823-043) */
     if ((status = cm_SetEvalueSource(cm, CM_EVSET_NONULL3, cm_ExpModeMask(cm, CM_EVSET_NONULL3), CM_EVSRC_FASTCAL, INFERNAL_VERSION " drv-ECM_N3ON")) != eslOK)
       ESL_XFAIL(status, errbuf, "CM %s: failed to record the source of its null3-off E-value parameters", cm->name);
   }
