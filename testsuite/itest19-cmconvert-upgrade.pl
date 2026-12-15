@@ -97,7 +97,11 @@ foreach my $b (@builds) {
     if (first_line($up) !~ /^INFERNAL1\/e/) { die "FAIL: subtest 1: cmconvert ($tag) didn't write INFERNAL1/e\n"; }
     if ((header_value($direct, "HP7") // "") ne $direct_hp7) { die "FAIL: subtest 1: ($tag) cmbuild's HP7 is not $direct_hp7\n"; }
     if ($hp7 eq $direct_hp7) {
-        if (stripped($direct) ne stripped($up)) { die "FAIL: subtest 1: upgraded CM ($tag) differs from cmbuild's\n"; }
+        # cmbuild records its E-values' source (EVSOURCE ECM_N3ON); the
+        # 1/a file written by this version can't, so the converted CM
+        # has no record for them (brief 26_0823-043)
+        if (grep { /^EVSOURCE ECM_N3ON / } read_lines($up)) { die "FAIL: subtest 1: converted CM ($tag) has a null3-on EVSOURCE record\n"; }
+        if (stripped_n3on($direct) ne stripped($up)) { die "FAIL: subtest 1: upgraded CM ($tag) differs from cmbuild's\n"; }
     }
     elsif (join("", state_lines($direct)) ne join("", state_lines($up))) { die "FAIL: subtest 1: upgraded CM ($tag) parameters differ from cmbuild's\n"; }
     my $hp7line = header_value($up, "HP7");
@@ -193,7 +197,8 @@ check_prior_error($perr, "--prior <f>", "--noprior");
 `$builddir/src/cmconvert --cpu 1 --prior $prifile $pold > $pout 2> $perr`;
 if ($? != 0) { die "FAIL: subtest 6: --prior failed\n"; }
 if (-s $perr) { die "FAIL: subtest 6: --prior wrote to stderr\n"; }
-if (stripped($pdirect) ne stripped($pout)) { die "FAIL: subtest 6: --prior CM differs from cmbuild's\n"; }
+if (grep { /^EVSOURCE ECM_N3ON / } read_lines($pout)) { die "FAIL: subtest 6: converted --prior CM has a null3-on EVSOURCE record\n"; }
+if (stripped_n3on($pdirect) ne stripped($pout)) { die "FAIL: subtest 6: --prior CM differs from cmbuild's\n"; }
 if ((header_value($pout, "HP7") // "") ne "h3pri") { die "FAIL: subtest 6: --prior HP7 is not h3pri\n"; }
 `$builddir/src/cmconvert --cpu 1 --noprior $pold > $pout 2> $perr`;
 if ($? != 0) { die "FAIL: subtest 6: --noprior failed\n"; }
@@ -233,6 +238,10 @@ sub slurp_err   { return join("", read_lines($_[0])); }
 # intermediate can't store cmbuild's null3-off E-value set, so converting
 # can't restore it)
 sub stripped    { return join("", grep { ! /^(DATE|COM|ECM_N3OFF_\S+) / && ! /^EVSOURCE ECM_N3OFF / } read_lines($_[0])); }
+# as stripped(), also without the null3-on EVSOURCE record: for a CM
+# cmbuild wrote, compared to its conversion from a 1/a file written by
+# this version, which can't carry the record (brief 26_0823-043)
+sub stripped_n3on { return join("", grep { ! /^EVSOURCE ECM_N3ON / } split(/^/, stripped($_[0]))); }
 # the null3-on E-value lines as "<mode> <values>": 1/a's ECMxx and 1/e's
 # ECM_N3ON_xx lines carry the same values (brief 26_0821-224)
 sub ecm_values  { return map { /^ECM(?:_N3ON_)?([LG][CI])\s+(.*)$/ ? "$1 $2\n" : () } read_lines($_[0]); }
