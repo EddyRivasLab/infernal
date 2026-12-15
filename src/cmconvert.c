@@ -589,6 +589,10 @@ upgrade_model(const ESL_GETOPTS *go, CM_t *cm, int format, const Prior_t *user_p
     for (m = 0; m < EXP_NMODES; m++) cm->expA[m]->is_valid = TRUE;
     if ((status = cm_FastCalibrate_Null3OffFromOn(cm, TRUE)) != eslOK)
       ESL_XFAIL(status, errbuf, "CM %s: failed to compute its null3-off E-value parameters from its E-value parameters", cm->name);
+    /* recorded as fastcal's, derived from the null3-on set; the on-set
+     * keeps its own record (brief 26_0823-043) */
+    if ((status = cm_SetEvalueSource(cm, CM_EVSET_NONULL3, cm_ExpModeMask(cm, CM_EVSET_NONULL3), CM_EVSRC_FASTCAL, INFERNAL_VERSION " drv-ECM_N3ON")) != eslOK)
+      ESL_XFAIL(status, errbuf, "CM %s: failed to record the source of its null3-off E-value parameters", cm->name);
   }
 
   if (pri != NULL) Prior_Destroy(pri);
