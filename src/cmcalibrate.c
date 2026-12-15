@@ -592,9 +592,11 @@ main(int argc, char **argv)
       printf("# List of commands for each partition saved to file %s.\n", esl_opt_GetString(go, "--cfile"));
       printf("#\n");
       printf("# Command to merge per-partition scores after all commands are finished:\n");
-      printf("# %s --merge --ptot %d %s%s%s%s\n", 
+      printf("# %s --merge --ptot %d %s%s%s%s%s%s\n", 
              go->argv[0],                      /* cmcalibrate command */
              esl_opt_GetInteger(go, "--ptot"), /* --ptot <n> option   */
+             esl_opt_GetBoolean(go, "--replace-fastcal")     ? "--replace-fastcal "     : "", /* the merge rewrites the CM file, so the replace guard */
+             esl_opt_GetBoolean(go, "--replace-cmcalibrate") ? "--replace-cmcalibrate " : "", /* needs them again (brief 26_0823-043) */
              esl_opt_IsUsed(go, "--proot") ? "--proot " : "", 
              esl_opt_IsUsed(go, "--proot") ? esl_opt_GetString(go, "--proot") : "", 
              esl_opt_IsUsed(go, "--proot") ? " " : "",
