@@ -73,7 +73,13 @@ gets no such record, so the source of its E-value parameters is
 unknown. A calibrated INFERNAL1/a CM also gains E-value parameters
 for searches with
 .BR --nonull3 ,
-computed from its own; an Infernal v1.0 CM does not.
+computed from its own as
+.BR cmbuild 's
+fast calibration does, and recorded as such (so replacing them with
+.B cmcalibrate --nonull3
+needs
+.BR --replace-fastcal );
+an Infernal v1.0 CM does not.
 CMs already in the current format are written unchanged.
 
 .PP

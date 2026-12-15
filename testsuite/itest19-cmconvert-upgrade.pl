@@ -94,7 +94,7 @@ foreach my $b (@builds) {
     if (first_line($old) !~ /^INFERNAL1\/a/) { die "FAIL: subtest 1: --outfmt 1/a ($tag) didn't write INFERNAL1/a\n"; }
     `$builddir/src/cmconvert --cpu 1 $old > $up 2> /dev/null`;
     if ($? != 0) { die "FAIL: subtest 1: cmconvert ($tag) failed\n"; }
-    if (first_line($up) !~ /^INFERNAL1\/e/) { die "FAIL: subtest 1: ($tag) didn't write INFERNAL1/e\n"; }
+    if (first_line($up) !~ /^INFERNAL1\/e/) { die "FAIL: subtest 1: cmconvert ($tag) didn't write INFERNAL1/e\n"; }
     if ((header_value($direct, "HP7") // "") ne $direct_hp7) { die "FAIL: subtest 1: ($tag) cmbuild's HP7 is not $direct_hp7\n"; }
     if ($hp7 eq $direct_hp7) {
         if (stripped($direct) ne stripped($up)) { die "FAIL: subtest 1: upgraded CM ($tag) differs from cmbuild's\n"; }
@@ -187,8 +187,8 @@ if ($? != 0) { die "FAIL: subtest 6: cmbuild --prior failed\n"; }
 `$builddir/src/cmconvert --outfmt 1/a $pdirect > $pold 2> /dev/null`;
 if ($? != 0) { die "FAIL: subtest 6: cmconvert --outfmt 1/a failed\n"; }
 `$builddir/src/cmconvert --cpu 1 $pold > $pout 2> $perr`;
-if ($? == 0) { die "FAIL: subtest 6: of a --prior CM without --prior or --noprior didn't fail\n"; }
-if (-s $pout) { die "FAIL: subtest 6: failed wrote output\n"; }
+if ($? == 0) { die "FAIL: subtest 6: cmconvert of a --prior CM without --prior or --noprior didn't fail\n"; }
+if (-s $pout) { die "FAIL: subtest 6: the failed cmconvert wrote output\n"; }
 check_prior_error($perr, "--prior <f>", "--noprior");
 `$builddir/src/cmconvert --cpu 1 --prior $prifile $pold > $pout 2> $perr`;
 if ($? != 0) { die "FAIL: subtest 6: --prior failed\n"; }
