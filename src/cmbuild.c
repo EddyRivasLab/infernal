@@ -297,6 +297,31 @@ static struct {
   int    emod;        /* cm_IsEntropyModified() of the CM as written: TRUE/FALSE; -1 if not yet decided */
 } g_lowre;
 
+/* For --eset, the eff seq # default entropy weighting would have given
+ * the CM most recently passed through set_effective_seqnumber(), and
+ * the ratio of --eset to it, for output_result()'s gate and per-model
+ * --eset warning (brief 26_0823-041); ratio < 0 if --eset is off. */
+static struct {
+  double default_effn;
+  double ratio;
+} g_eset;
+
+/* Glocal E-value parameters that fastcal predicts unreliably, which
+ * cmbuild doesn't write (brief 26_0823-043): for --eset at least
+ * ESET_GLOCAL_RATIO_MIN times the default eff seq # (brief 26_0823-033:
+ * glocal errors ~200-fold at 5-10x), and for models with no base pairs
+ * and clen >= NOSS_GLOCAL_CLEN_MIN (brief 26_0823-038). */
+#define ESET_GLOCAL_RATIO_MIN  5.0
+#define NOSS_GLOCAL_CLEN_MIN   700
+
+/* Why output_result() withheld a CM's glocal E-value parameters, for
+ * output_withheld_note() (brief 26_0823-043) */
+enum nogl_reason_e {
+  NOGL_NONE      = 0,  /* all modes written (or none) */
+  NOGL_ESET      = 1,  /* --eset raised eff seq # >= ESET_GLOCAL_RATIO_MIN x the default */
+  NOGL_NOSS_LONG = 2   /* no base pairs, clen >= NOSS_GLOCAL_CLEN_MIN */
+};
+
 /* Why output_result() wrote no E-value statistics for an entropy-
  * modified CM, for output_no_evalue_note() (brief 26_0823-031) */
 enum noev_reason_e {
@@ -317,6 +342,7 @@ static int    output_result(const ESL_GETOPTS *go, const struct cfg_s *cfg, char
 static int    output_ere_outcome(const ESL_GETOPTS *go, const struct cfg_s *cfg, ESL_MSA *msa, CM_t *cm);
 static int    output_lowre_note(const struct cfg_s *cfg, CM_t *cm);
 static int    output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason);
+static int    output_withheld_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason);
 static int    check_and_clean_msa(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa, char **ret_pknot_ss);
 static int    set_relative_weights(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
 static int    check_fragments(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
@@ -334,6 +360,7 @@ static int    determine_hp7_xform(const struct cfg_s *cfg, double *alpha);
 static char  *esim_forced_by(const ESL_GETOPTS *go, int filter_is_mlp7);
 static int    set_msa_name(const ESL_GETOPTS *go, struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
 static double set_target_relent(const ESL_GETOPTS *go, const ESL_ALPHABET *abc, int clen);
+static int    default_effn(const ESL_GETOPTS *go, CM_t *cm, const Prior_t *pri, char *errbuf, double *ret_effn);
 static int    refine_msa(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, CM_t *orig_cm, ESL_MSA *input_msa, Parsetree_t **input_msa_tr, CM_t **ret_cm, ESL_MSA **ret_msa, Parsetree_t **ret_mtr, Parsetree_t ***ret_trA, int *ret_niter);
 static int    convert_parsetrees_to_unaln_coords(Parsetree_t **tr, ESL_MSA *msa);
 /* static void   model_trace_info_dump(FILE *ofp, CM_t *cm, Parsetree_t *tr, char *aseq); */
@@ -1449,6 +1476,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
     * emits no ECM lines.
     */
    int no_evalue = NOEV_NONE; /* fastcal skipped for an entropy-modified build? (brief 26_0823-031) */
+   int no_glocal = NOGL_NONE; /* glocal modes withheld? (brief 26_0823-043) */
    int has_ere;
    int nondefault_construct =
         esl_opt_IsUsed(go, "--pbegin")  || esl_opt_IsUsed(go, "--pebegin") ||
@@ -1475,9 +1503,11 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * class with cells for only some modes (e.g. huge structured CMs,
       * no glocal cells) still falls back to it per mode, by design
       * (brief 26_0422-107). Like the
-      * non-default construction above, they get NO E-value statistics
-      * (all or nothing: a CM file can't omit some modes' ECM lines),
-      * and output_no_evalue_note() says why. */
+      * non-default construction above, they get NO E-value statistics,
+      * in any mode, and output_no_evalue_note() says why. (A CM file
+      * may omit some modes' lines: for models whose glocal predictions
+      * alone are unreliable, cmbuild writes the local ones only; see
+      * nogl_reason_e.) */
      if (g_ere.outcome == ERE_UNREACHABLE) no_evalue = NOEV_ERE_UNREACHABLE;
      else if (g_lowre.emod) {
        if ((status = cm_FastCalibrate_HasErePredictor(cm, &has_ere)) != eslOK) ESL_FAIL(status, errbuf, "failed to load the E-value prediction models");
@@ -1497,12 +1527,28 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * build_and_calibrate_p7_filter(). */
      g_fastcal_ere_mode = g_lowre.emod ? 1 : 0;
      if ((status = cm_FastCalibrate(cm)) != eslOK) ESL_FAIL(status, errbuf, "cm_FastCalibrate failed");
+
+     /* Withhold the glocal modes where fastcal's glocal predictions are
+      * unreliable but its local ones aren't, in both sets (brief
+      * 26_0823-043; decided 2026-12-07 for --eset, 2026-12-10 for long
+      * 0-bp models). cmsearch/cmscan refuse a search that needs a
+      * missing mode, naming it; output_withheld_note() says why. */
+     if      (g_eset.ratio >= ESET_GLOCAL_RATIO_MIN)                                       no_glocal = NOGL_ESET;
+     else if (CMCountNodetype(cm, MATP_nd) == 0 && cm->clen >= NOSS_GLOCAL_CLEN_MIN)       no_glocal = NOGL_NOSS_LONG;
+     if (no_glocal != NOGL_NONE) {
+       int evset;
+       for (evset = 0; evset < CM_EVSET_N; evset++) {
+         if ((status = cm_ExpRemoveMode(cm, evset, EXP_CM_GC)) != eslOK) ESL_FAIL(status, errbuf, "failed to remove glocal E-value parameters");
+         if ((status = cm_ExpRemoveMode(cm, evset, EXP_CM_GI)) != eslOK) ESL_FAIL(status, errbuf, "failed to remove glocal E-value parameters");
+       }
+     }
    }
    if ((status = cm_file_WriteASCII(cfg->cmoutfp, -1, cm)) != eslOK) ESL_FAIL(status, errbuf, "CM save failed");
 
    if ((status = output_ere_outcome(go, cfg, msa, cm)) != eslOK) return status;
    if ((status = output_lowre_note(cfg, cm))            != eslOK) return status;
    if ((status = output_no_evalue_note(go, cfg, cm, no_evalue)) != eslOK) return status;
+   if ((status = output_withheld_note(go, cfg, cm, no_glocal))  != eslOK) return status;
 
    if (avgpad >= 0.0) {
      fprintf(cfg->ofp, "%8d %-20s %8d %8.2f %6" PRId64 " %5d %4d %4d %5.3f %5.3f %6.1f %s\n",
@@ -2362,6 +2408,8 @@ set_effective_seqnumber(const ESL_GETOPTS *go, const struct cfg_s *cfg,
   g_ere.esim_forced = FALSE;
   g_lowre.esim_forced = FALSE; /* set by build_and_calibrate_p7_filter() (brief 26_0824-099) */
   g_lowre.emod        = -1;    /* set by build_and_calibrate_p7_filter() (brief 26_0823-031) */
+  g_eset.default_effn = 0.;
+  g_eset.ratio        = -1.;
 
   if(cfg->be_verbose) { 
     w = esl_stopwatch_Create();
@@ -2378,6 +2426,9 @@ set_effective_seqnumber(const ESL_GETOPTS *go, const struct cfg_s *cfg,
   else if(esl_opt_IsOn(go, "--eset")) 
     {
       neff = esl_opt_GetReal(go, "--eset");
+      /* the --eset ratio to the default solve's eff seq # (brief 26_0823-041) */
+      if ((status = default_effn(go, cm, pri, errbuf, &(g_eset.default_effn))) != eslOK) return status;
+      g_eset.ratio = neff / g_eset.default_effn;
       if(cfg->be_verbose) fprintf(cfg->ofp, "done.  ");
       cm->eff_nseq = neff;
       cm_Rescale(cm, neff / (float) msa->nseq);
@@ -2920,6 +2971,37 @@ output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, 
   return eslOK;
 }
 
+/* output_withheld_note()
+ * Incept:    EPN, Mon Dec 14 2026 (w/Claude)
+ *
+ * Purpose:   If output_result() withheld a CM's glocal E-value
+ *            parameters (<reason>, a nogl_reason_e), say which modes,
+ *            why, and how to add them, in the per-model output after
+ *            the other notes and before the tabular line (brief
+ *            26_0823-043).
+ */
+static int
+output_withheld_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason)
+{
+  if(reason == NOGL_ESET) {
+    fprintf(cfg->ofp, "# WARNING: %s: no E-value parameters for glocal CYK and glocal Inside were written: --eset %g\n", cm->name, esl_opt_GetReal(go, "--eset"));
+    fprintf(cfg->ofp, "# is %.1fx this model's default eff seq # (%.2f), where cmbuild can't predict them reliably.\n", g_eset.ratio, g_eset.default_effn);
+    fprintf(cfg->ofp, "# Glocal searches (cmsearch/cmscan -g) need them: to add them, run\n");
+    fprintf(cfg->ofp, "# 'cmcalibrate --replace-fastcal' on this CM (it recalibrates the local modes too).\n");
+  }
+  else if(reason == NOGL_NOSS_LONG) {
+    fprintf(cfg->ofp, "# WARNING: %s: no E-value parameters for glocal CYK and glocal Inside were written: cmbuild\n", cm->name);
+    fprintf(cfg->ofp, "# can't predict them reliably for a model with no base pairs and consensus length %d.\n", cm->clen);
+    fprintf(cfg->ofp, "# Searches of such a model are HMM-only by default and don't need them; glocal CM searches\n");
+    fprintf(cfg->ofp, "# (-g --nohmmonly) do: to add them, run 'cmcalibrate --replace-fastcal' on this CM\n");
+    fprintf(cfg->ofp, "# (it recalibrates the local modes too).\n");
+  }
+  else return eslOK;
+
+  fflush(cfg->ofp);
+  return eslOK;
+}
+
 /* esim_forced_by()
  * Incept:    EPN, Fri Oct  2 2026 (w/Claude)
  *
@@ -2985,6 +3067,40 @@ set_target_relent(const ESL_GETOPTS *go, const ESL_ALPHABET *abc, int clen)
   }
   /* the defn of etarget is identical to how hmmer3 does it in hmmer/src/p7_builder.c as of svn rev 3986 (04.16.12) */
   return cm_TargetRelEntropy(clen, re_target, esigma);
+}
+
+/* default_effn()
+ * Incept:    EPN, Mon Dec 14 2026 (w/Claude)
+ *
+ * Purpose:   The eff seq # default entropy weighting would give <cm>
+ *            (a count-based CM, not modified): the default target
+ *            (cm_TargetRelEntropy() with DEFAULT_ETARGET and
+ *            DEFAULT_ESIGMA, or the v1.0 rule with --v1p0), between
+ *            DEFAULT_EMINSEQ and nseq, whatever weighting options were
+ *            given. For the --eset ratio and the --emaxseq gate (brief
+ *            26_0823-041).
+ *
+ * Returns:   eslOK, with the eff seq # in <*ret_effn>; an error code
+ *            with <errbuf> filled if the solve fails.
+ */
+static int
+default_effn(const ESL_GETOPTS *go, CM_t *cm, const Prior_t *pri, char *errbuf, double *ret_effn)
+{
+  double hmm_re, dtarget;
+  int    dclen = 0;
+  int    nd;
+  int    status;
+
+  for(nd = 0; nd < cm->nodes; nd++) { 
+    if     (cm->ndtype[nd] == MATP_nd) dclen += 2;
+    else if(cm->ndtype[nd] == MATL_nd) dclen += 1;
+    else if(cm->ndtype[nd] == MATR_nd) dclen += 1;
+  }
+  dtarget = esl_opt_GetBoolean(go, "--v1p0") ? cm_DefaultTargetRelEntropy(dclen, 0, CM_ETARGET_RULE_V1P0) : cm_TargetRelEntropy(dclen, DEFAULT_ETARGET, DEFAULT_ESIGMA);
+  status  = cm_EntropyWeight(cm, pri, dtarget, DEFAULT_EMINSEQ, (double) cm->nseq, FALSE, &hmm_re, ret_effn);
+  if      (status == eslEMEM) ESL_FAIL(status, errbuf, "memory allocation failed");
+  else if (status != eslOK)   ESL_FAIL(status, errbuf, "internal failure in entropy weighting algorithm");
+  return eslOK;
 }
 
 /* set_msa_name() 
