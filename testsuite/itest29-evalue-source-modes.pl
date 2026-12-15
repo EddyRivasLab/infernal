@@ -20,9 +20,11 @@
 #     null3-off set only; a CM without E-value parameters needs neither.
 #     A refused run leaves the file as it was.
 #  3. cmconvert of a calibrated Infernal 1.1 INFERNAL1/a file records
-#     "cmcalibrate 1.1" as the source of all four modes; a 1/a file
-#     written by this version gets no record; --outfmt 1/a writes 1.1's
-#     ECMxx lines, as they were.
+#     "cmcalibrate 1.1" as the source of all four modes, and the
+#     null3-off set it computes from them as fastcal's, derived from
+#     the null3-on set; a 1/a file written by this version gets no
+#     record for its E-values; --outfmt 1/a writes 1.1's ECMxx lines,
+#     as they were.
 #  4. Round trips: ASCII -> binary -> ASCII, and cmpress's .i1m read
 #     back, keep every present mode of both sets, the EVSOURCE records,
 #     and the absence of the missing modes; full, partial and empty sets,
@@ -122,10 +124,15 @@ if (! grep { /^EVSOURCE ECM_N3ON LC,GC,LI,GI cmcalibrate \S+ -L 0\.01 --seed 7 /
 if (line_index($c2, "^EVSOURCE ECM_N3OFF ") != line_index($c2, "^ECM_N3OFF_LC") - 1) { die "FAIL: subtest 2e: EVSOURCE ECM_N3OFF isn't just before the ECM_N3OFF_ lines\n"; }
 refused("cmcalibrate $L --nonull3 $c2", $c2, "subtest 2e", "null3 off", "--replace-cmcalibrate");
 
-# no E-value parameters: nothing needed (cmbuild on this branch doesn't calibrate)
+# no E-value parameters: nothing needed. cmbuild writes fastcal's
+# predicted ones, with their record; strip both for a CM without any
+my $bld = tmp("bld.cm");
 my $raw = tmp("raw.cm");
-run("cmbuild -F $raw $sto > $out", "subtest 2f: cmbuild failed");
-if (grep { /^ECM/ } read_lines($raw)) { die "FAIL: subtest 2f: cmbuild wrote E-value parameters; subtest needs updating\n"; }
+run("cmbuild -F $bld $sto > $out", "subtest 2f: cmbuild failed");
+if (! grep { /^EVSOURCE ECM_N3ON LC,GC,LI,GI fastcal \S+ wgt-df$/ } read_lines($bld)) { die "FAIL: subtest 2f: no fastcal EVSOURCE ECM_N3ON record from cmbuild\n"; }
+if (! grep { /^EVSOURCE ECM_N3OFF LC,GC,LI,GI fastcal \S+ wgt-df drv-ECM_N3ON$/ } read_lines($bld)) { die "FAIL: subtest 2f: no fastcal EVSOURCE ECM_N3OFF record from cmbuild\n"; }
+write_lines($raw, grep { ! /^(ECM|EVSOURCE)/ } read_lines($bld));
+if (grep { /^ECM/ } read_lines($raw)) { die "FAIL: subtest 2f: E-value parameters left in the stripped CM\n"; }
 run("cmcalibrate $L $raw > $out", "subtest 2f: cmcalibrate of a CM without E-values failed");
 
 # --forecast writes nothing, so isn't refused
@@ -160,17 +167,22 @@ run("cmconvert --cpu 1 $lib1a > $up", "subtest 3: cmconvert of a 1/a file failed
 my $nup = scalar(grep { /^EVSOURCE ECM_N3ON LC,GC,LI,GI cmcalibrate 1\.1$/ } read_lines($up));
 my $nm  = scalar(grep { /^INFERNAL1\/e/ } read_lines($up));
 if ($nm < 1 || $nup != $nm) { die "FAIL: subtest 3: $nup of $nm upgraded CMs record cmcalibrate\n"; }
+# the null3-off set cmconvert computes from it is fastcal's, derived from the null3-on set
+my $noff = scalar(grep { /^EVSOURCE ECM_N3OFF LC,GC,LI,GI fastcal \S+ drv-ECM_N3ON$/ } read_lines($up));
+if ($noff != $nm) { die "FAIL: subtest 3: $noff of $nm upgraded CMs record their computed null3-off set\n"; }
 # --outfmt 1/a writes 1.1's ECMxx lines, as they were in the 1.1 file
 my $back = tmp("back.cm");
 run("cmconvert --outfmt 1/a $up > $back", "subtest 3: cmconvert --outfmt 1/a failed");
 if (join("", grep { /^(ECM|EVSOURCE|NONULL3)/ } read_lines($back)) ne join("", grep { /^ECM/ } read_lines($lib1a))) { die "FAIL: subtest 3: --outfmt 1/a changed the E-value lines\n"; }
-# a 1/a file written by this version (here, of a fast-calibrated CM) gets no record
+# a 1/a file written by this version (here, of a fast-calibrated CM) gets no
+# record for its E-values; only the null3-off set computed from them has one
 my $fc1a = tmp("fc1a.cm");
 run("cmconvert --outfmt 1/a $fc > $fc1a", "subtest 3: cmconvert --outfmt 1/a of a fastcal CM failed");
 if (! grep { /^INFERNAL1\/a \[1\.1/ } read_lines($lib1a)) { die "FAIL: subtest 3: $lib1a header isn't 1.1's\n"; }
 if (  grep { /^INFERNAL1\/a \[1\.1/ } read_lines($fc1a))  { die "FAIL: subtest 3: this version wrote a 1.1 header; subtest needs updating\n"; }
 run("cmconvert $fc1a > $out", "subtest 3: cmconvert of a 1/a file written by this version failed");
-if (grep { /^EVSOURCE/ } read_lines($out)) { die "FAIL: subtest 3: a 1/a file written by this version was labeled\n"; }
+if (grep { /^EVSOURCE ECM_N3ON / } read_lines($out)) { die "FAIL: subtest 3: a 1/a file written by this version was labeled\n"; }
+if (! grep { /^EVSOURCE ECM_N3OFF LC,GC,LI,GI fastcal \S+ drv-ECM_N3ON$/ } read_lines($out)) { die "FAIL: subtest 3: computed null3-off set not recorded\n"; }
 if (scalar(grep { /^ECM_N3ON_/ } read_lines($out)) != 4) { die "FAIL: subtest 3: E-value lines lost\n"; }
 
 # 4. round trips, full / partial / empty sets
