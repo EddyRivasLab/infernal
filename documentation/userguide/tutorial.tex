@@ -2324,9 +2324,13 @@ first build the model with the command:
 \user{cmbuild Cobalamin.cm tutorial/Cobalamin.sto}
 
 Then the first step for the parallelized calibration is to create the
-script that will execute the calibration calculations for each partition:
+script that will execute the calibration calculations for each partition.
+Because \prog{cmbuild} already stored predicted E-value parameters in
+\prog{Cobalamin.cm}, \prog{cmcalibrate} needs the
+\prog{--replace-fastcal} option to replace them (without it, it
+refuses and says why):
 
-\user{cmcalibrate --split --ptot 16 --cfile Cobalamin.cfile Cobalamin.cm}
+\user{cmcalibrate --replace-fastcal --split --ptot 16 --cfile Cobalamin.cfile Cobalamin.cm}
 
 This will result in the following output:
 
@@ -2345,7 +2349,7 @@ This will result in the following output:
 # List of commands for each partition saved to file Cobalamin.cfile.
 #
 # Command to merge per-partition scores after all commands are finished:
-# src/cmcalibrate --merge --ptot 16 Cobalamin.cm
+# src/cmcalibrate --merge --ptot 16 --replace-fastcal Cobalamin.cm
 #
 # CPU time: 0.00u 0.00s 00:00:00.00 Elapsed: 00:00:00.00
 [ok]
@@ -2355,22 +2359,22 @@ And will have created the file \prog{Cobalamin.cfile} which will look
 like:
 
 \begin{sreoutput}
-cmcalibrate --ptot 16 --part 1 --pfile Cobalamin.cm.calib.1 Cobalamin.cm
-cmcalibrate --ptot 16 --part 2 --pfile Cobalamin.cm.calib.2 Cobalamin.cm
-cmcalibrate --ptot 16 --part 3 --pfile Cobalamin.cm.calib.3 Cobalamin.cm
-cmcalibrate --ptot 16 --part 4 --pfile Cobalamin.cm.calib.4 Cobalamin.cm
-cmcalibrate --ptot 16 --part 5 --pfile Cobalamin.cm.calib.5 Cobalamin.cm
-cmcalibrate --ptot 16 --part 6 --pfile Cobalamin.cm.calib.6 Cobalamin.cm
-cmcalibrate --ptot 16 --part 7 --pfile Cobalamin.cm.calib.7 Cobalamin.cm
-cmcalibrate --ptot 16 --part 8 --pfile Cobalamin.cm.calib.8 Cobalamin.cm
-cmcalibrate --ptot 16 --part 9 --pfile Cobalamin.cm.calib.9 Cobalamin.cm
-cmcalibrate --ptot 16 --part 10 --pfile Cobalamin.cm.calib.10 Cobalamin.cm
-cmcalibrate --ptot 16 --part 11 --pfile Cobalamin.cm.calib.11 Cobalamin.cm
-cmcalibrate --ptot 16 --part 12 --pfile Cobalamin.cm.calib.12 Cobalamin.cm
-cmcalibrate --ptot 16 --part 13 --pfile Cobalamin.cm.calib.13 Cobalamin.cm
-cmcalibrate --ptot 16 --part 14 --pfile Cobalamin.cm.calib.14 Cobalamin.cm
-cmcalibrate --ptot 16 --part 15 --pfile Cobalamin.cm.calib.15 Cobalamin.cm
-cmcalibrate --ptot 16 --part 16 --pfile Cobalamin.cm.calib.16 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 1 --pfile Cobalamin.cm.calib.1 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 2 --pfile Cobalamin.cm.calib.2 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 3 --pfile Cobalamin.cm.calib.3 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 4 --pfile Cobalamin.cm.calib.4 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 5 --pfile Cobalamin.cm.calib.5 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 6 --pfile Cobalamin.cm.calib.6 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 7 --pfile Cobalamin.cm.calib.7 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 8 --pfile Cobalamin.cm.calib.8 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 9 --pfile Cobalamin.cm.calib.9 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 10 --pfile Cobalamin.cm.calib.10 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 11 --pfile Cobalamin.cm.calib.11 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 12 --pfile Cobalamin.cm.calib.12 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 13 --pfile Cobalamin.cm.calib.13 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 14 --pfile Cobalamin.cm.calib.14 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 15 --pfile Cobalamin.cm.calib.15 Cobalamin.cm
+cmcalibrate --ptot 16 --replace-fastcal --part 16 --pfile Cobalamin.cm.calib.16 Cobalamin.cm
 \end{sreoutput}
 
 Alternatively, if the \prog{--cbash} option is added to the above
@@ -2380,7 +2384,7 @@ shell script with a for loop:
 \begin{sreoutput}
 # !/bin/bash
 for ((i = 1; i <= 16; i++)); do
-  cmcalibrate --ptot 16 --part $i --pfile Cobalamin.cm.calib.$i Cobalamin.cm
+  cmcalibrate --ptot 16 --replace-fastcal --part $i --pfile Cobalamin.cm.calib.$i Cobalamin.cm
 done
 \end{sreoutput}
 
@@ -2418,7 +2422,7 @@ like:
 # !/bin/bash
 for ((i = 1; i <= 16; i++)); do
   qsub -n Cobalamin.$i -V -o Cobalamin.$i.out -e Cobalamin.$i.err -m n \
-  ``cmcalibrate --ptot 16 --part $i --pfile Cobalamin.cm.calib.$i Cobalamin.cm''
+  ``cmcalibrate --ptot 16 --replace-fastcal --part $i --pfile Cobalamin.cm.calib.$i Cobalamin.cm''
 done
 \end{sreoutput}
 
@@ -2426,7 +2430,7 @@ The modified script can then be used to submit all 16 jobs. When they
 are all finished the final step is to merge the results and update the
 CM file with the calibration statistics:
 
-\user{cmcalibrate --merge --ptot 16 Cobalamin.cm}
+\user{cmcalibrate --merge --ptot 16 --replace-fastcal Cobalamin.cm}
 
 After this, you will be able to use the \prog{cmsearch} and
 \prog{cmscan} with \prog{Cobalamin.cm}. The E-value-related statistics

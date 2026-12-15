@@ -69,7 +69,7 @@ if(-e "$tmppfx.cm.ssi") { unlink "$tmppfx.cm.ssi"; }
 # cmbuild and cmcalibrate will succeed; they don't care about dup names.
 # cmpress will fail; it uses an SSI index, which does care about dup names.
 @output = `$builddir/src/cmbuild -F $tmppfx.cm $tmppfx.sto 2>&1`;   if ($? != 0) { die "FAIL: cmbuild failed\n"; }
-@output = `$builddir/src/cmcalibrate -L 0.05 $tmppfx.cm    2>&1`;   if ($? != 0) { die "FAIL: cmcalibrate failed\n"; }
+@output = `$builddir/src/cmcalibrate --replace-fastcal -L 0.05 $tmppfx.cm    2>&1`;   if ($? != 0) { die "FAIL: cmcalibrate failed\n"; }
 @output = `$builddir/src/cmpress -F $tmppfx.cm             2>&1`;   if ($? == 0) { die "FAIL: cmpress should have detected dup names and failed, but it didn't\n"; }
 
 # cmsearch should show four results
