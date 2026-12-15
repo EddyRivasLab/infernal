@@ -83,7 +83,9 @@
      more CPU time; with the default thresholds for 100 Mb, no true
      hits are gained and CPU time rises by about 1%. In these
      searches no hit found before was lost or changed score.
-   - This also applies to glocal HMM-only searches (`--hmmonly -g`).
+   - This also applies to glocal HMM-only searches (`--hmmonly -g`),
+     where it can cost much more CPU time (about 2x in one test) when
+     an AT-rich model is searched against AT-rich sequence.
    - The developer options `--F4bsplit <x>` (the glocal Forward
      P-value threshold for splitting, default 0.001) and `--noF4bsplit`
      (restores the previous behavior) control it, and `--verbose`
