@@ -566,7 +566,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
     /* dbsize_and_seq_lengths() reads text-mode sequences (and may
      * reopen a gzipped file); the search reads digital ones, so switch
      * the file to digital mode only now. */
-    esl_sqfile_SetDigital(dbfp, abc);
+    if((status = esl_sqfile_SetDigital(dbfp, abc)) != eslOK) cm_Fail("Failed to set sequence file %s to digital mode", cfg->dbfile);
     if(esl_opt_IsUsed(go, "-Z")) { /* -Z enabled, use that size */
       cfg->Z       = (int64_t) (esl_opt_GetReal(go, "-Z") * 1000000.); 
       cfg->Z_setby = CM_ZSETBY_OPTION; 
@@ -1616,7 +1616,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
      * earlier if we had a quickly detectable problem.
      */
     if((status = mpi_open_dbfile_ssi(go, cfg, dbfp, errbuf))  != eslOK) mpi_failure(errbuf); 
-    esl_sqfile_SetDigital(dbfp, abc); /* workers fetch sequences into a digital sq */
+    if((status = esl_sqfile_SetDigital(dbfp, abc)) != eslOK) mpi_failure("Failed to set sequence file %s to digital mode", cfg->dbfile); /* workers fetch sequences into a digital sq */
     /* Receive the database size broadcasted from the master */
     MPI_Bcast(&(cfg->Z), 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
     /*printf("MPIW cfg->Z: %" PRId64 " residues\n", cfg->Z);*/

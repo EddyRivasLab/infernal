@@ -1155,7 +1155,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* The alphabet is known now; read the sequence file in digital mode,
    * since sequences are read into digital blocks. */
-  esl_sqfile_SetDigital(cfg->sqfp, cfg->abc);
+  if((status = esl_sqfile_SetDigital(cfg->sqfp, cfg->abc)) != eslOK) cm_Fail("Failed to set sequence file %s to digital mode", cfg->sqfile);
 
   /* 0-basepair CMs: auto-switch to the fast HMM path (--hmm) unless the
    * user passed --nohmm (an option that needs CM alignment is then an
@@ -3274,7 +3274,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   if(status != eslEOF) mpi_failure("CM file %s does not contain just one CM\n", cfg->cmfp->fname);
 
   /* Read the sequence file in digital mode (see serial_master()). */
-  esl_sqfile_SetDigital(cfg->sqfp, cfg->abc);
+  if((status = esl_sqfile_SetDigital(cfg->sqfp, cfg->abc)) != eslOK) mpi_failure("Failed to set sequence file %s to digital mode", cfg->sqfile);
 
   /* 0-basepair CM auto-switch to HMM mode, and the CLEN > 4000 kmerchain
    * default (see maybe_hmm_autoswitch(), maybe_kmerchain_default()); must
