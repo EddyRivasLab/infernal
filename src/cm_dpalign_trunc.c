@@ -865,7 +865,7 @@ cm_TrAlignSizeNeeded(CM_t *cm, char *errbuf, int L, float size_limit, int do_sam
   printf("#DEBUG: \t limit: %.2f\n", size_limit);
 #endif
 
-  if(totmb > size_limit) ESL_FAIL(eslERANGE, errbuf, "non-banded truncated alignment mxes need %.2f Mb > %.2f Mb limit.\nUse --mxsize, --maxtau or --tau.", totmb, (float) size_limit);
+  if(totmb > size_limit) ESL_FAIL(eslERANGE, errbuf, "non-banded truncated alignment mxes need %.2f Mb > %.2f Mb limit.\n%s", totmb, (float) size_limit, (cm->flags & CMH_LOCAL_END) ? "Use --mxsize, -g or --notrunc." : "Use --mxsize or --notrunc.");
 
   return eslOK;
 }
@@ -965,7 +965,8 @@ align_size_needed_hb_ex(CM_t *cm, char *errbuf, int L, float size_limit, int do_
 
   /*printf("cm_TrAlignSizeNeededHB() returning %.2f\n", mxmb);*/
 
-  if(cmtotmb > size_limit) ESL_FAIL(eslERANGE, errbuf, "HMM banded trc DP mxes need %.1f>%.1f Mb limit (HMM mxes need an extra %.1f Mb).\nUse --mxsize, --maxtau or --tau.", cmtotmb, (float) size_limit, cp9mxmb);
+  if(cmtotmb > size_limit) ESL_FAIL(eslERANGE, errbuf, "banded trc DP mxes need %.1f>%.1f Mb (+%.1f Mb HMM mxes).\n%s", cmtotmb, (float) size_limit, cp9mxmb,
+				    (! (cm->flags & CMH_LOCAL_END)) ? "Use --mxsize, --notrunc, --tau or --maxtau." : (el_banded ? "Use --mxsize, -g, --notrunc, --tau or --maxtau." : "Use --mxsize, -g or --notrunc."));
   
   return eslOK;
 }
