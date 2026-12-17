@@ -76,7 +76,8 @@
    was missed with Rfam's RF02546 model. A merged window longer than
    2W that passes the glocal Forward filter with P <= 0.001 but fails
    its bias filter is now split into overlapping pieces of length 2W,
-   which are scored on their own. Other windows are unaffected.
+   which are scored on their own. Other windows are unaffected (github
+   issue #99).
    - On a benchmark of 723 families searched against about 100 Mb,
      with filter thresholds for a 10 Mb database (`--FZ 10`), 7 more
      true hits are found (E-values from 4e-14 to 0.002) for about 4%
