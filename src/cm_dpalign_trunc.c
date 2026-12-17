@@ -13719,23 +13719,216 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 	  }
 	} /* end of for j loop */
       } /* end of 'else if (cm->stid[v] == BEGR_S */
-      else { /* (cm->sttype[v] != BEGL_S && cm->sttype[v] != BEGR_S */ 
-	/* in cm_CYKOutsideAlignHB(), IL and IR states are separated
-	 * out from the other states at this stage because only they
-	 * can self-transit, making it slightly more efficient to
-	 * handle non-inserts differently. In truncated mode there's
-	 * more special cases so I've decided to collapse all states
-	 * together here. An analogous form of the following block is
-	 * used only for IL/IR states in cm_CYKOutsideAlignHB().
+      else if(cm->sttype[v] != IL_st && cm->sttype[v] != IR_st) {
+	/* v is not BEGL_S, BEGR_S, IL or IR, so v cannot self transit
+	 * and its parents y are all states we already finished
+	 * (y < v). All cells in {J,L,R}beta[v] are then independent of
+	 * each other, and we use the more efficient nesting order for
+	 * y { for j { for d { } } } (brief 26_0821-234).
 	 *
-	 * ILs and IRs can self transit, this means that
+	 * This gives the same result as the for j { for d { for y { } } }
+	 * order used for IL/IR states in the block below: for each
+	 * parent y we do one (j, d) loop per kind of contribution, in the
+	 * order the IL/IR block adds them to a cell, with the same
+	 * expressions, the same conditions and the same parent order;
+	 * and the IMPOSSIBLE floor is applied after all parents. So the
+	 * operations on each cell are the same and in the same order.
+	 */
+	int   hdn_v, hdx_v, hdn_y, hdx_y; /* d band limits for v and y at the current j */
+	int   jsh, dsh;                   /* y's cell is at j+jsh, d+dsh */
+	float tsc_yv;                     /* transition score t_y(v) */
+
+	for (y = cm->plast[v]; y > cm->plast[v]-cm->pnum[v]; y--) {
+	  /* in truncated alignment the only way out of state 0 is
+	   * through a truncated begin, which we handled above (see the
+	   * IL/IR block below for more)
+	   */
+	  if(y == 0) continue;
+	  voffset = v - cm->cfirst[y]; /* gotta calculate the transition score index for t_y(v) */
+	  sd      = StateDelta(cm->sttype[y]);
+	  sdl     = StateLeftDelta(cm->sttype[y]);
+	  sdr     = StateRightDelta(cm->sttype[y]);
+	  tsc_yv  = cm->tsc[y][voffset];
+
+	  do_J_y = cp9b->Jvalid[y]           ? TRUE : FALSE;
+	  do_L_y = cp9b->Lvalid[y] && fill_L ? TRUE : FALSE;
+	  do_R_y = cp9b->Rvalid[y] && fill_R ? TRUE : FALSE;
+	  /* if the y deck is invalid in J, L and R mode, we don't have to update v based on transitions from y */
+	  if (! (do_J_y || do_L_y || do_R_y)) continue;
+
+	  switch(cm->sttype[y]) {
+	  case MP_st:
+	    /* J from J: j != L, d != j; y cell at j+sdr, d+sd */
+	    if(do_J_v && do_J_y) {
+	      jsh = sdr; dsh = sd;
+	      jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+	      jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j + jsh - jmin[y];
+		hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		dn    = ESL_MAX(hdn_v, hdn_y - dsh);
+		dx    = ESL_MIN(hdx_v, hdx_y - dsh);
+		for (d = dx; d >= dn; d--) {
+		  if(d == j) continue;
+		  i = j-d+1;
+		  Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Jbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + esc_vAA[y][dsq[i-1]*cm->abc->Kp+dsq[j+1]]);
+		}
+	      }
+	    }
+	    /* J and L from L: j == L, d != j; y cell at j, d+sdl */
+	    if(do_L_y && (do_J_v || do_L_v) && L >= jmin[v] && L <= jmax[v] && L >= jmin[y] && L <= jmax[y]) {
+	      j     = L;
+	      jp_v  = j - jmin[v];
+	      jp_y  = j - jmin[y];
+	      hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+	      hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+	      dn    = ESL_MAX(hdn_v, hdn_y - sdl);
+	      dx    = ESL_MIN(hdx_v, hdx_y - sdl);
+	      for (d = dx; d >= dn; d--) {
+		if(d == j) continue;
+		i = j-d+1;
+		if(do_J_v) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d+sdl-hdn_y] + tsc_yv + cm->lmesc[y][dsq[i-1]]);
+		if(do_L_v) Lbeta[v][jp_v][d-hdn_v] = FLogsum(Lbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d+sdl-hdn_y] + tsc_yv + cm->lmesc[y][dsq[i-1]]);
+	      }
+	    }
+	    /* J and R from R: i == 1 (d == j), j != L; y cell at j+sdr, d+sdr */
+	    if(do_R_y && (do_J_v || do_R_v)) {
+	      jsh = sdr; dsh = sdr;
+	      jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+	      jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j + jsh - jmin[y];
+		hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		d     = j;
+		if(d >= hdn_v && d <= hdx_v && d >= hdn_y - dsh && d <= hdx_y - dsh) {
+		  if(do_J_v) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->rmesc[y][dsq[j+1]]);
+		  if(do_R_v) Rbeta[v][jp_v][d-hdn_v] = FLogsum(Rbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->rmesc[y][dsq[j+1]]);
+		}
+	      }
+	    }
+	    break;
+
+	  case ML_st:
+	  case IL_st:
+	    /* J from J, L from L: d != j; y cell at j, d+sdl */
+	    if((do_J_v && do_J_y) || (do_L_v && do_L_y)) {
+	      jn  = ESL_MAX(jmin[v], jmin[y]);
+	      jx  = ESL_MIN(jmax[v], jmax[y]);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j - jmin[y];
+		hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		dn    = ESL_MAX(hdn_v, hdn_y - sdl);
+		dx    = ESL_MIN(hdx_v, hdx_y - sdl);
+		for (d = dx; d >= dn; d--) {
+		  if(d == j) continue;
+		  i = j-d+1;
+		  if(do_J_v && do_J_y) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Jbeta[y][jp_y][d+sd-hdn_y] + tsc_yv + cm->oesc[y][dsq[i-1]]);
+		  if(do_L_v && do_L_y) Lbeta[v][jp_v][d-hdn_v] = FLogsum(Lbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d+sd-hdn_y] + tsc_yv + cm->oesc[y][dsq[i-1]]);
+		}
+	      }
+	    }
+	    /* J and R from R: i == 1 (d == j); y cell at j, d */
+	    if(do_R_y && v != y && (do_J_v || do_R_v)) {
+	      jn  = ESL_MAX(jmin[v], jmin[y]);
+	      jx  = ESL_MIN(jmax[v], jmax[y]);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j - jmin[y];
+		hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		d     = j;
+		if(d >= hdn_v && d <= hdx_v && d >= hdn_y && d <= hdx_y) {
+		  if(do_J_v) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		  if(do_R_v) Rbeta[v][jp_v][d-hdn_v] = FLogsum(Rbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		}
+	      }
+	    }
+	    break;
+
+	  case MR_st:
+	  case IR_st:
+	    /* J from J, R from R: j != L; y cell at j+sdr, d+sd */
+	    if((do_J_v && do_J_y) || (do_R_v && do_R_y)) {
+	      jsh = sdr; dsh = sd;
+	      jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+	      jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j + jsh - jmin[y];
+		hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		dn    = ESL_MAX(hdn_v, hdn_y - dsh);
+		dx    = ESL_MIN(hdx_v, hdx_y - dsh);
+		for (d = dx; d >= dn; d--) {
+		  if(do_J_v && do_J_y) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Jbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->oesc[y][dsq[j+1]]);
+		  if(do_R_v && do_R_y) Rbeta[v][jp_v][d-hdn_v] = FLogsum(Rbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->oesc[y][dsq[j+1]]);
+		}
+	      }
+	    }
+	    /* J and L from L: j == L; y cell at j, d */
+	    if(do_L_y && v != y && (do_J_v || do_L_v) && L >= jmin[v] && L <= jmax[v] && L >= jmin[y] && L <= jmax[y]) {
+	      j     = L;
+	      jp_v  = j - jmin[v];
+	      jp_y  = j - jmin[y];
+	      hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+	      hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+	      dn    = ESL_MAX(hdn_v, hdn_y);
+	      dx    = ESL_MIN(hdx_v, hdx_y);
+	      for (d = dx; d >= dn; d--) {
+		if(do_J_v) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		if(do_L_v) Lbeta[v][jp_v][d-hdn_v] = FLogsum(Lbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d-hdn_y] + tsc_yv);
+	      }
+	    }
+	    break;
+
+	  case S_st:
+	  case E_st:
+	  case D_st:
+	    /* J from J, L from L, R from R; y cell at j, d */
+	    jn  = ESL_MAX(jmin[v], jmin[y]);
+	    jx  = ESL_MIN(jmax[v], jmax[y]);
+	    for (j = jx; j >= jn; j--) {
+	      jp_v  = j - jmin[v];
+	      jp_y  = j - jmin[y];
+	      hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+	      hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+	      dn    = ESL_MAX(hdn_v, hdn_y);
+	      dx    = ESL_MIN(hdx_v, hdx_y);
+	      for (d = dx; d >= dn; d--) {
+		if(do_J_v && do_J_y) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Jbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		if(do_L_v && do_L_y) Lbeta[v][jp_v][d-hdn_v] = FLogsum(Lbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		if(do_R_v && do_R_y) Rbeta[v][jp_v][d-hdn_v] = FLogsum(Rbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d-hdn_y] + tsc_yv);
+	      }
+	    }
+	    break;
+	  } /* end of switch(cm->sttype[y]) */
+	} /* end of for loop over parent states y */
+
+	/* ensure all cells are >= IMPOSSIBLE */
+	for (j = jmax[v]; j >= jmin[v]; j--) {
+	  jp_v  = j - jmin[v];
+	  hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+	  for (dp_v = hdx_v - hdn_v; dp_v >= 0; dp_v--) {
+	    if (do_J_v && Jbeta[v][jp_v][dp_v] < IMPOSSIBLE) Jbeta[v][jp_v][dp_v] = IMPOSSIBLE;
+	    if (do_L_v && Lbeta[v][jp_v][dp_v] < IMPOSSIBLE) Lbeta[v][jp_v][dp_v] = IMPOSSIBLE;
+	    if (do_R_v && Rbeta[v][jp_v][dp_v] < IMPOSSIBLE) Rbeta[v][jp_v][dp_v] = IMPOSSIBLE;
+	  }
+	}
+      } /* end of 'else if' entered if cm->sttype[v] is not BEGL_S, BEGR_S, IL or IR */
+      else { /* (cm->sttype[v] is IL or IR) */ 
+	/* ILs and IRs can self transit, this means that
 	 * {J,L,R}beta[v][j][d] must be fully calculated before
 	 * {J,L,R}beta[v][j][d+1] can be started to be calculated,
 	 * forcing the following nesting order: for j { for d { for y
-	 * { } } } for non-self-transitioners, we could do a more
-	 * efficient nesting order (you can see it in
-	 * cm_CYKOutsideAlignHB() but we don't here because truncation
-	 * makes it more complex.
+	 * { } } }. Non-self-transitioners are handled with the more
+	 * efficient nesting order in the block above, which mirrors
+	 * this one (brief 26_0821-234).
 	 */
 	for (j = jmax[v]; j >= jmin[v]; j--) {
 	  ESL_DASSERT1((j >= 0 && j <= L));
