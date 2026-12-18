@@ -107,7 +107,7 @@ typedef struct hmm_aligner_s {
   int         do_hmmvit;     /* TRUE for --hmmvit: Viterbi trace */
   int         do_hmmnoband;  /* TRUE for --hmmnoband: unbanded optimal accuracy */
   int         do_p7ibv;      /* TRUE for --p7ibv: banded OA in IBV D&C bands */
-  int         do_padplus;    /* TRUE if --p7padplus was given: Viterbi-trace bands are padded as --p7band pads them */
+  int         do_padplus;    /* TRUE if --p7padplus was typed (any value, incl. the default): Viterbi-trace bands are padded as --p7band pads them */
   int         do_trunc;      /* TRUE if CM_ALIGN_TRUNC: Tgm profile and truncation-aware band derivers */
   int         ibv_delta;     /* --p7ibv-delta, milli-bits */
   int         ibv_base_slab; /* IBV D&C base-case slab (brief 26_0526-017 knee unless --p7ibv-base-slab) */
@@ -184,13 +184,13 @@ static ESL_OPTIONS options[] = {
   { "--maxtau",      eslARG_REAL,      "0.05", NULL,   "0<x<0.5",       NULL,        NULL, "--fixedtau,--nonbanded", "set max tau <x> when tightening HMM bands",                  3 },
   { "--nonbanded",   eslARG_NONE,       FALSE, NULL,        NULL,    ACCOPTS,        NULL,                     NULL, "do not use HMM bands for faster alignment",                  3 },
   { "--p7band",      eslARG_NONE,       FALSE, NULL,        NULL,    ACCOPTS,        NULL,                     NULL, "use p7 HMM-derived bands for faster alignment",              3 },
-  { "--p7padplus",    eslARG_INT,        "10", NULL,      "n>=0",       NULL,        NULL,                     NULL, "add <n> to every per-node p7 band pad (w/--p7band or --hmm) [default 10]", 7 },
-  { "--p7ibv",       eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,            NULL, "use F+B direct-band derivation (w/--p7band or --hmm)",        3 },
-  { "--p7ibv-delta",  eslARG_INT,     "20000", NULL,      "n>=0",       NULL,     "--p7ibv",              NULL, "F+B band score margin, in milli-bits",                                       7 },
-  { "--p7ibv-mode",  eslARG_STRING, "delta", NULL,        NULL,       NULL,     "--p7ibv",              NULL, "IBV band mode: delta|fixed|hybrid",             7 },
-  { "--p7ibv-width", eslARG_INT,       "20", NULL,      "n>=0",       NULL,     "--p7ibv",              NULL, "fixed-width pad W around argmax-k pin (fixed/hybrid)",       7 },
-  { "--p7ibv-mem",   eslARG_NONE,       FALSE, NULL,        NULL,       NULL,     "--p7ibv",              NULL, "w/--p7ibv, O(M log L)-memory D&C band deriver (always w/--hmm)",                 3 },
-  { "--p7ibv-base-slab", eslARG_INT,      "0", NULL,      "n>=0",       NULL, "--p7ibv-mem",              NULL, "D&C base-case slab size; 0=auto (mem-capped)",               7 },
+  { "--p7padplus",    eslARG_INT,        "10", NULL,      "n>=0",       NULL,        NULL,                     NULL, "add <n> to every per-node p7 band pad (w/--p7band, --p7kmerchain)", 7 },
+  { "--p7ibv",       eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,            NULL, "F+B-derived bands, w/--p7band or --hmm [--hmm default: CLEN<=4000]", 3 },
+  { "--p7ibv-delta",  eslARG_INT,     "20000", NULL,      "n>=0",       NULL,         NULL,              NULL, "F+B band score margin, in milli-bits",                                       7 },
+  { "--p7ibv-mode",  eslARG_STRING, "delta", NULL,        NULL,       NULL,         NULL,              NULL, "IBV band mode: delta|fixed|hybrid",             7 },
+  { "--p7ibv-width", eslARG_INT,       "20", NULL,      "n>=0",       NULL,         NULL,              NULL, "fixed-width pad W around argmax-k pin (fixed/hybrid)",       7 },
+  { "--p7ibv-mem",   eslARG_NONE,       FALSE, NULL,        NULL,       NULL,         NULL,              NULL, "w/--p7ibv, O(M log L)-memory D&C band deriver (always w/--hmm)",                 3 },
+  { "--p7ibv-base-slab", eslARG_INT,      "0", NULL,      "n>=0",       NULL,          NULL,              NULL, "D&C base-case slab size; 0=auto (mem-capped)",               7 },
   { "--p7kmerchain", eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL, "--p7ibv", "k-mer seed+chain bands, w/--p7band or --hmm [default: CLEN>4000]", 3 },
   { "--p7cp9env",    eslARG_NONE,       FALSE, NULL,        NULL,       NULL,  "--p7band", "--p7ibv,--p7kmerchain", "CP9 max-sum envelope bands, w/--p7band [default: CLEN 1000-4000]", 3 },
   { "--p7cp9env-delta",  eslARG_INT,  "20000", NULL,      "n>=0",       NULL, "--p7cp9env",                    NULL, "CP9 envelope score margin, in milli-bits",                   7 },
@@ -296,9 +296,10 @@ static char banner[] = "align sequences to a CM";
  * fallback. Defaults to --p7ibv's D&C deriver (p7_Seq2BandsIBV_dnc), the
  * same entry point --hmm --p7ibv itself calls, with --p7ibv-mode/-width's
  * own CLI defaults (cm->p7_ibv_mode/width are guaranteed to still hold
- * their cm.c defaults here, since --p7ibv and --p7kmerchain
- * are mutually exclusive CLI options -- see the "reqs"/"incompat" fields on
- * the --p7kmerchain option line).
+ * their cm.c defaults here: initialize_cm() reads --p7ibv-mode/-width/-delta
+ * into the CM only with --p7ibv, which is incompatible with --p7kmerchain
+ * (option table), and p7ibv_opt_errmsg() refuses them without --p7ibv
+ * bands (brief 26_0821-225)).
  * ibv_delta/ibv_base_slab are passed in already resolved: ibv_base_slab to
  * the brief 26_0526-017 memory knee, exactly as the --hmm --p7ibv call sites resolve
  * it (the caller may not have `go`, e.g. the threaded worker). ibv_delta is
@@ -307,8 +308,8 @@ static char banner[] = "align sequences to a CM";
  * brief 26_0628-050 found 20000 provably worse than <=10000 on mir-2807 and
  * SNORA16 (a higher-forward-score but structurally wrong HMM registration
  * only becomes reachable at wide deltas); cm->p7_ibv_delta is never
- * CLI-overridden here since --p7ibv-delta requires --p7ibv, which is
- * mutually exclusive with --p7kmerchain. Returns ncells=0
+ * CLI-overridden here: initialize_cm() reads --p7ibv-delta only with
+ * --p7ibv, which is mutually exclusive with --p7kmerchain. Returns ncells=0
  * (not a hard failure) if
  * cm->fp7 is unusable, mirroring the derivers' own ncells==0 "fall back
  * further" convention -- caller should still fall through to the old
@@ -698,8 +699,8 @@ main(int argc, char **argv)
  * line (so forcing --p7band turns --hbanded off, as typing it does).
  * Getopts' requirement and incompatibility checks have already run when
  * this is called, so callers must only force combinations those checks
- * would accept. Used only by maybe_hmm_autoswitch() and
- * maybe_kmerchain_default().
+ * would accept. Used only by maybe_hmm_autoswitch() and the functions
+ * it calls, and maybe_kmerchain_default().
  */
 static void
 autoswitch_force_opt(ESL_GETOPTS *go, char *optname, char *strval)
@@ -745,9 +746,9 @@ autoswitch_force_opt(ESL_GETOPTS *go, char *optname, char *strval)
  *
  * If the loaded CM has 0 basepairs and the user gave neither --hmm nor
  * --nohmm, force HMM-only mode (--hmm) by setting it in <go> as if
- * given on the command line. The band builder is --p7ibv at CLEN <=
- * CM_KMERCHAIN_DEFAULT_MINM, with --p7ibv-delta's own default margin
- * (20000 milli-bits) or whatever the user gives. Above it,
+ * given on the command line. As for an explicit --hmm, the band builder
+ * is --p7ibv at CLEN <= CM_KMERCHAIN_DEFAULT_MINM (hmm_ibv_default()),
+ * with --p7ibv-delta's own default margin (20000 milli-bits). Above it,
  * maybe_kmerchain_default() picks --p7kmerchain, as for every other
  * HMM-only run (brief 26_0821-155). A builder of the user's own
  * (--p7ibv, --p7kmerchain) requires --hmm, which returns early below, or
@@ -854,10 +855,41 @@ hmm_map_method_options(ESL_GETOPTS *go)
 /* The error for an option that needs CM alignment on a CM that the
  * switch aligns with its HMM: option name, CM name. */
 #define HMM_AUTOSWITCH_OPT_FMT "%s requires CM alignment, but %s has no base pairs and is aligned with its HMM by default; add --nohmm to use the CM."
+/* hmm_ibv_default()
+ * Incept: EPN, Tue Nov 17 2026 (w/Claude)
+ *
+ * In HMM-only mode (--hmm, explicit or auto-switched) at CLEN <=
+ * CM_KMERCHAIN_DEFAULT_MINM, with no band choice of the user's
+ * (--p7ibv, --p7kmerchain, --hmmvit, --hmmnoband): force --p7ibv, the
+ * Forward/Backward-derived bands, at --p7ibv-delta's default margin.
+ * Above it, maybe_kmerchain_default() picks --p7kmerchain. Call after
+ * hmm_map_method_options(), which may set --hmmvit or --hmmnoband.
+ *
+ * Before (brief 26_0821-200), explicit --hmm used bands of +/-30 model
+ * positions around the HMM's Viterbi trace, while a 0-basepair CM
+ * switched to HMM-only alignment got these IBV bands. On 723 rmark4h
+ * families (4,004 sequences), the Viterbi-trace bands were more than
+ * 0.05 worse than unbanded optimal accuracy (--hmmnoband) on 34
+ * sequences, 17 of them anchored on the wrong part of the model; IBV
+ * bands on 1. IBV cost up to ~3.6x the CPU of the Viterbi-trace bands
+ * on the largest models (about 1 s per family) and less memory (brief
+ * 26_0821-198). The Viterbi-trace band is no longer a user choice for
+ * HMM-only alignment; it remains only as kmerchain's last fallback
+ * (see hmm_align_one()).
+ */
+static void
+hmm_ibv_default(ESL_GETOPTS *go, const CM_t *cm)
+{
+  if (cm->clen > CM_KMERCHAIN_DEFAULT_MINM) return;
+  if (esl_opt_GetBoolean(go, "--p7ibv")  || esl_opt_GetBoolean(go, "--p7kmerchain") ||
+      esl_opt_GetBoolean(go, "--hmmvit") || esl_opt_GetBoolean(go, "--hmmnoband")) return;
+  autoswitch_force_opt(go, "--p7ibv", NULL);
+}
+
 static void
 maybe_hmm_autoswitch(ESL_GETOPTS *go, CM_t *cm)
 {
-  if (esl_opt_GetBoolean(go, "--hmm"))    { hmm_map_method_options(go); return; } /* user requested HMM mode */
+  if (esl_opt_GetBoolean(go, "--hmm"))    { hmm_map_method_options(go); hmm_ibv_default(go, cm); return; } /* user requested HMM mode */
   if (CMCountNodetype(cm, MATP_nd) != 0)  return; /* structured CM: leave untouched           */
   if (esl_opt_GetBoolean(go, "--nohmm"))  return; /* explicit override: force CM-DP            */
   /* Brief 26_0821-192: a CM method with no HMM-only counterpart (--sample,
@@ -871,9 +903,7 @@ maybe_hmm_autoswitch(ESL_GETOPTS *go, CM_t *cm)
 
   autoswitch_force_opt(go, "--hmm", NULL);
   hmm_map_method_options(go);
-  if (cm->clen <= CM_KMERCHAIN_DEFAULT_MINM && ! esl_opt_GetBoolean(go, "--p7ibv") &&
-      ! esl_opt_GetBoolean(go, "--hmmvit") && ! esl_opt_GetBoolean(go, "--hmmnoband"))
-    autoswitch_force_opt(go, "--p7ibv", NULL);
+  hmm_ibv_default(go, cm);
   hmm_autoswitched = TRUE;
 }
 
@@ -1012,12 +1042,16 @@ use_glocal_config(const ESL_GETOPTS *go)
  * maybe_kmerchain_default(), which may set --hmm, --p7band, --p7ibv or
  * --p7kmerchain. --p7padplus pads p7 bands from a trace or from k-mer
  * chain pins: CM alignment with --p7band, and HMM-only alignment's
- * Viterbi-trace and --p7kmerchain bands. --p7ibv bands are not padded
- * (they are set by --p7ibv-delta), and --hmmvit and --hmmnoband use no
- * bands (brief 26_0821-193). Before, this was checked before the CM was
- * read, so --p7padplus was refused on a 0-basepair CM switched to
- * HMM-only alignment, and on a CM that kmerchain bands were chosen for
- * by default, and was accepted, and ignored, with --hmm --p7ibv.
+ * --p7kmerchain bands. --p7ibv bands are not padded (they are set by
+ * --p7ibv-delta), and --hmmvit and --hmmnoband use no bands (brief
+ * 26_0821-193). Before, this was checked before the CM was read, so
+ * --p7padplus was refused on a 0-basepair CM switched to HMM-only
+ * alignment, and on a CM that kmerchain bands were chosen for by
+ * default, and was accepted, and ignored, with --hmm --p7ibv. Until
+ * brief 26_0821-200, --hmm --p7padplus also padded the Viterbi-trace
+ * bands that were --hmm's default at CLEN <= 4000; --hmm uses --p7ibv
+ * bands there now, so it is refused. A typed --p7padplus is refused
+ * even if its value is the default.
  */
 static const char *
 p7padplus_errmsg(const ESL_GETOPTS *go)
@@ -1025,7 +1059,10 @@ p7padplus_errmsg(const ESL_GETOPTS *go)
   static char msg[256];
   const char *opt = NULL;
 
-  if (! esl_opt_IsUsed(go, "--p7padplus") || esl_opt_GetBoolean(go, "--p7band")) return NULL;
+  /* the setter, not esl_opt_IsUsed(): a typed value equal to the
+   * default (10) counts as not given by IsUsed(), and would be accepted
+   * and ignored (brief 26_0821-225) */
+  if (esl_opt_GetSetter(go, "--p7padplus") == eslARG_SETBY_DEFAULT || esl_opt_GetBoolean(go, "--p7band")) return NULL;
   if (! esl_opt_GetBoolean(go, "--hmm")) return "--p7padplus requires --p7band or --hmm";
   if      (esl_opt_GetBoolean(go, "--hmmvit"))    opt = hmm_mapped_cyk       ? "--cyk"       : "--hmmvit";
   else if (esl_opt_GetBoolean(go, "--hmmnoband")) opt = hmm_mapped_nonbanded ? "--nonbanded" : "--hmmnoband";
@@ -1034,8 +1071,67 @@ p7padplus_errmsg(const ESL_GETOPTS *go)
     return msg;
   }
   if (esl_opt_GetBoolean(go, "--p7ibv"))
-    return "--p7padplus has no effect on --p7ibv bands, which are not padded (HMM-only alignment's default for a 0-basepair CM of up to 4000 columns); remove --p7padplus, or use --hmm --p7kmerchain.";
+    return "--p7padplus has no effect on --p7ibv bands, which are not padded (HMM-only alignment's default for a model of up to 4000 columns); remove --p7padplus, or use --hmm --p7kmerchain.";
   return NULL;
+}
+
+/* p7ibv_opt_errmsg()
+ * Incept: EPN, Fri Dec 11 2026 (w/Claude)
+ *
+ * The error message if an --p7ibv tuning option (--p7ibv-delta,
+ * --p7ibv-mode, --p7ibv-width, --p7ibv-mem, --p7ibv-base-slab) was given
+ * but the bands are not --p7ibv bands, else NULL. --p7ibv-base-slab
+ * tunes the divide-and-conquer deriver, which --hmm always uses and CM
+ * alignment uses only with --p7ibv-mem, so with --p7ibv it is refused in
+ * CM alignment without --p7ibv-mem. Call after maybe_hmm_autoswitch(),
+ * maybe_kmerchain_default() and maybe_cp9env_default(), which may set
+ * --hmm, --p7ibv or --p7kmerchain. The options used to require a typed
+ * --p7ibv (option table reqs); since --hmm, typed or auto-switched, uses
+ * --p7ibv bands by default for a model of up to 4000 consensus columns
+ * (hmm_ibv_default()), they are accepted there too, and refused where
+ * another band is in use: CM alignment without --p7ibv, k-mer chain bands
+ * (above 4000 columns by default, or --p7kmerchain), and --hmmvit and
+ * --hmmnoband, which use no bands (brief 26_0821-225). As for
+ * --p7padplus, a typed value equal to the default counts as given.
+ */
+static const char *
+p7ibv_opt_errmsg(const ESL_GETOPTS *go, const CM_t *cm)
+{
+  static char  msg[512];
+  char        *ibvopts[] = { "--p7ibv-delta", "--p7ibv-mode", "--p7ibv-width", "--p7ibv-mem", "--p7ibv-base-slab" };
+  const char  *opt  = NULL;
+  const char  *mopt = NULL;
+  int          i;
+
+  if (esl_opt_GetBoolean(go, "--p7ibv")) {
+    if (esl_opt_GetSetter(go, "--p7ibv-base-slab") != eslARG_SETBY_DEFAULT &&
+        ! esl_opt_GetBoolean(go, "--hmm") && ! esl_opt_GetBoolean(go, "--p7ibv-mem"))
+      return "--p7ibv-base-slab applies only to the divide-and-conquer --p7ibv deriver, which CM alignment uses only with --p7ibv-mem; add --p7ibv-mem, or remove --p7ibv-base-slab.";
+    return NULL;
+  }
+  for (i = 0; i < 5 && opt == NULL; i++)
+    if (esl_opt_GetSetter(go, ibvopts[i]) != eslARG_SETBY_DEFAULT) opt = ibvopts[i];
+  if (opt == NULL) return NULL;
+
+  if (esl_opt_GetBoolean(go, "--hmm")) {
+    if      (esl_opt_GetBoolean(go, "--hmmvit"))    mopt = hmm_mapped_cyk       ? "--cyk"       : "--hmmvit";
+    else if (esl_opt_GetBoolean(go, "--hmmnoband")) mopt = hmm_mapped_nonbanded ? "--nonbanded" : "--hmmnoband";
+    if (mopt != NULL) {
+      snprintf(msg, sizeof(msg), "%s has no effect on HMM-only alignment with %s, which uses no bands; remove %s.", opt, mopt, opt);
+      return msg;
+    }
+  }
+  if (esl_opt_GetBoolean(go, "--p7kmerchain")) {
+    if (kmerchain_autoselected)
+      snprintf(msg, sizeof(msg), "%s applies only to --p7ibv bands, but %s has %d consensus columns, and above %d cmalign uses --p7kmerchain bands by default; add --p7ibv (with --hmm or --p7band) to use --p7ibv bands, or remove %s.",
+               opt, cm->name, cm->clen, CM_KMERCHAIN_DEFAULT_MINM, opt);
+    else
+      snprintf(msg, sizeof(msg), "%s has no effect on --p7kmerchain bands; remove %s, or use --p7ibv instead of --p7kmerchain.", opt, opt);
+    return msg;
+  }
+  snprintf(msg, sizeof(msg), "%s applies only to --p7ibv bands (--p7band --p7ibv, or --hmm on a model of up to %d consensus columns); remove %s.",
+           opt, CM_KMERCHAIN_DEFAULT_MINM, opt);
+  return msg;
 }
 
 /* oneblock_errmsg()
@@ -1163,6 +1259,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   maybe_kmerchain_default(go, cm);
   maybe_cp9env_default(go, cm);
   if(p7padplus_errmsg(go) != NULL) cm_Fail("%s", p7padplus_errmsg(go));
+  if(p7ibv_opt_errmsg(go, cm) != NULL) cm_Fail("%s", p7ibv_opt_errmsg(go, cm));
 
   if(cfg->ofp != stdout) output_header(stdout, go, cfg->cmfile, cfg->sqfile, cm, ncpus);
 
@@ -1649,7 +1746,7 @@ hmm_aligner_Create(const ESL_GETOPTS *go, CM_t *cm)
    * of a full p7_GViterbi + trace, skipping the O(M*L) P7_GMX allocation.
    * CLI validation guarantees --p7ibv only reaches here in banded-OA mode. */
   ha->do_p7ibv      = (cm->p7_use_ibv && ! ha->do_hmmvit && ! ha->do_hmmnoband) ? TRUE : FALSE;
-  ha->do_padplus    = esl_opt_IsUsed(go, "--p7padplus") ? TRUE : FALSE;
+  ha->do_padplus    = (esl_opt_GetSetter(go, "--p7padplus") != eslARG_SETBY_DEFAULT) ? TRUE : FALSE; /* the setter, as in p7padplus_errmsg(): a typed 10 counts (brief 26_0821-225) */
   /* brief 26_0430-182: mirror p7_ibv.c:1793's expression exactly -- the same test
    * used to calibrate p7bpad/node-pad at align-time. Drives both the Tgm
    * profile config and the IBV deriver's do_trunc arg. */
@@ -1757,8 +1854,11 @@ hmm_viterbi_trace(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *ret_sc
  *   --hmmvit:    Viterbi trace (fastest, least accurate)
  *   --hmmnoband: unbanded optimal accuracy alignment
  *   default:     banded optimal accuracy alignment, in bands from the
- *                IBV deriver (--p7ibv), kmerchain (--p7kmerchain, with
- *                its IBV no-anchor fallback) or a Viterbi trace
+ *                IBV deriver (--p7ibv) or kmerchain (--p7kmerchain, with
+ *                its IBV no-anchor fallback and, last, a Viterbi-trace
+ *                band). One of the two is always set: hmm_ibv_default()
+ *                and maybe_kmerchain_default() choose one if the user
+ *                did not (brief 26_0821-200).
  *
  * Returns eslOK, or an error status with the message in <errbuf>
  * (HMM_ERRBUFSIZE): eslERANGE if a matrix would exceed --mxsize.
@@ -1780,7 +1880,7 @@ hmm_align_one(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *st, char *
   P7_GBANDS  *bnd       = NULL;
   P7_GMXB    *bxb       = NULL;
   P7_TRACE   *vtr       = NULL;
-  const char *band_src  = "default p7 Viterbi-trace"; /* brief 26_0821-096: deriver of the band, for the no-parse fallback */
+  const char *band_src  = NULL;                       /* brief 26_0821-096: deriver of the band, for the no-parse fallback */
   int         band_is_ibv     = FALSE;                /* brief 26_0821-096: band already from IBV => no further fallback */
   int         noparse_retried = FALSE;                /* brief 26_0821-096 */
   double      t0        = hmm_now();
@@ -1808,12 +1908,13 @@ hmm_align_one(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *st, char *
 
   /* preflight: check HMM matrix size vs --mxsize before GrowTo.
    * brief 26_0430-266 + 26_0430-268 (fix): the full O(M*L) P7_GMX is allocated by
-   * --hmmvit, --hmmnoband, AND bare banded OA (the plain Viterbi-trace band, no
-   * deriver) -- the latter runs a full p7_GViterbi below. Only --p7ibv/--p7kmerchain
-   * skip the full matrix (their derivers avoid it); they are covered by the post-band
-   * preflight instead, and kmerchain's Viterbi safety net by its own check below. */
+   * --hmmvit and --hmmnoband. Banded OA's derivers, --p7ibv and --p7kmerchain,
+   * skip the full matrix; they are covered by the post-band preflight instead,
+   * and kmerchain's Viterbi safety net by its own check below. (Banded OA with
+   * plain Viterbi-trace bands, which needed a full matrix, was --hmm's default at
+   * CLEN <= 4000 until brief 26_0821-200.) */
   method = ha->do_hmmvit ? CM_ALNMETHOD_HMM_VIT : (ha->do_hmmnoband ? CM_ALNMETHOD_HMM_OA_NB : CM_ALNMETHOD_HMM_OA);
-  if (ha->do_hmmvit || ha->do_hmmnoband || (! ha->do_p7ibv && ! cm->p7_use_kmerchain)) {
+  if (ha->do_hmmvit || ha->do_hmmnoband) {
     mb = ha->do_hmmnoband ? hmm_unbanded_oa_mb(hmm->M, L) : cm_p7_ViterbiMxMb(hmm->M, L); /* brief 26_0821-163: double OA */
     if ((status = hmm_mxsize_check(mb, ha->mxsize, errbuf)) != eslOK) goto ERROR;
     if (! ha->do_hmmnoband) vit_mb = mb;
@@ -1847,30 +1948,32 @@ hmm_align_one(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *st, char *
                                         &i2k, &kmin, &kmax, &ncells)) != eslOK)
         { status = hmm_fail(errbuf, status, "p7_Seq2BandsIBV_dnc() failed for sequence %s: %s", sq->name, derrbuf); goto ERROR; }
     }
+    else if (! cm->p7_use_kmerchain) {
+      /* hmm_ibv_default() and maybe_kmerchain_default() always set one of
+       * --p7ibv or --p7kmerchain (brief 26_0821-200) */
+      status = hmm_fail(errbuf, eslEINCONCEIVABLE, "HMM banded alignment of sequence %s: no band method (--p7ibv or --p7kmerchain) set", sq->name);
+      goto ERROR;
+    }
     else {
-      /* brief 26_0628-032: k-mer chain deriver, opt-in via --p7kmerchain
+      /* brief 26_0628-032: k-mer chain deriver, --p7kmerchain
        * (mirrors cm_alndata.c's --p7band dispatch).
        * brief 26_0628-038: do_trunc threaded through, mirroring cm_alndata.c's
        * CM-mode dispatch (cm->align_opts & CM_ALIGN_TRUNC). */
-      int did_kmer = FALSE;
-      if (cm->p7_use_kmerchain) {
-        int k;
-        if (cm->flags & CMH_P7NODEPAD) {
-          ESL_ALLOC(nodepad, sizeof(int) * (hmm->M + 1));
-          for (k = 0; k <= hmm->M; k++) nodepad[k] = cm->p7_cm_nodepad[k] + cm->p7bpad;
-        }
-        did_kmer = TRUE;
-        band_src = "--p7kmerchain";
-        if ((status = p7_Seq2BandsKmerChain(cm, derrbuf, sq->dsq, L, nodepad,
-                                            ha->do_trunc, /* brief 26_0628-038: track CM_ALIGN_TRUNC like cm_alndata.c:558 */
-                                            &i2k, &kmin, &kmax, &ncells,
-                                            NULL, NULL,
-                                            NULL, NULL)) != eslOK) /* 2026-07-11 (brief 26_0430-190 follow-up): bd split not wired for this --hmm path, out of scope */
-          { status = hmm_fail(errbuf, status, "p7_Seq2BandsKmerChain() failed for sequence %s: %s", sq->name, derrbuf); goto ERROR; }
-        free(nodepad); nodepad = NULL;
+      int k;
+      if (cm->flags & CMH_P7NODEPAD) {
+        ESL_ALLOC(nodepad, sizeof(int) * (hmm->M + 1));
+        for (k = 0; k <= hmm->M; k++) nodepad[k] = cm->p7_cm_nodepad[k] + cm->p7bpad;
       }
+      band_src = "--p7kmerchain";
+      if ((status = p7_Seq2BandsKmerChain(cm, derrbuf, sq->dsq, L, nodepad,
+                                          ha->do_trunc, /* brief 26_0628-038: track CM_ALIGN_TRUNC like cm_alndata.c:558 */
+                                          &i2k, &kmin, &kmax, &ncells,
+                                          NULL, NULL,
+                                          NULL, NULL)) != eslOK) /* 2026-07-11 (brief 26_0430-190 follow-up): bd split not wired for this --hmm path, out of scope */
+        { status = hmm_fail(errbuf, status, "p7_Seq2BandsKmerChain() failed for sequence %s: %s", sq->name, derrbuf); goto ERROR; }
+      free(nodepad); nodepad = NULL;
 
-      if (did_kmer && ncells == 0 && ! cm->p7_kmerchain_fallback_vit) {
+      if (ncells == 0 && ! cm->p7_kmerchain_fallback_vit) {
         /* brief 26_0628-047: M-gate/N-gate fired, or no anchor found -- default
          * fallback target is --p7ibv's D&C deriver instead of a
          * Vit-trace band (mir-2807: the old Vit-trace fallback itself
@@ -1881,26 +1984,27 @@ hmm_align_one(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *st, char *
          * CLI default (20000) -- 20000 is provably worse than <=10000 on
          * mir-2807 and slightly worse on SNORA16 (a different, higher-
          * scoring-but-wrong HMM registration only becomes reachable at wide
-         * deltas). --p7ibv-delta can never be set here anyway (mutually
-         * exclusive with --p7kmerchain), so this only
-         * changes this fallback's own behavior. */
+         * deltas). --p7ibv-delta never reaches cm->p7_ibv_delta here:
+         * initialize_cm() reads it only with --p7ibv, which is mutually
+         * exclusive with --p7kmerchain. So this only changes this
+         * fallback's own behavior. */
         band_src = "--p7kmerchain's --p7ibv-mem no-anchor fallback"; band_is_ibv = TRUE;
         if ((status = kmer_gate_p7ibv_fallback(cm, derrbuf, sq->dsq, L, ha->do_trunc,
                                                cm->p7_ibv_delta, ha->ibv_base_slab,
                                                &i2k, &kmin, &kmax, &ncells)) != eslOK)
           { status = hmm_fail(errbuf, status, "kmer_gate_p7ibv_fallback() failed for sequence %s: %s", sq->name, derrbuf); goto ERROR; }
       }
-      if (! did_kmer || ncells == 0) {
-        /* The plain Viterbi-trace band (no kmer flag set); the kmerchain
-         * ncells==0 fallback when --p7kmerchain-fbvit reverts to
-         * the old behavior; and the safety net when the --p7ibv fallback
-         * above itself also found nothing usable (mirrors cm_alndata.c's
-         * kmerchain->vitband fallback shape). The safety net needs a full
-         * Viterbi matrix, so check it against --mxsize first, as the
-         * preflight above does for the plain path (brief 26_0821-192). */
-        int tpos, k;
-        band_src = "default p7 Viterbi-trace"; band_is_ibv = FALSE;
-        if (did_kmer && (status = hmm_mxsize_check(cm_p7_ViterbiMxMb(hmm->M, L), ha->mxsize, errbuf)) != eslOK) goto ERROR;
+      if (ncells == 0) {
+        /* A Viterbi-trace band: the kmerchain ncells==0 fallback when
+         * --p7kmerchain-fbvit reverts to the old behavior, and the safety
+         * net when the --p7ibv fallback above itself also found nothing
+         * usable (mirrors cm_alndata.c's kmerchain->vitband fallback
+         * shape). Until brief 26_0821-200 this was also --hmm's default
+         * band at CLEN <= 4000. It needs a full Viterbi matrix, so check
+         * it against --mxsize first (brief 26_0821-192). */
+        int tpos;
+        band_src = "p7 Viterbi-trace fallback"; band_is_ibv = FALSE;
+        if ((status = hmm_mxsize_check(cm_p7_ViterbiMxMb(hmm->M, L), ha->mxsize, errbuf)) != eslOK) goto ERROR;
         vit_mb = cm_p7_ViterbiMxMb(hmm->M, L);
         free(i2k);  i2k  = NULL;
         free(kmin); kmin = NULL;
@@ -3277,6 +3381,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   maybe_kmerchain_default(go, cm);
   maybe_cp9env_default(go, cm);
   if(p7padplus_errmsg(go) != NULL) mpi_failure("%s", p7padplus_errmsg(go));
+  if(p7ibv_opt_errmsg(go, cm) != NULL) mpi_failure("%s", p7ibv_opt_errmsg(go, cm));
 
   nworkers  = cfg->nproc - 1;
   if(cfg->ofp != stdout) output_header(stdout, go, cfg->cmfile, cfg->sqfile, cm, nworkers+1);
@@ -3879,7 +3984,9 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *sqfile, CM_t
    * the deriver dispatch in hmm_alignment() and cm_alndata.c. The --hmm
    * path always runs IBV's divide-and-conquer deriver; --p7band only with
    * --p7ibv-mem. Per-sequence fallbacks (e.g. a k-mer chain finding no
-   * anchor) are not reported here. (brief 26_0821-135) */
+   * anchor) are not reported here. (brief 26_0821-135) The last case,
+   * Viterbi-trace bands, is --p7band's default only: HMM-only alignment
+   * always has one of the cases before it (brief 26_0821-200). */
   if (esl_opt_GetBoolean(go, "--hmm") || esl_opt_GetBoolean(go, "--p7band")) {
     int  in_hmm = esl_opt_GetBoolean(go, "--hmm");
     char bdesc[256];
