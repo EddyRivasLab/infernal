@@ -16,8 +16,8 @@
 #    cmconvert, get the same EFP7GF and EHP7GF lines as cmbuild
 #    wrote.
 #
-# Usage:    ./itest29-h3pri-c1.pl <builddir> <srcdir> <tmpfile prefix>
-# Example:  ./itest29-h3pri-c1.pl ..         ..       tmpfoo
+# Usage:    ./itest31-h3pri-c1.pl <builddir> <srcdir> <tmpfile prefix>
+# Example:  ./itest31-h3pri-c1.pl ..         ..       tmpfoo
 #
 # EPN, Wed Dec  9 2026 (w/Claude)
 # brief 26_0824-110
