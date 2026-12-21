@@ -91,6 +91,7 @@
 1 exercise  itest/fastcal-dispatch !testsuite/itest28-fastcal-dispatch.pl!  @@ !! %OUTFILES%
 1 exercise  itest/h3pri-c1       !testsuite/itest31-h3pri-c1.pl!          @@ !! %OUTFILES%
 1 exercise  itest/evalue-source-modes !testsuite/itest29-evalue-source-modes.pl! @@ !! %OUTFILES%
+1 exercise  itest/mxsize-hint         !testsuite/itest30-mxsize-hint.pl! @@ !! %OUTFILES%
 1 exercise  itest/brute             @src/itest_brute@
 
 ################################################################
@@ -495,6 +496,36 @@
 1  fail      align:t/hmm/tfile    @src/cmalign@  --hmm --tfile %TMP.FILE% %TRNA.CM% !testsuite/emitted-tRNA.fa!
 1  fail      align:t/hmm/hbanded  @src/cmalign@  --hmm --hbanded  %TRNA.CM% !testsuite/emitted-tRNA.fa!
 1  exercise  align:pkhav/hmm/map  @src/cmalign@  --hmm --mapstr --mapali !testsuite/PK-HAV.sto! %PKHAV.CM% !testsuite/emitted-3pkhavs.fa!
+
+# --hmm uses --p7ibv bands at CLEN <= 4000, which --p7padplus does not
+# pad; it pads --p7kmerchain and --p7band bands (brief 26_0821-200).
+# A typed value equal to the default (10) is refused too (brief
+# 26_0821-225).
+1  fail      align:t/hmm/padplus      @src/cmalign@  --hmm --p7padplus 20 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/padplus10    @src/cmalign@  --hmm --p7padplus 10 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:z/padplus10        @src/cmalign@  --p7padplus 10 %ZBP.A.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/hmm/km/padplus   @src/cmalign@  --hmm --p7kmerchain --p7padplus 20 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/p7band/padplus   @src/cmalign@  --p7band --p7padplus 20 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+
+# The --p7ibv tuning options need --p7ibv bands: typed --p7ibv, or
+# --hmm (typed or the 0-basepair switch) at CLEN <= 4000, where
+# --p7ibv is the default; elsewhere they are errors (brief 26_0821-225).
+1  exercise  align:t/hmm/ibvdelta     @src/cmalign@  --hmm --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/hmm/ibvmode      @src/cmalign@  --hmm --p7ibv-mode hybrid --p7ibv-width 10 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/hmm/ibvmem       @src/cmalign@  --hmm --p7ibv-mem %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/hmm/ibvslab      @src/cmalign@  --hmm --p7ibv-base-slab 4 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/p7ibv/mem/slab   @src/cmalign@  --p7band --p7ibv --p7ibv-mem --p7ibv-base-slab 4 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/p7ibv/slab       @src/cmalign@  --p7band --p7ibv --p7ibv-base-slab 4 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/km/ibvslab   @src/cmalign@  --hmm --p7kmerchain --p7ibv-base-slab 4 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:z/ibvdelta         @src/cmalign@  --p7ibv-delta 30000 %ZBP.A.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/p7ibv/ibvdelta   @src/cmalign@  --p7band --p7ibv --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/ibvdelta         @src/cmalign@  --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/p7band/ibvdelta  @src/cmalign@  --p7band --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/p7band/ibvmem    @src/cmalign@  --p7band --p7ibv-mem %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/km/ibvdelta  @src/cmalign@  --hmm --p7kmerchain --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/vit/ibvdelta @src/cmalign@  --hmm --hmmvit --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:z/nohmm/ibvdelta   @src/cmalign@  --nohmm --p7ibv-delta 30000 %ZBP.A.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/ibvdelta20k  @src/cmalign@  --hmm --hmmnoband --p7ibv-delta 20000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
 
 # Algorithm options:
 #

@@ -490,7 +490,7 @@ cm_AlignSizeNeeded(CM_t *cm, char *errbuf, int L, float size_limit, int do_sampl
 
   if(totmb > size_limit) {
     int recommended_mxsize = (int)(ceil(totmb / 1024.0) * 1024.0);
-    ESL_FAIL(eslERANGE, errbuf, "non-banded alignment mxes need %.2f Mb > %.2f Mb limit. Use --mxsize %d, --maxtau or --tau.", totmb, (float) size_limit, recommended_mxsize);
+    ESL_FAIL(eslERANGE, errbuf, "non-banded alignment mxes need %.2f Mb > %.2f Mb limit. Use --mxsize %d.", totmb, (float) size_limit, recommended_mxsize);
   }
 
   return eslOK;

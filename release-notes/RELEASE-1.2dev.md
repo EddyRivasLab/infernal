@@ -209,12 +209,14 @@
    new `--nohmm` option keeps such models on the CM. The new `--hmm`
    option selects HMM alignment for any model, and `--hmmvit` and
    `--hmmnoband` select its Viterbi alignment or its unbanded optimal
-   accuracy alignment. HMM alignment scores are HMM bit scores, and
-   are not comparable to CM bit scores. HMM alignment has no local
-   ends: sequence that does not match the model goes to insert states
-   or to the unaligned ends, never to a `~` local-end column; the
-   closest CM alignment is `-g` (`--nohmm -g` for a model with no
-   basepairs).
+   accuracy alignment. By default HMM alignment uses
+   Forward/Backward-derived (`--p7ibv`) bands for models of 4,000
+   positions or fewer, and k-mer chain bands for longer ones. HMM
+   alignment scores are HMM bit scores, and are not comparable to CM
+   bit scores. HMM alignment has no local ends: sequence that does
+   not match the model goes to insert states or to the unaligned
+   ends, never to a `~` local-end column; the closest CM alignment is
+   `-g` (`--nohmm -g` for a model with no basepairs).
 
  * **`cmalign` stops with an error when a sequence has no valid
    truncated alignment within the HMM bands.** Earlier versions
