@@ -43,6 +43,7 @@ src/test_phase2_features
 src/test_phase3_features
 src/test_phase4_predict
 src/*_utest
+src/*_benchmark
 src/itest_brute
 src/itest_hmmread
 src/cm_fast_calibrate_regression
