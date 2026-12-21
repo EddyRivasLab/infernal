@@ -6269,7 +6269,7 @@ int pli_dispatch_cm_search(CM_PIPELINE *pli, CM_t *cm, ESL_DSQ *dsq, int64_t sta
   }
   *ret_sc      = IMPOSSIBLE;
   if(opt_envi    != NULL) *opt_envi = start;
-  if(opt_envj    != NULL) *opt_envi = stop;
+  if(opt_envj    != NULL) *opt_envj = stop;
   return eslERANGE;
 }
 
