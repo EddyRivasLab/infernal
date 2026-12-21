@@ -13957,6 +13957,17 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 	do_L_z = cp9b->Lvalid[z] && fill_L ? TRUE : FALSE;
 	do_R_z = cp9b->Rvalid[z] && fill_R ? TRUE : FALSE;
 
+	/* Inequalities (5)-(8) below reduce to conditions that do not depend
+	 * on k, because y (the parent B) starts at the same i as v, and z
+	 * (BEGR_S) starts at j+1: imin[y] <= i <= imax[y] with i = j-d+1,
+	 * imin[z] <= j+1 <= imax[z], k >= hd_dn[y]-d and k >= hd_dn[z]. So the
+	 * valid k for each (j,d) are the contiguous range knd..kxd computed
+	 * below. Same k, in the same order, as before (brief 26_0821-236).
+	 */
+	int imin_y = cp9b->imin[y], imax_y = cp9b->imax[y], dn_y = cp9b->hd_dn[y];
+	int imin_z = cp9b->imin[z], imax_z = cp9b->imax[z], dn_z = cp9b->hd_dn[z];
+	int knd, kxd;
+	ESL_DASSERT1((dn_y >= 0 && dn_z >= 0)); /* neither y nor z is an E state */
 	for (j = jmax[v]; j >= jmin[v]; j--) {
 	  ESL_DASSERT1((j >= 0 && j <= L));
 	  jp_v = j - jmin[v];
@@ -13990,11 +14001,12 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 	    /* kmin and kmax satisfy inequalities (1-4) */
 	    /* RHS of inequalities 5-8 are dependent on k, so we check
 	     * for these within the next for loop. */
-	    for(k = kmin; k <= kmax; k++) {
-	      if(k < (hd_min(cp9b, y, jp_y+k) - d) || k > (hd_max(cp9b, y, jp_y+k) - d)) continue; 
-	      /* above line continues if inequality 5 or 6 is violated */
-	      if(k < (hd_min(cp9b, z, jp_z+k))     || k > (hd_max(cp9b, z, jp_z+k)))     continue; 
-	      /* above line continues if inequality 7 or 8 is violated */
+	    kxd = (j - d + 1 >= imin_y && j - d + 1 <= imax_y && j + 1 >= imin_z && j + 1 <= imax_z) ? kmax : kmin - 1;
+	    knd = ESL_MAX(kmin, ESL_MAX(dn_y - d, dn_z));
+	    for(k = knd; k <= kxd; k++) {
+	      ESL_DASSERT1((! (k < (hd_min(cp9b, y, jp_y+k) - d) || k > (hd_max(cp9b, y, jp_y+k) - d))));
+	      ESL_DASSERT1((! (k < (hd_min(cp9b, z, jp_z+k))     || k > (hd_max(cp9b, z, jp_z+k)))));
+	      /* inequalities 5-8 hold for every k in knd..kxd, see above */
 		  
 	      /* if we get here for current k, all 8 inequalities have been satisified 
 	       * so we know the cells corresponding to the platonic 
@@ -14004,8 +14016,8 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 	       * beta[y][jp_y+k][d-hdmin[y][jp_y+k]+k],
 	       * and alpha[z][jp_z][k-hdmin[z][jp_z+k]];
 	       */
-	      kp_z = k-hd_min(cp9b, z, jp_z+k);
-	      dp_y = d-hd_min(cp9b, y, jp_y+k);
+	      kp_z = k-ESL_MAX(j+k-imax_z+1, dn_z); /* == k-hd_min(cp9b, z, jp_z+k) */
+	      dp_y = d-ESL_MAX(j+k-imax_y+1, dn_y); /* == d-hd_min(cp9b, y, jp_y+k) */
 
 	      if(do_J_v && do_J_y && do_J_z) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Jbeta[y][jp_y+k][dp_y+k] + Jalpha[z][jp_z+k][kp_z]); /* A */
 	      if(do_J_v && do_L_y && do_L_z) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Lbeta[y][jp_y+k][dp_y+k] + Lalpha[z][jp_z+k][kp_z]); /* B */
