@@ -7243,6 +7243,9 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
   int      yvalid_ct;          /* for keeping track of which children are valid */
   int      jp_0;               /* L offset in ROOT_S's (v==0) j band */
   int      Lp_0;               /* L offset in ROOT_S's (v==0) d band */
+  int      vhdn, vhdx;         /* d band limits for state v at the current j (IL/IR blocks) */
+  int      yhdnA[MAXCONNECT];  /* [0..yvalid_ct-1] d band limits for valid child yvalidA[] at the current j (IL/IR blocks) */
+  int      yhdxA[MAXCONNECT];  /* (brief 26_0821-236: looked up once per j, not once per (d, y)) */
   int     *vhdnA = NULL;       /* [0..jmax[v]-jmin[v]] d band limits of v in the ML/MR block */
   int     *vhdxA = NULL;
 
@@ -7452,11 +7455,11 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	  
 	  /* determine which children y we can legally transit to for v, j */
 	  for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++) 
-	    if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset; /* is j-sdr valid for state y? */
+	    if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j-sdr valid for state y? */
 	  
-	  for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
+	  for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
 	    i    = j - d + 1;
-	    dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	    dp_v = d - vhdn;  /* d index for state v in alpha */
 	    
 	    /* We need to treat R differently from and J and L here, by
 	     * doing separate 'for (yoffset...' loops for J and R
@@ -7473,10 +7476,10 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 		if(do_J_y || do_L_y) { 
 		  jp_y_sdr = j - jmin[y] - sdr;
 		  
-		  if((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) { /* make sure d is valid for this v, j and y */
-		    dp_y_sd = d - sd - hd_min(cp9b, y, jp_y_sdr);
+		  if((d-sd) >= yhdnA[yvalid_idx] && (d-sd) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		    dp_y_sd = d - sd - yhdnA[yvalid_idx];
 		    ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v)     - hd_min(cp9b, v, jp_v))));
-		    ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (hd_max(cp9b, y, jp_y_sdr) - hd_min(cp9b, y, jp_y_sdr))));
+		    ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		    if((do_J_v && do_J_y) && 
 		       ((sc = Jalpha[y][jp_y_sdr][dp_y_sd] + tsc_v[yoffset]) > Jalpha[v][jp_v][dp_v])) {
 		      Jalpha[v][jp_v][dp_v]   = sc;
@@ -7518,10 +7521,10 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 		  jp_y_sdr = j - jmin[y] - sdr;
 		  
 		  /* we use 'd' and 'dp_y' here, not 'd-sd' and 'dp_y_sd' (which we used in the corresponding loop for J,L above) */
-		  if((d) >= hd_min(cp9b, y, jp_y_sdr) && (d) <= hd_max(cp9b, y, jp_y_sdr)) { /* make sure d is valid for this v, j and y */
-		    dp_y = d - hd_min(cp9b, y, jp_y_sdr);
+		  if((d) >= yhdnA[yvalid_idx] && (d) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		    dp_y = d - yhdnA[yvalid_idx];
 		    ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v)     - hd_min(cp9b, v, jp_v))));
-		    ESL_DASSERT1((dp_y    >= 0 && dp_y     <= (hd_max(cp9b, y, jp_y_sdr) - hd_min(cp9b, y, jp_y_sdr))));
+		    ESL_DASSERT1((dp_y    >= 0 && dp_y     <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		    
 		    if(do_J_y &&
 		       ((sc = Jalpha[y][jp_y_sdr][dp_y] + tsc_v[yoffset]) > Ralpha[v][jp_v][dp_v])) { 
@@ -7560,10 +7563,10 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	  
 	    /* determine which children y we can legally transit to for v, j */
 	    for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++) 
-	      if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset; /* is j-sdr is valid for state y? */
+	      if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j-sdr is valid for state y? */
 	  
-	    for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
-	      dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	    for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
+	      dp_v = d - vhdn;  /* d index for state v in alpha */
 	    
 	      /* We need to treat L differently from and J and R here, by
 	       * doing separate 'for (yoffset...' loops for J because we
@@ -7579,10 +7582,10 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 		if(do_J_y || do_R_y) { 
 		  jp_y_sdr = j - jmin[y] - sdr;
 		
-		  if((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) { /* make sure d is valid for this v, j and y */
-		    dp_y_sd = d - sd - hd_min(cp9b, y, jp_y_sdr);
+		  if((d-sd) >= yhdnA[yvalid_idx] && (d-sd) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		    dp_y_sd = d - sd - yhdnA[yvalid_idx];
 		    ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v)     - hd_min(cp9b, v, jp_v))));
-		    ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (hd_max(cp9b, y, jp_y_sdr) - hd_min(cp9b, y, jp_y_sdr))));
+		    ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 
 		    if((do_J_v && do_J_y) && 
 		       ((sc = Jalpha[y][jp_y_sdr][dp_y_sd] + tsc_v[yoffset]) > Jalpha[v][jp_v][dp_v])) {
@@ -7624,10 +7627,10 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	    /* determine which children y we can legally transit to for v, j */
 	    /* we use 'j' and not 'j_sdr' here for the L matrix, differently from J and R matrices above */
 	    for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++) 
-	      if(j >= jmin[y] && j <= jmax[y]) yvalidA[yvalid_ct++] = yoffset; /* is j is valid for state y? */
+	      if(j >= jmin[y] && j <= jmax[y]) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j is valid for state y? */
 	  
-	    for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
-	      dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	    for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
+	      dp_v = d - vhdn;  /* d index for state v in alpha */
 	    
 	      for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) { /* for each valid child y, for v, j */
 		/* Note if we're an IL state, we can't self transit in R mode, this was ensured above when we set up yvalidA[] (xref:ELN3,p5)*/
@@ -7641,10 +7644,10 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 		  jp_y = j - jmin[y];
 	      
 		  /* we use 'd' and 'dp_y' here, not 'd-sd' and 'dp_y_sd' (which we used in the corresponding loop for J,R above) */
-		  if((d) >= hd_min(cp9b, y, jp_y) && (d) <= hd_max(cp9b, y, jp_y)) { /* make sure d is valid for this v, j and y */
-		    dp_y = d - hd_min(cp9b, y, jp_y);
+		  if((d) >= yhdnA[yvalid_idx] && (d) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		    dp_y = d - yhdnA[yvalid_idx];
 		    ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v) - hd_min(cp9b, v, jp_v))));
-		    ESL_DASSERT1((dp_y    >= 0 && dp_y     <= (hd_max(cp9b, y, jp_y) - hd_min(cp9b, y, jp_y))));
+		    ESL_DASSERT1((dp_y    >= 0 && dp_y     <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 
 		    if(do_J_y &&
 		       (sc = Jalpha[y][jp_y][dp_y] + tsc_v[yoffset]) > Lalpha[v][jp_v][dp_v]) { 
