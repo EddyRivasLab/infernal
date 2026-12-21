@@ -4735,10 +4735,22 @@ cm_CYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_lim
       jn = (jmin[v] > jmin[z]) ? jmin[v] : jmin[z];
       jx = (jmax[v] < jmax[z]) ? jmax[v] : jmax[z];
       /* the main j loop */
+      /* For B states, inequalities (5) and (6) below reduce to two conditions
+       * that do not depend on k, because y (BEGL_S) starts at the same i as v:
+       * imin[y] <= i <= imax[y], with i = j-d+1, and k <= d - hd_dn[y], so the
+       * valid k for each (j,d) are the contiguous range kn..kxd computed below.
+       * Same k, in the same order, as before (brief 26_0821-236).
+       */
+      int imin_y = cp9b->imin[y];
+      int imax_y = cp9b->imax[y];
+      int dn_y   = cp9b->hd_dn[y];  /* >= 0, y is not an E state */
+      int hdn_z, kxd;
+      ESL_DASSERT1((dn_y >= 0));
       for (j = jn; j <= jx; j++) { 
 	jp_v = j - jmin[v];
 	jp_y = j - jmin[y];
 	jp_z = j - jmin[z];
+	hdn_z = hd_min(cp9b, z, jp_z);
 	kn = ((j-jmax[y]) > (hd_min(cp9b, z, jp_z))) ? (j-jmax[y]) : hd_min(cp9b, z, jp_z);
         kn = ESL_MAX(kn, 0); /* kn must be non-negative, added with fix to bug i36 */
         /* kn satisfies inequalities (1) and (3) (listed below)*/	
@@ -4766,8 +4778,10 @@ cm_CYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_lim
 	   * RHS of inequalities 5 and 6 are dependent on k, so we check
 	   * for these within the next for loop.
 	   */
-	  for(k = kn; k <= kx; k++) { 
-	    if((k >= d - hd_max(cp9b, y, jp_y-k)) && k <= d - hd_min(cp9b, y, jp_y-k)) {
+	  kxd = (j - d + 1 >= imin_y && j - d + 1 <= imax_y) ? ESL_MIN(kx, d - dn_y) : kn - 1;
+	  for(k = kn; k <= kxd; k++) { 
+	    ESL_DASSERT1(((k >= d - hd_max(cp9b, y, jp_y-k)) && k <= d - hd_min(cp9b, y, jp_y-k)));
+	    {
 	      /* for current k, all 6 inequalities have been satisified 
 	       * so we know the cells corresponding to the platonic 
 	       * matrix cells alpha[v][j][d], alpha[y][j-k][d-k], and
@@ -4776,8 +4790,8 @@ cm_CYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_lim
 	       * alpha[y][jp_y-k][d-hdmin[jp_y-k]-k],
 	       * and alpha[z][jp_z][k-hdmin[jp_z]];
 	       */
-	      kp_z = k-hd_min(cp9b, z, jp_z);
-	      dp_y = d-hd_min(cp9b, y, jp_y-k);
+	      kp_z = k-hdn_z;
+	      dp_y = d-ESL_MAX(j-k-imax_y+1, dn_y); /* == d-hd_min(cp9b, y, jp_y-k) */
 
 	      if ((sc = alpha[y][jp_y-k][dp_y - k] + alpha[z][jp_z][kp_z]) 
 		  > alpha[v][jp_v][dp_v]) { 
@@ -5358,11 +5372,23 @@ cm_InsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
       jn = (jmin[v] > jmin[z]) ? jmin[v] : jmin[z];
       jx = (jmax[v] < jmax[z]) ? jmax[v] : jmax[z];
       /* the main j loop */
+      /* For B states, inequalities (5) and (6) below reduce to two conditions
+       * that do not depend on k, because y (BEGL_S) starts at the same i as v:
+       * imin[y] <= i <= imax[y], with i = j-d+1, and k <= d - hd_dn[y], so the
+       * valid k for each (j,d) are the contiguous range kn..kxd computed below.
+       * Same k, in the same order, as before (brief 26_0821-236).
+       */
+      int imin_y = cp9b->imin[y];
+      int imax_y = cp9b->imax[y];
+      int dn_y   = cp9b->hd_dn[y];  /* >= 0, y is not an E state */
+      int hdn_z, kxd;
+      ESL_DASSERT1((dn_y >= 0));
       for (j = jn; j <= jx; j++) { 
 	ESL_DASSERT1((j >= 0 && j <= L));
 	jp_v = j - jmin[v];
 	jp_y = j - jmin[y];
 	jp_z = j - jmin[z];
+	hdn_z = hd_min(cp9b, z, jp_z);
 	kn = ((j-jmax[y]) > (hd_min(cp9b, z, jp_z))) ? (j-jmax[y]) : hd_min(cp9b, z, jp_z);
         kn = ESL_MAX(kn, 0); /* kn must be non-negative, added with fix to bug i36 */
 	/* kn satisfies inequalities (1) and (3) (listed below)*/	
@@ -5390,8 +5416,10 @@ cm_InsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
 	   * RHS of inequalities 5 and 6 are dependent on k, so we check
 	   * for these within the next for loop.
 	   */
-	  for(k = kn; k <= kx; k++) { 
-	    if((k >= d - hd_max(cp9b, y, jp_y-k)) && k <= d - hd_min(cp9b, y, jp_y-k)) {
+	  kxd = (j - d + 1 >= imin_y && j - d + 1 <= imax_y) ? ESL_MIN(kx, d - dn_y) : kn - 1;
+	  for(k = kn; k <= kxd; k++) { 
+	    ESL_DASSERT1(((k >= d - hd_max(cp9b, y, jp_y-k)) && k <= d - hd_min(cp9b, y, jp_y-k)));
+	    {
 	      /* for current k, all 6 inequalities have been satisified 
 	       * so we know the cells corresponding to the platonic 
 	       * matrix cells alpha[v][j][d], alpha[y][j-k][d-k], and
@@ -5400,8 +5428,8 @@ cm_InsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
 	       * alpha[y][jp_y-k][d-hdmin[jp_y-k]-k],
 	       * and alpha[z][jp_z][k-hdmin[jp_z]];
 	       */
-	      kp_z = k-hd_min(cp9b, z, jp_z);
-	      dp_y = d-hd_min(cp9b, y, jp_y-k);
+	      kp_z = k-hdn_z;
+	      dp_y = d-ESL_MAX(j-k-imax_y+1, dn_y); /* == d-hd_min(cp9b, y, jp_y-k) */
 
 	      alpha[v][jp_v][dp_v] = FLogsum(alpha[v][jp_v][dp_v], alpha[y][jp_y-k][dp_y - k] + alpha[z][jp_z][kp_z]); 
 	    }
@@ -6115,10 +6143,22 @@ cm_OptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
       jn = (jmin[v] > jmin[z]) ? jmin[v] : jmin[z];
       jx = (jmax[v] < jmax[z]) ? jmax[v] : jmax[z];
       /* the main j loop */
+      /* For B states, inequalities (5) and (6) below reduce to two conditions
+       * that do not depend on k, because y (BEGL_S) starts at the same i as v:
+       * imin[y] <= i <= imax[y], with i = j-d+1, and k <= d - hd_dn[y], so the
+       * valid k for each (j,d) are the contiguous range kn..kxd computed below.
+       * Same k, in the same order, as before (brief 26_0821-236).
+       */
+      int imin_y = cp9b->imin[y];
+      int imax_y = cp9b->imax[y];
+      int dn_y   = cp9b->hd_dn[y];  /* >= 0, y is not an E state */
+      int hdn_z, kxd;
+      ESL_DASSERT1((dn_y >= 0));
       for (j = jn; j <= jx; j++) { 
 	jp_v = j - jmin[v];
 	jp_y = j - jmin[y];
 	jp_z = j - jmin[z];
+	hdn_z = hd_min(cp9b, z, jp_z);
 	kn = ((j-jmax[y]) > (hd_min(cp9b, z, jp_z))) ? (j-jmax[y]) : hd_min(cp9b, z, jp_z);
         kn = ESL_MAX(kn, 0); /* kn must be non-negative, added with fix to bug i36 */
 	/* kn satisfies inequalities (1) and (3) (listed below)*/	
@@ -6146,8 +6186,10 @@ cm_OptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
 	   * RHS of inequalities 5 and 6 are dependent on k, so we check
 	   * for these within the next for loop.
 	   */
-	  for(k = kn; k <= kx; k++) { 
-	    if((k >= d - hd_max(cp9b, y, jp_y-k)) && k <= d - hd_min(cp9b, y, jp_y-k)) {
+	  kxd = (j - d + 1 >= imin_y && j - d + 1 <= imax_y) ? ESL_MIN(kx, d - dn_y) : kn - 1;
+	  for(k = kn; k <= kxd; k++) { 
+	    ESL_DASSERT1(((k >= d - hd_max(cp9b, y, jp_y-k)) && k <= d - hd_min(cp9b, y, jp_y-k)));
+	    {
 	      /* for current k, all 6 inequalities have been satisified 
 	       * so we know the cells corresponding to the platonic 
 	       * matrix cells alpha[v][j][d], alpha[y][j-k][d-k], and
@@ -6156,8 +6198,8 @@ cm_OptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
 	       * alpha[y][jp_y-k][d-hdmin[jp_y-k]-k],
 	       * and alpha[z][jp_z][k-hdmin[jp_z]];
 	       */
-	      kp_z = k-hd_min(cp9b, z, jp_z);
-	      dp_y = d-hd_min(cp9b, y, jp_y-k);
+	      kp_z = k-hdn_z;
+	      dp_y = d-ESL_MAX(j-k-imax_y+1, dn_y); /* == d-hd_min(cp9b, y, jp_y-k) */
 	      jp_y_minus_k = jp_y-k;
 	      dp_y_minus_k = dp_y-k;
 
