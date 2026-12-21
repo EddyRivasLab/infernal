@@ -1560,7 +1560,74 @@ trckpt_tr_inside_deck(TR_CKPT_CTX *cx, int v,
   }
   if (StateIsDetached(cm, v)) return; /* leave IMPOSSIBLE */
 
-  if (cm->sttype[v] == IL_st || cm->sttype[v] == ML_st) {
+  if (cm->sttype[v] == ML_st || cm->sttype[v] == MR_st) {
+    /* ML and MR cannot self transit, so use the for y { for j { for d } }
+     * order (as the stock HB kernels do): each cell sees its children in
+     * the same order as in the for j { for d { for y } } order still used
+     * for IL/IR, and the emission and floor are applied after all children,
+     * so the result is identical (brief 26_0821-236). The J deck and the
+     * deck in which v emits (L for ML, R for MR) use j-sdr and d-sd in y;
+     * the deck in which v is silent uses j and d.
+     */
+    int    is_ml  = (cm->sttype[v] == ML_st) ? TRUE : FALSE;
+    int    do_E_v = is_ml ? do_L_v : do_R_v, do_S_v = is_ml ? do_R_v : do_L_v, do_E_y, do_S_y;
+    float **Eav   = is_ml ? Lav : Rav, **Sav = is_ml ? Rav : Lav;
+    float **Jay, **Eay, **Say;
+    float  tsc;
+    int    jn, jx, dn, dx, dpn, dpx, hdn_v, hdx_v, hdn_y, hdx_y;
+    for (yoffset = 0; yoffset < cm->cnum[v]; yoffset++) {
+      y = cm->cfirst[v] + yoffset;
+      tsc = tsc_v[yoffset];
+      do_J_y = Jv[y];
+      do_E_y = is_ml ? (Lv[y] && fill_L) : (Rv[y] && fill_R);
+      do_S_y = is_ml ? (Rv[y] && fill_R) : (Lv[y] && fill_L);
+      Jay = JA(y); Eay = is_ml ? LA(y) : RA(y); Say = is_ml ? RA(y) : LA(y);
+      if ((do_J_v && do_J_y) || (do_E_v && do_E_y)) {
+        jn = ESL_MAX(jmin[v], jmin[y] + sdr); jx = ESL_MIN(jmax[v], jmax[y] + sdr);
+        for (j = jn; j <= jx; j++) {
+          jp_v = j - jmin[v]; jp_y = j - jmin[y] - sdr;
+          hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y + sd); dx = ESL_MIN(hdx_v, hdx_y + sd);
+          dpn = dn - hdn_v; dpx = dx - hdn_v; dp_y = dn - hdn_y - sd;
+          for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y++) {
+            if (do_J_v && do_J_y) { Jav[jp_v][dp_v] = FLogsum(Jav[jp_v][dp_v], Jay[jp_y][dp_y] + tsc); }
+            if (do_E_v && do_E_y) { Eav[jp_v][dp_v] = FLogsum(Eav[jp_v][dp_v], Eay[jp_y][dp_y] + tsc); }
+          }
+        }
+      }
+      if (do_S_v && (do_J_y || do_S_y)) {
+        jn = ESL_MAX(jmin[v], jmin[y]); jx = ESL_MIN(jmax[v], jmax[y]);
+        for (j = jn; j <= jx; j++) {
+          jp_v = j - jmin[v]; jp_y = j - jmin[y];
+          hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y); dx = ESL_MIN(hdx_v, hdx_y);
+          dpn = dn - hdn_v; dpx = dx - hdn_v; dp_y = dn - hdn_y;
+          for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y++) {
+            if (do_J_y) { Sav[jp_v][dp_v] = FLogsum(Sav[jp_v][dp_v], Jay[jp_y][dp_y] + tsc); }
+            if (do_S_y) { Sav[jp_v][dp_v] = FLogsum(Sav[jp_v][dp_v], Say[jp_y][dp_y] + tsc); }
+          }
+        }
+      }
+    }
+    for (j = jmin[v]; j <= jmax[v]; j++) {
+      jp_v = j - jmin[v]; hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+      i = j - hdn_v + 1;
+      for (d = hdn_v, dp_v = 0; d <= hdx_v; d++, dp_v++, i--) {
+        float esc = is_ml ? esc_v[dsq[i]] : esc_v[dsq[j]];
+        if (do_J_v) { Jav[jp_v][dp_v] += esc; Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE); }
+        if (do_E_v) {
+          Eav[jp_v][dp_v] = (d >= 2) ? Eav[jp_v][dp_v] + esc : esc;
+          Eav[jp_v][dp_v] = ESL_MAX(Eav[jp_v][dp_v], IMPOSSIBLE);
+        }
+        if (do_S_v) Sav[jp_v][dp_v] = ESL_MAX(Sav[jp_v][dp_v], IMPOSSIBLE);
+      }
+    }
+    return;
+  }
+
+  if (cm->sttype[v] == IL_st) { /* ML: see above */
     for (j = jmin[v]; j <= jmax[v]; j++) {
       jp_v = j - jmin[v];
       yvalid_ct = 0; j_sdr = j - sdr;
@@ -1610,7 +1677,7 @@ trckpt_tr_inside_deck(TR_CKPT_CTX *cx, int v,
     return;
   }
 
-  if (cm->sttype[v] == IR_st || cm->sttype[v] == MR_st) {
+  if (cm->sttype[v] == IR_st) { /* MR: see above */
     /* J and R (use j_sdr) */
     if (do_J_v || do_R_v) {
       for (j = jmin[v]; j <= jmax[v]; j++) {
@@ -2536,7 +2603,88 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
 
   if (StateIsDetached(cm, v)) return;
 
-  if (cm->sttype[v] == IL_st || cm->sttype[v] == ML_st) {
+  if (cm->sttype[v] == ML_st || cm->sttype[v] == MR_st) {
+    /* ML and MR cannot self transit, so use the for y { for j { for d } }
+     * order (as the stock HB kernels do): each cell sees its children in
+     * the same order as in the for j { for d { for y } } order still used
+     * for IL/IR, and the emission and floor are applied after all children,
+     * so the result is identical (brief 26_0821-236). The J deck and the
+     * deck in which v emits (L for ML, R for MR) use j-sdr and d-sd in y;
+     * the deck in which v is silent uses j and d.
+     */
+    int    is_ml  = (cm->sttype[v] == ML_st) ? TRUE : FALSE;
+    int    do_E_v = is_ml ? do_L_v : do_R_v, do_S_v = is_ml ? do_R_v : do_L_v, do_E_y, do_S_y;
+    float **Eav   = is_ml ? Lav : Rav, **Sav = is_ml ? Rav : Lav;
+    float **Jay, **Eay, **Say;
+    char  **Esh   = is_ml ? Lshv : Rshv, **Ssh = is_ml ? Rshv : Lshv;
+    char    E_off = is_ml ? TRMODE_L_OFFSET : TRMODE_R_OFFSET, S_off = is_ml ? TRMODE_R_OFFSET : TRMODE_L_OFFSET;
+    int    jn, jx, dn, dx, dpn, dpx, hdn_v, hdx_v, hdn_y, hdx_y;
+    for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
+      yoffset = (yctr + nins_v) % cm->cnum[v]; /* consensus child first, as above */
+      y = cm->cfirst[v] + yoffset;
+      do_J_y = Jv[y];
+      do_E_y = is_ml ? (Lv[y] && fill_L) : (Rv[y] && fill_R);
+      do_S_y = is_ml ? (Rv[y] && fill_R) : (Lv[y] && fill_L);
+      Jay = JOA(y); Eay = is_ml ? LOA(y) : ROA(y); Say = is_ml ? ROA(y) : LOA(y);
+      if ((do_J_v && do_J_y) || (do_E_v && do_E_y)) {
+        jn = ESL_MAX(jmin[v], jmin[y] + sdr); jx = ESL_MIN(jmax[v], jmax[y] + sdr);
+        for (j = jn; j <= jx; j++) {
+          jp_v = j - jmin[v]; jp_y = j - jmin[y] - sdr;
+          hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y + sd); dx = ESL_MIN(hdx_v, hdx_y + sd);
+          dpn = dn - hdn_v; dpx = dx - hdn_v; dp_y = dn - hdn_y - sd;
+          for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y++) {
+            if (do_J_v && do_J_y) { if ((sc = Jay[jp_y][dp_y]) > Jav[jp_v][dp_v]) { Jav[jp_v][dp_v] = sc; if (Jshv) Jshv[jp_v][dp_v] = (char) (yoffset + TRMODE_J_OFFSET); } }
+            if (do_E_v && do_E_y) { if ((sc = Eay[jp_y][dp_y]) > Eav[jp_v][dp_v]) { Eav[jp_v][dp_v] = sc; if (Esh) Esh[jp_v][dp_v] = (char) (yoffset + E_off); } }
+          }
+        }
+      }
+      if (do_S_v && (do_J_y || do_S_y)) {
+        jn = ESL_MAX(jmin[v], jmin[y]); jx = ESL_MIN(jmax[v], jmax[y]);
+        for (j = jn; j <= jx; j++) {
+          jp_v = j - jmin[v]; jp_y = j - jmin[y];
+          hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y); dx = ESL_MIN(hdx_v, hdx_y);
+          dpn = dn - hdn_v; dpx = dx - hdn_v; dp_y = dn - hdn_y;
+          for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y++) {
+            if (do_J_y) { if ((sc = Jay[jp_y][dp_y]) > Sav[jp_v][dp_v]) { Sav[jp_v][dp_v] = sc; if (Ssh) Ssh[jp_v][dp_v] = (char) (yoffset + TRMODE_J_OFFSET); } }
+            if (do_S_y) { if ((sc = Say[jp_y][dp_y]) > Sav[jp_v][dp_v]) { Sav[jp_v][dp_v] = sc; if (Ssh) Ssh[jp_v][dp_v] = (char) (yoffset + S_off); } }
+          }
+        }
+      }
+    }
+    for (j = jmin[v]; j <= jmax[v]; j++) {
+      jp_v = j - jmin[v]; hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+      i = j - hdn_v + 1;
+      for (d = hdn_v, dp_v = 0; d <= hdx_v; d++, dp_v++, i--) {
+        float Jpp, Epp;
+        if (is_ml && (do_J_v || do_E_v)) ip_v = i - imin[v];
+        if (do_J_v) {
+          Jpp = is_ml ? Jl_pp[v][ip_v] : Jr_pp[v][jp_v];
+          Jav[jp_v][dp_v] = FLogsum(Jav[jp_v][dp_v], Jpp);
+          Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE);
+          if ((! cx->have_el) && Jshv && Jshv[jp_v][dp_v] == (char)USED_EL && d > sd) Jav[jp_v][dp_v] = IMPOSSIBLE;
+        }
+        if (do_E_v) {
+          Epp = is_ml ? Ll_pp[v][ip_v] : Rr_pp[v][jp_v];
+          if (d >= 2) {
+            Eav[jp_v][dp_v] = FLogsum(Eav[jp_v][dp_v], Epp);
+            if ((! cx->have_el) && Esh && Esh[jp_v][dp_v] == (char)USED_EL) Eav[jp_v][dp_v] = IMPOSSIBLE;
+          } else {
+            Eav[jp_v][dp_v] = Epp;
+            if (Esh) Esh[jp_v][dp_v] = USED_TRUNC_END;
+          }
+          Eav[jp_v][dp_v] = ESL_MAX(Eav[jp_v][dp_v], IMPOSSIBLE);
+        }
+        if (do_S_v) Sav[jp_v][dp_v] = ESL_MAX(Sav[jp_v][dp_v], IMPOSSIBLE);
+      }
+    }
+    return;
+  }
+
+  if (cm->sttype[v] == IL_st) { /* ML: see above */
     if (do_J_v || do_L_v || do_R_v) {
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v];
@@ -2601,7 +2749,7 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
     return;
   }
 
-  if (cm->sttype[v] == IR_st || cm->sttype[v] == MR_st) {
+  if (cm->sttype[v] == IR_st) { /* MR: see above */
     if (do_J_v || do_L_v || do_R_v) {
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v]; j_sdr = j - sdr;
@@ -3791,7 +3939,77 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
 
   if (StateIsDetached(cm, v)) return; /* leave IMPOSSIBLE */
 
-  if (cm->sttype[v] == IL_st || cm->sttype[v] == ML_st) {
+  if (cm->sttype[v] == ML_st || cm->sttype[v] == MR_st) {
+    /* ML and MR cannot self transit, so use the for y { for j { for d } }
+     * order (as the stock HB kernels do): each cell sees its children in
+     * the same order as in the for j { for d { for y } } order still used
+     * for IL/IR, and the emission and floor are applied after all children,
+     * so the result is identical (brief 26_0821-236). The J deck and the
+     * deck in which v emits (L for ML, R for MR) use j-sdr and d-sd in y;
+     * the deck in which v is silent uses j and d.
+     */
+    int    is_ml  = (cm->sttype[v] == ML_st) ? TRUE : FALSE;
+    int    do_E_v = is_ml ? do_L_v : do_R_v, do_S_v = is_ml ? do_R_v : do_L_v, do_E_y, do_S_y;
+    float **Eav   = is_ml ? Lav : Rav, **Sav = is_ml ? Rav : Lav;
+    float **Jay, **Eay, **Say;
+    char  **Esh   = is_ml ? Lysh : Rysh, **Ssh = is_ml ? Rysh : Lysh;
+    char    E_off = is_ml ? TRMODE_L_OFFSET : TRMODE_R_OFFSET, S_off = is_ml ? TRMODE_R_OFFSET : TRMODE_L_OFFSET;
+    float  tsc;
+    int    jn, jx, dn, dx, dpn, dpx, hdn_v, hdx_v, hdn_y, hdx_y;
+    for (yoffset = 0; yoffset < cm->cnum[v]; yoffset++) {
+      y = cm->cfirst[v] + yoffset;
+      tsc = tsc_v[yoffset];
+      do_J_y = Jv[y];
+      do_E_y = is_ml ? (Lv[y] && fill_L) : (Rv[y] && fill_R);
+      do_S_y = is_ml ? (Rv[y] && fill_R) : (Lv[y] && fill_L);
+      Jay = JA(y); Eay = is_ml ? LA(y) : RA(y); Say = is_ml ? RA(y) : LA(y);
+      if ((do_J_v && do_J_y) || (do_E_v && do_E_y)) {
+        jn = ESL_MAX(jmin[v], jmin[y] + sdr); jx = ESL_MIN(jmax[v], jmax[y] + sdr);
+        for (j = jn; j <= jx; j++) {
+          jp_v = j - jmin[v]; jp_y = j - jmin[y] - sdr;
+          hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y + sd); dx = ESL_MIN(hdx_v, hdx_y + sd);
+          dpn = dn - hdn_v; dpx = dx - hdn_v; dp_y = dn - hdn_y - sd;
+          for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y++) {
+            if (do_J_v && do_J_y) { if ((sc = Jay[jp_y][dp_y] + tsc) > Jav[jp_v][dp_v]) { Jav[jp_v][dp_v] = sc; if (Jysh) Jysh[jp_v][dp_v] = (char) (yoffset + TRMODE_J_OFFSET); } }
+            if (do_E_v && do_E_y) { if ((sc = Eay[jp_y][dp_y] + tsc) > Eav[jp_v][dp_v]) { Eav[jp_v][dp_v] = sc; if (Esh) Esh[jp_v][dp_v] = (char) (yoffset + E_off); } }
+          }
+        }
+      }
+      if (do_S_v && (do_J_y || do_S_y)) {
+        jn = ESL_MAX(jmin[v], jmin[y]); jx = ESL_MIN(jmax[v], jmax[y]);
+        for (j = jn; j <= jx; j++) {
+          jp_v = j - jmin[v]; jp_y = j - jmin[y];
+          hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y); dx = ESL_MIN(hdx_v, hdx_y);
+          dpn = dn - hdn_v; dpx = dx - hdn_v; dp_y = dn - hdn_y;
+          for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y++) {
+            if (do_J_y) { if ((sc = Jay[jp_y][dp_y] + tsc) > Sav[jp_v][dp_v]) { Sav[jp_v][dp_v] = sc; if (Ssh) Ssh[jp_v][dp_v] = (char) (yoffset + TRMODE_J_OFFSET); } }
+            if (do_S_y) { if ((sc = Say[jp_y][dp_y] + tsc) > Sav[jp_v][dp_v]) { Sav[jp_v][dp_v] = sc; if (Ssh) Ssh[jp_v][dp_v] = (char) (yoffset + S_off); } }
+          }
+        }
+      }
+    }
+    for (j = jmin[v]; j <= jmax[v]; j++) {
+      jp_v = j - jmin[v]; hdn_v = hd_min(cp9b, v, jp_v); hdx_v = hd_max(cp9b, v, jp_v);
+      i = j - hdn_v + 1;
+      for (d = hdn_v, dp_v = 0; d <= hdx_v; d++, dp_v++, i--) {
+        float esc = is_ml ? esc_v[dsq[i]] : esc_v[dsq[j]];
+        if (do_J_v) { Jav[jp_v][dp_v] += esc; Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE); }
+        if (do_E_v) {
+          if (d >= 2) { Eav[jp_v][dp_v] += esc; }
+          else        { Eav[jp_v][dp_v] = esc; if (Esh) Esh[jp_v][dp_v] = (char) USED_TRUNC_END; }
+          Eav[jp_v][dp_v] = ESL_MAX(Eav[jp_v][dp_v], IMPOSSIBLE);
+        }
+        if (do_S_v) Sav[jp_v][dp_v] = ESL_MAX(Sav[jp_v][dp_v], IMPOSSIBLE);
+      }
+    }
+    return;
+  }
+
+  if (cm->sttype[v] == IL_st) { /* ML: see above */
     for (j = jmin[v]; j <= jmax[v]; j++) {
       jp_v = j - jmin[v];
       yvalid_ct = 0; j_sdr = j - sdr;
@@ -3851,7 +4069,7 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
     return;
   }
 
-  if (cm->sttype[v] == IR_st || cm->sttype[v] == MR_st) {
+  if (cm->sttype[v] == IR_st) { /* MR: see above */
     if (do_J_v || do_R_v) {
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v];
