@@ -38,6 +38,7 @@ static char nonull3_fb_cmname[CM_NONULL3_FB_NAMELEN];
 static int  pli_p7_filter          (CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, P7_SCOREDATA *msvdata, const ESL_SQ *sq, int64_t **ret_ws, int64_t **ret_we, float **ret_wb, int **ret_wnmerged, int *ret_nwin);
 static int  pli_p7_env_def         (CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, const ESL_SQ *sq, int64_t *ws, int64_t *we, int *wnmerged, int nwin, P7_HMM **opt_hmm, P7_PROFILE **opt_gm,
             P7_PROFILE **opt_Rgm, P7_PROFILE **opt_Lgm, P7_PROFILE **opt_Tgm, int64_t **ret_es, int64_t **ret_ee, float **ret_eb, P7_ALIDISPLAY ***ret_ead, int **ret_em, int *ret_nenv);
+static int  pli_p7_split_window    (CM_PIPELINE *pli, int i, int pc_id, int *nwin, int64_t **ws, int64_t **we, int **wnmerged, int64_t **own_ws, int64_t **own_we, int **own_nm, int **own_pc, int *own_nalloc);
 static int  pli_cyk_env_filter     (CM_PIPELINE *pli, off_t cm_offset, const ESL_SQ *sq, int64_t *p7es, int64_t *p7ee, float *p7eb, int *p7em, float *p7_evparam, int np7env, CM_t **opt_cm, int64_t **ret_es, int64_t **ret_ee, int *ret_nenv);
 static int  pli_cyk_seq_filter     (CM_PIPELINE *pli, off_t cm_offset, const ESL_SQ *sq, CM_t **opt_cm, int64_t **ret_ws, int64_t **ret_we, int *ret_nwin);
 static int  pli_final_stage        (CM_PIPELINE *pli, off_t cm_offset, const ESL_SQ *sq, int64_t *es, int64_t *ee, int nenv, CM_TOPHITS *hitlist, CM_t **opt_cm);
@@ -136,6 +137,8 @@ static int   pli_check_overlap_envelopes(int64_t **sAA, int64_t **eAA, int *nA, 
  *            | --noF2b      |  turn off Viterbi composition bias filter    |   FALSE   |
  *            | --noF3b      |  turn off local forward bias filter          |   FALSE   |
  *            | --noF4b      |  turn off glocal forward bias filter         |   FALSE   |
+ *            | --noF4bsplit |  don't rescore pieces of merged windows      |   FALSE   |
+ *            |              |  that fail the glocal forward bias filter    |           |
  *            | --doF5b      |  turn on  per-envelope bias filter           |   TRUE    |
  * *** options for defining filter thresholds, usually NULL bc set in DB-size dependent manner
  *            | --F1         |  Stage 1  (MSV)         P value threshold    |    NULL   |
@@ -146,6 +149,7 @@ static int   pli_check_overlap_envelopes(int64_t **sAA, int64_t **eAA, int *nA, 
  *            | --F3b        |  Stage 3b (lFwd bias)   P value threshold    |    NULL   |
  *            | --F4         |  Stage 4  (gFwd)        P value threshold    |    NULL   |
  *            | --F4b        |  Stage 4b (gFwd bias)   P value threshold    |    NULL   |
+ *            | --F4bsplit   |  split merged windows failing 4b if F4 P <= x|    1e-3   |
  *            | --F5         |  Stage 5  (envdef)      P value threshold    |    NULL   |
  *            | --F5b        |  Stage 5b (envdef bias) P value threshold    |    NULL   |
  *            | --F6         |  Stage 6  (CYK)         P value threshold    |    NULL   |
@@ -558,6 +562,8 @@ cm_pipeline_Create(ESL_GETOPTS *go, ESL_ALPHABET *abc, int clen_hint, int L_hint
   pli->do_fwdbias        = TRUE;
   pli->do_gfwd           = TRUE;
   pli->do_gfwdbias       = TRUE;
+  pli->do_f4bsplit       = TRUE;
+  pli->F4bsplitP         = DEFAULT_F4BSPLIT_P;
   pli->do_edef           = TRUE;
   pli->do_edefbias       = FALSE;
   pli->do_fcyk           = TRUE;
@@ -734,6 +740,8 @@ cm_pipeline_Create(ESL_GETOPTS *go, ESL_ALPHABET *abc, int clen_hint, int L_hint
   if(esl_opt_GetBoolean(go, "--noF2b"))    pli->do_vitbias  = FALSE;
   if(esl_opt_GetBoolean(go, "--noF3b"))    pli->do_fwdbias  = FALSE;
   if(esl_opt_GetBoolean(go, "--noF4b"))    pli->do_gfwdbias = FALSE;
+  if(esl_opt_GetBoolean(go, "--noF4bsplit")) pli->do_f4bsplit = FALSE;
+  if(esl_opt_IsOn(go, "--F4bsplit"))         pli->F4bsplitP   = esl_opt_GetReal(go, "--F4bsplit");
   if(esl_opt_GetBoolean(go, "--doF5b"))    pli->do_edefbias = TRUE;
 
   /* set HMM only thresholds and filter stage on/off parameters, these
@@ -1662,6 +1670,8 @@ cm_pipeline_Merge(CM_PIPELINE *p1, CM_PIPELINE *p2)
     A1[p].pos_past_edefbias += A2[p].pos_past_edefbias;
 
     A1[p].n_overflow_fcyk  += A2[p].n_overflow_fcyk;
+    A1[p].n_f4bsplit       += A2[p].n_f4bsplit;
+    A1[p].n_f4bsplit_pieces+= A2[p].n_f4bsplit_pieces;
     A1[p].n_overflow_final += A2[p].n_overflow_final;
     A1[p].n_aln_hb         += A2[p].n_aln_hb;
     A1[p].n_aln_dccyk      += A2[p].n_aln_dccyk;
@@ -2830,6 +2840,8 @@ pli_pass_statistics(FILE *ofp, CM_PIPELINE *pli, CM_PLI_ACCT *A, int hg, int pas
 
   if(pli->be_verbose) { 
      fprintf(ofp, "\n");
+     fprintf(ofp, "Windows split after passing gFwd, failing its bias filter: %7" PRId64 "  (%" PRId64 " pieces)\n",
+	     pli_acct->n_f4bsplit, pli_acct->n_f4bsplit_pieces);
      if(nwin_fcyk > 0) { 
        fprintf(ofp, "%-6s filter stage scan matrix overflows:         %15" PRId64 "  (%.4g)\n", 
 	       "CYK", 
@@ -3023,6 +3035,8 @@ pli_sum_statistics(CM_PIPELINE *pli, CM_PLI_ACCT *A)
       A[PLI_PASS_CM_SUMMED].pos_past_edefbias += A[p].pos_past_edefbias;
       
       A[PLI_PASS_CM_SUMMED].n_overflow_fcyk   += A[p].n_overflow_fcyk;
+      A[PLI_PASS_CM_SUMMED].n_f4bsplit        += A[p].n_f4bsplit;
+      A[PLI_PASS_CM_SUMMED].n_f4bsplit_pieces += A[p].n_f4bsplit_pieces;
       A[PLI_PASS_CM_SUMMED].n_overflow_final  += A[p].n_overflow_final;
       A[PLI_PASS_CM_SUMMED].n_aln_hb          += A[p].n_aln_hb;
       A[PLI_PASS_CM_SUMMED].n_aln_dccyk       += A[p].n_aln_dccyk;
@@ -3072,6 +3086,8 @@ cm_pli_ZeroAccounting(CM_PLI_ACCT *pli_acct)
   pli_acct->pos_past_edefbias = 0;
   
   pli_acct->n_overflow_fcyk   = 0;
+  pli_acct->n_f4bsplit        = 0;
+  pli_acct->n_f4bsplit_pieces = 0;
   pli_acct->n_overflow_final  = 0;
   pli_acct->n_aln_hb          = 0;
   pli_acct->n_aln_dccyk       = 0;
@@ -3876,6 +3892,100 @@ pli_p7_filter(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, P
 
 }
 
+/* Function:  pli_p7_split_window()
+ * Synopsis:  Insert overlapping pieces of a long window right after it.
+ * Incept:    EPN, Fri Dec 11 2026 (w/Claude)
+ *
+ * Purpose:   Split window <i> (<*ws>[i]..<*we>[i]), which must be
+ *            longer than 2W (W = pli->cmW), into pieces of length 2W
+ *            that start W residues apart, the same way pli_p7_filter()
+ *            splits long SSV windows, and insert the pieces into the
+ *            window list immediately after window <i>. Each piece
+ *            inherits the number of merged windows of window <i>, and
+ *            is marked with <pc_id> (> 0) in <*own_pc>, which is 0 for
+ *            windows that are not pieces. The final piece ends at
+ *            <*we>[i].
+ *
+ *            pli_p7_env_def() calls this for a merged window that
+ *            passes the glocal Forward filter (F4) with a P-value of
+ *            at most pli->F4bsplitP but fails the glocal Forward
+ *            composition bias filter (F4b). F4b's bias score is
+ *            computed over the whole window, so a strong hit that was
+ *            merged with long and/or composition-biased neighboring
+ *            windows can be rejected even though it would pass F4b on
+ *            its own. Its pieces are then scored with F4 and F4b like
+ *            any other window.
+ *
+ *            The window list is owned by pli_p7_env_def()'s caller,
+ *            so the first call copies it into <*own_ws>, <*own_we>
+ *            and <*own_nm>, and creates <*own_pc> (all allocated here,
+ *            <*own_nalloc> elements), and points <*ws>, <*we> and
+ *            <*wnmerged> at the copies. Later calls grow the arrays as
+ *            needed. The caller frees <*own_ws>, <*own_we>, <*own_nm>
+ *            and <*own_pc>.
+ *
+ *            <*nwin> is updated to the new number of windows.
+ *
+ * Returns:   <eslOK> on success.
+ *            <eslEMEM> on allocation failure, and <eslEINVAL> if
+ *            window <i> is not longer than 2W; in both cases
+ *            pli->errbuf is set.
+ */
+static int
+pli_p7_split_window(CM_PIPELINE *pli, int i, int pc_id, int *nwin, int64_t **ws, int64_t **we, int **wnmerged, int64_t **own_ws, int64_t **own_we, int **own_nm, int **own_pc, int *own_nalloc)
+{
+  int      status;
+  void    *p;                                    /* for ESL_RALLOC */
+  int64_t  W    = (int64_t) pli->cmW;
+  int64_t  wlen = (*we)[i] - (*ws)[i] + 1;
+  int      n    = *nwin;
+  int      np;                                   /* number of pieces */
+  int      k;
+
+  if(wlen <= 2*W) ESL_FAIL(eslEINVAL, pli->errbuf, "pli_p7_split_window(): window is not longer than 2W");
+  np = 1 + (int) ((wlen - 2*W + W - 1) / W);     /* first piece, plus enough pieces starting W apart to reach the end */
+
+  if(*own_ws == NULL) { 
+    *own_nalloc = n + np + 16;
+    ESL_ALLOC(*own_ws, sizeof(int64_t) * (*own_nalloc));
+    ESL_ALLOC(*own_we, sizeof(int64_t) * (*own_nalloc));
+    ESL_ALLOC(*own_nm, sizeof(int)     * (*own_nalloc));
+    ESL_ALLOC(*own_pc, sizeof(int)     * (*own_nalloc));
+    memcpy(*own_ws, *ws,       sizeof(int64_t) * n);
+    memcpy(*own_we, *we,       sizeof(int64_t) * n);
+    memcpy(*own_nm, *wnmerged, sizeof(int)     * n);
+    esl_vec_ISet(*own_pc, n, 0);
+  }
+  else if(n + np > *own_nalloc) { 
+    *own_nalloc = n + np + 16;
+    ESL_RALLOC(*own_ws, p, sizeof(int64_t) * (*own_nalloc));
+    ESL_RALLOC(*own_we, p, sizeof(int64_t) * (*own_nalloc));
+    ESL_RALLOC(*own_nm, p, sizeof(int)     * (*own_nalloc));
+    ESL_RALLOC(*own_pc, p, sizeof(int)     * (*own_nalloc));
+  }
+  *ws       = *own_ws;
+  *we       = *own_we;
+  *wnmerged = *own_nm;
+
+  memmove((*ws)       + i + 1 + np, (*ws)       + i + 1, sizeof(int64_t) * (n - i - 1));
+  memmove((*we)       + i + 1 + np, (*we)       + i + 1, sizeof(int64_t) * (n - i - 1));
+  memmove((*wnmerged) + i + 1 + np, (*wnmerged) + i + 1, sizeof(int)     * (n - i - 1));
+  memmove((*own_pc)   + i + 1 + np, (*own_pc)   + i + 1, sizeof(int)     * (n - i - 1));
+  for(k = 0; k < np; k++) { 
+    (*ws)[i+1+k]       = (*ws)[i] + (int64_t) k * W;
+    (*we)[i+1+k]       = ESL_MIN((*ws)[i+1+k] + 2*W - 1, (*we)[i]);
+    (*wnmerged)[i+1+k] = (*wnmerged)[i];
+    (*own_pc)[i+1+k]   = pc_id;
+  }
+  pli->acct[pli->cur_pass_idx].n_f4bsplit++;
+  pli->acct[pli->cur_pass_idx].n_f4bsplit_pieces += np;
+  *nwin = n + np;
+  return eslOK;
+
+ ERROR:
+  ESL_FAIL(eslEMEM, pli->errbuf, "pli_p7_split_window(): out of memory");
+}
+
 /* Function:  pli_p7_env_def()
  * Synopsis:  Envelope definition of hits surviving Forward, prior to passing to CYK.
  * Incept:    EPN, Wed Nov 24 13:18:54 2010
@@ -3894,6 +4004,16 @@ pli_p7_filter(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, P
  *            acts as a filter too). Further, in glocal mode
  *            (<do_glocal>==TRUE) we skip any window for which the
  *            glocal Forward P-value is too high (above pli->F4).
+ *
+ *            In the standard pass, a window formed by merging two or
+ *            more overlapping windows in pli_p7_filter() that is longer
+ *            than 2W, passes the glocal Forward filter with P <=
+ *            pli->F4bsplitP and fails the glocal Forward bias filter
+ *            is not simply discarded: it is split into overlapping
+ *            pieces of length 2W, which are scored like any other
+ *            window (see pli_p7_split_window()). This is on unless
+ *            pli->do_f4bsplit is FALSE (--noF4bsplit); pli->F4bsplitP
+ *            is DEFAULT_F4BSPLIT_P unless set with --F4bsplit.
  *
  *            In a normal pipeline run, this function call should be
  *            just after a call to pli_p7_filter() and just
@@ -3952,6 +4072,19 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
   float            Lgm_correction;    /* nat score correction for windows and envelopes defined with Lgm */
   ESL_STOPWATCH   *stg_watch = NULL;  /* per-stage timing */
   int              do_aln;            /* TRUE if glocal domain-def should build OA alidisplays */
+  /* variables for splitting merged windows that pass F4 but fail F4b (pli_p7_split_window()) */
+  int              do_f4bsplit;       /* TRUE to split such windows into pieces */
+  double           P4 = 1.0;          /* glocal Forward (F4) P-value of the current window */
+  int64_t         *own_ws = NULL;     /* our own copy of ws, allocated only if we split a window */
+  int64_t         *own_we = NULL;     /* our own copy of we, ditto */
+  int             *own_nm = NULL;     /* our own copy of wnmerged, ditto */
+  int             *own_pc = NULL;     /* [0..nwin-1] 0, or > 0 for a piece: the split it came from, ditto */
+  int              own_nalloc = 0;    /* allocated size of own_ws, own_we, own_nm, own_pc */
+  int              npc_split = 0;     /* number of windows split so far, the piece id of the latest split */
+  int              pc_last_id  = 0;   /* piece id of the last piece to pass F4b, 0 if none */
+  int64_t          pc_last_end = 0;   /* end of the last piece to pass F4b */
+  int              is_piece;          /* TRUE if window i is a piece of a split window */
+  int64_t          pc_start;          /* first residue of a passing piece not already counted */
   /* variables for --msvband banded F4/F5 path */
   int             *i2k  = NULL;       /* MSV trace i->k mapping [0..L]         */
   int             *kmin = NULL;       /* band lower bound [0..L]                */
@@ -3995,6 +4128,15 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
    * possibly true if pli->do_trunc_any, pli->do_trunc_int or pli->do_trunc_only is TRUE).
    */
   do_local_envdef = (pli->cur_pass_idx == PLI_PASS_5P_AND_3P_ANY) ? TRUE : FALSE;
+
+  /* Split merged windows that pass F4 but fail F4b into pieces? Only
+   * if F4b is on, and only if we know which windows were merged.
+   * Below, only in the standard pass (use_gm): in the truncated passes
+   * F4b either has no bias correction (use_Rgm, use_Lgm) or the window
+   * must include both the first and final residue (use_Tgm), which a
+   * piece cannot.
+   */
+  do_f4bsplit = (pli->do_f4bsplit && cur_do_gfwdbias && wnmerged != NULL) ? TRUE : FALSE;
 
   if ((stg_watch = esl_stopwatch_Create()) == NULL) goto ERROR;
 
@@ -4545,9 +4687,12 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
        * so cur_do_gfwdbias below is already FALSE whenever cur_do_gfwd is
        * FALSE outside hmmonly_glocal mode. */
       if(cur_do_gfwd && P > cur_F4) continue;
+      P4 = P;
 
+      /* a piece's residues were already counted with the window it came from */
+      is_piece = (own_pc != NULL && own_pc[i] > 0) ? TRUE : FALSE;
       pli->acct[pli->cur_pass_idx].n_past_gfwd++;
-      pli->acct[pli->cur_pass_idx].pos_past_gfwd += wlen;
+      if(! is_piece) pli->acct[pli->cur_pass_idx].pos_past_gfwd += wlen;
 
 #if eslDEBUGLEVEL >= 2 
       printf("#DEBUG: SURVIVOR window %5d [%10" PRId64 "..%10" PRId64 "] survived gFwd      %6.2f bits  P %g\n", i, ws[i], we[i], sc_for_pvalue, P);
@@ -4571,12 +4716,28 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	  sc_for_pvalue = (fwdsc - filtersc) / eslCONST_LOG2;
 	  P = esl_exp_surv (sc_for_pvalue,  p7_evparam[CM_p7_GFMU],  p7_evparam[CM_p7_GFLAMBDA]);
 	}
-	if(P > cur_F4b) continue;
+	if(P > cur_F4b) { 
+	  /* A merged window that F4 passed strongly may contain a hit
+	   * that F4b rejects only because of the composition of the
+	   * other windows merged with it: score its pieces instead. */
+	  if(do_f4bsplit && use_gm && wnmerged[i] >= 2 && wlen > 2 * (int64_t) pli->cmW && P4 <= pli->F4bsplitP) { 
+	    npc_split++;
+	    if((status = pli_p7_split_window(pli, i, npc_split, &nwin, &ws, &we, &wnmerged, &own_ws, &own_we, &own_nm, &own_pc, &own_nalloc)) != eslOK) goto ERROR;
+	  }
+	  continue;
+	}
 #if eslDEBUGLEVEL >= 2
 	printf("#DEBUG: SURVIVOR window %5d [%10" PRId64 "..%10" PRId64 "] survived gFwdBias  %6.2f bits  P %g\n", i, ws[i], we[i], sc_for_pvalue, P);
 #endif 
 	pli->acct[pli->cur_pass_idx].n_past_gfwdbias++;
-	pli->acct[pli->cur_pass_idx].pos_past_gfwdbias += wlen;
+	if(is_piece) { 
+	  /* count residues that overlap the previous passing piece of the same split only once */
+	  pc_start = (own_pc[i] == pc_last_id) ? ESL_MAX(ws[i], pc_last_end + 1) : ws[i];
+	  if(we[i] >= pc_start) pli->acct[pli->cur_pass_idx].pos_past_gfwdbias += we[i] - pc_start + 1;
+	  pc_last_id  = own_pc[i];
+	  pc_last_end = we[i];
+	}
+	else pli->acct[pli->cur_pass_idx].pos_past_gfwdbias += wlen;
       }
       if(pli->do_time_F4) continue; 
       //if(pli->cur_pass_idx != PLI_PASS_STD_ANY) continue;
@@ -4908,7 +5069,11 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
   }
 
   /* clean up, set return variables, and return */
-  if(seq != NULL) esl_sq_Destroy(seq);
+  if(seq    != NULL) esl_sq_Destroy(seq);
+  if(own_ws != NULL) free(own_ws);
+  if(own_we != NULL) free(own_we);
+  if(own_nm != NULL) free(own_nm);
+  if(own_pc != NULL) free(own_pc);
 
   *ret_es   = es;
   *ret_ee   = ee;
@@ -4922,6 +5087,10 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 
  ERROR:
   if (em) free(em);   /* issue #50 */
+  if (own_ws) free(own_ws);
+  if (own_we) free(own_we);
+  if (own_nm) free(own_nm);
+  if (own_pc) free(own_pc);
   if (stg_watch) esl_stopwatch_Destroy(stg_watch);
   ESL_EXCEPTION(eslEMEM, "Error: out of memory");
 }

@@ -64,6 +64,34 @@
      after the third filter stage (Forward) and report the target
      windows that survive it instead of hits.
 
+ * **`cmsearch` and `cmscan` no longer lose strong hits whose filter
+   window was merged with neighboring windows and then rejected by the
+   glocal Forward bias filter.** Windows that survive the local HMM
+   filters are merged with overlapping or adjacent survivors before
+   the glocal Forward stage, whose bias filter is computed over the
+   whole merged window. A strong hit merged with long or
+   compositionally biased neighbors could therefore be rejected,
+   mostly on AT-rich sequence; for example, the 12S rRNA gene of the
+   *Trypanoplasma borreli* kinetoplast maxicircle (GenBank OP278005.1)
+   was missed with Rfam's RF02546 model. A merged window longer than
+   2W that passes the glocal Forward filter with P <= 0.001 but fails
+   its bias filter is now split into overlapping pieces of length 2W,
+   which are scored on their own. Other windows are unaffected (github
+   issue #99).
+   - On a benchmark of 723 families searched against about 100 Mb,
+     with filter thresholds for a 10 Mb database (`--FZ 10`), 7 more
+     true hits are found (E-values from 4e-14 to 0.002) for about 4%
+     more CPU time; with the default thresholds for 100 Mb, no true
+     hits are gained and CPU time rises by about 1%. In these
+     searches no hit found before was lost or changed score.
+   - This also applies to glocal HMM-only searches (`--hmmonly -g`),
+     where it can cost much more CPU time (about 2x in one test) when
+     an AT-rich model is searched against AT-rich sequence.
+   - The developer options `--F4bsplit <x>` (the glocal Forward
+     P-value threshold for splitting, default 0.001) and `--noF4bsplit`
+     (restores the previous behavior) control it, and `--verbose`
+     reports how many windows were split.
+
  * **CMs can now store both a null3-on and a null3-off E-value
    parameter set ("store-both").** `cmcalibrate` fills the null3-on
    set, as before; `cmcalibrate --nonull3` fills the null3-off set and

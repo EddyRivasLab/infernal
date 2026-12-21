@@ -669,6 +669,25 @@ score is recomputed using the biased composition model. If the P-value
 of this score passes the glocal Forward bias filter threshold, then this
 window is pass onto the next stage of the pipeline.
 
+Before this stage, windows that survived the local Forward stage and
+overlap or are adjacent to each other are merged into a single window.
+Because the bias filter score is computed over the entire window, a
+high-scoring hit that was merged with long and/or compositionally
+biased neighboring windows can fail the glocal Forward bias filter
+even though it would pass on its own. To prevent this, a merged window
+that is longer than $2W$, passes the glocal Forward filter with a
+P-value of $10^{-3}$ or less, and fails the glocal Forward bias filter
+is split into overlapping pieces of length $2W$ (starting $W$
+nucleotides apart, as for long SSV windows), and each piece is then
+evaluated by the glocal Forward filter and its bias filter like any
+other window. This only happens in the standard (non-truncated)
+pipeline pass, and also applies in glocal HMM-only mode
+(\ccode{--hmmonly -g}). The \ccode{--F4bsplit <x>} option sets the
+glocal Forward P-value threshold for splitting (default $10^{-3}$), and
+the \ccode{--noF4bsplit} option turns splitting off. With
+\ccode{--verbose}, the summary output reports how many windows were
+split and into how many pieces.
+
 The glocal Forward filter threshold used depends on
 the search space $Z$ (Table~\ref{tbl:thresholds}). For the tRNA search
 in the tutorial, $Z$ was about ~$6$ Mb and the threshold for the glocal

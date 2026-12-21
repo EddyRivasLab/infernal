@@ -66,8 +66,8 @@ typedef struct {
  * options which are actually incompatible with a lot of other
  * options. 
  * 
- * #define ICWMAX   "--nohmm,--mid,--default,--rfam,--FZ,--noF1,--noF2,--noF3,--noF4,--noF6,--doF1b,--noF2b,--noF3b,--noF4b,--doF5b,--F1,--F1b,--F2,--F2b,--F3,--F3b,--F4,--F4b,--F5,--F6,--ftau,--fsums,--fqdb,--fbeta,--fnonbanded,--nocykenv,--cykenvx,--tau,--sums,--nonbanded,--rt1,--rt2,--rt3,--ns,--maxtau,--anytrunc,--inttrunc,--onlytrunc,--5trunc,--3trunc,--onepass,--olonepass,--noiter"
- * #define ICWNOHMM "--max,--mid,--default,--rfam,--FZ,--noF1,--noF2,--noF3,--noF4,--doF1b,--noF2b,--noF3b,--noF4b,--doF5b,--F1,--F1b,--F2,--F2b,--F3,--F3b,--F4,--F4b,--F5,--ftau,--fsums,--tau,--sums,--rt1,--rt2,--rt3,--ns,--maxtau,--anytrunc,--inttrunc,--onlytrunc,--5trunc,--3trunc,--onepass,--olonepass,--noiter"
+ * #define ICWMAX   "--nohmm,--mid,--default,--rfam,--FZ,--noF1,--noF2,--noF3,--noF4,--noF6,--doF1b,--noF2b,--noF3b,--noF4b,--noF4bsplit,--doF5b,--F1,--F1b,--F2,--F2b,--F3,--F3b,--F4,--F4b,--F4bsplit,--F5,--F6,--ftau,--fsums,--fqdb,--fbeta,--fnonbanded,--nocykenv,--cykenvx,--tau,--sums,--nonbanded,--rt1,--rt2,--rt3,--ns,--maxtau,--anytrunc,--inttrunc,--onlytrunc,--5trunc,--3trunc,--onepass,--olonepass,--noiter"
+ * #define ICWNOHMM "--max,--mid,--default,--rfam,--FZ,--noF1,--noF2,--noF3,--noF4,--doF1b,--noF2b,--noF3b,--noF4b,--noF4bsplit,--doF5b,--F1,--F1b,--F2,--F2b,--F3,--F3b,--F4,--F4b,--F4bsplit,--F5,--ftau,--fsums,--tau,--sums,--rt1,--rt2,--rt3,--ns,--maxtau,--anytrunc,--inttrunc,--onlytrunc,--5trunc,--3trunc,--onepass,--olonepass,--noiter"
  * #define ICWMID   "--max,--nohmm,--default,--rfam,--FZ,--noF1,--noF2,--noF3,--doF1b,--noF2b,--F1,--F1b,--F2,--F2b"
  * #define ICWDF    "--max,--nohmm,--mid,--rfam,--FZ"
  * #define ICWRFAM  "--max,--nohmm,--mid,--default,--FZ"
@@ -178,6 +178,7 @@ static ESL_OPTIONS options[] = {
   { "--noF2b",      eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,             "turn off the HMM Vit composition bias filter",               101 },
   { "--noF3b",      eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,             "turn off the HMM Fwd composition bias filter",               101 },
   { "--noF4b",      eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,             "turn off the HMM glocal Fwd composition bias filter",        101 },
+  { "--noF4bsplit", eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,             "don't rescore pieces of merged windows that fail F4b",      101 },
   { "--doF5b",      eslARG_NONE,   FALSE, NULL, NULL,    NULL,  NULL, NULL,             "turn on  the HMM per-envelope composition bias filter",      101 },
   { "--F1",         eslARG_REAL,   FALSE, NULL, "x>0",   NULL,  NULL, "--noF1",         "Stage 1 (SSV) threshold:         promote hits w/ P <= <x>",  101 },
   { "--F1b",        eslARG_REAL,   FALSE, NULL, "x>0",   NULL,"--doF1b", NULL,          "Stage 1 (MSV) bias threshold:    promote hits w/ P <= <x>",  101 },
@@ -187,6 +188,7 @@ static ESL_OPTIONS options[] = {
   { "--F3b",        eslARG_REAL,   FALSE, NULL, "x>0",   NULL,  NULL, "--noF3b",        "Stage 3 (Fwd) bias threshold:    promote hits w/ P <= <x>",  101 },
   { "--F4",         eslARG_REAL,   FALSE, NULL, "x>0",   NULL,  NULL, "--noF4",         "Stage 4 (gFwd) glocal threshold: promote hits w/ P <= <x>",  101 },
   { "--F4b",        eslARG_REAL,   FALSE, NULL, "x>0",   NULL,  NULL, "--noF4b",        "Stage 4 (gFwd) glocal bias thr:  promote hits w/ P <= <x>",  101 },
+  { "--F4bsplit",   eslARG_REAL,   FALSE, NULL, "x>0",   NULL,  NULL, "--noF4bsplit",   "split merged windows failing F4b if gFwd P <= <x> [1e-3]",   101 },
   { "--F5",         eslARG_REAL,   FALSE, NULL, "x>0",   NULL,  NULL, NULL,             "Stage 5 (env defn) threshold:    promote hits w/ P <= <x>",  101 },
   { "--F5b",        eslARG_REAL,   FALSE, NULL, "x>0",   NULL,"--doF5b", NULL,          "Stage 5 (env defn) bias thr:     promote hits w/ P <= <x>",  101 },
   { "--F6",         eslARG_REAL,   FALSE, NULL, "x>0",   NULL,  NULL, "--noF6",         "Stage 6 (CYK) threshold:         promote hits w/ P <= <x>",  101 },
@@ -1925,6 +1927,8 @@ process_commandline(int argc, char **argv, ESL_GETOPTS **ret_go, char **ret_cmfi
     if(esl_opt_IsUsed(go, "--noF2b"))      { esl_fprintf(stderr, "Failed to parse command line: Option --max is incompatible with option --noF2b\n");      goto ERROR; }
     if(esl_opt_IsUsed(go, "--noF3b"))      { esl_fprintf(stderr, "Failed to parse command line: Option --max is incompatible with option --noF3b\n");      goto ERROR; }
     if(esl_opt_IsUsed(go, "--noF4b"))      { esl_fprintf(stderr, "Failed to parse command line: Option --max is incompatible with option --noF4b\n");      goto ERROR; }
+    if(esl_opt_IsUsed(go, "--noF4bsplit")) { esl_fprintf(stderr, "Failed to parse command line: Option --max is incompatible with option --noF4bsplit\n"); goto ERROR; }
+    if(esl_opt_IsUsed(go, "--F4bsplit"))   { esl_fprintf(stderr, "Failed to parse command line: Option --max is incompatible with option --F4bsplit\n");   goto ERROR; }
     if(esl_opt_IsUsed(go, "--doF5b"))      { esl_fprintf(stderr, "Failed to parse command line: Option --max is incompatible with option --doF5b\n");      goto ERROR; }
     if(esl_opt_IsUsed(go, "--F1"))         { esl_fprintf(stderr, "Failed to parse command line: Option --max is incompatible with option --F1\n");         goto ERROR; }
     if(esl_opt_IsUsed(go, "--F1b"))        { esl_fprintf(stderr, "Failed to parse command line: Option --max is incompatible with option --F1b\n");        goto ERROR; }
@@ -1973,6 +1977,8 @@ process_commandline(int argc, char **argv, ESL_GETOPTS **ret_go, char **ret_cmfi
     if(esl_opt_IsUsed(go, "--noF2b"))      { esl_fprintf(stderr, "Failed to parse command line: Option --nohmm is incompatible with option --noF2b\n");     goto ERROR; }
     if(esl_opt_IsUsed(go, "--noF3b"))      { esl_fprintf(stderr, "Failed to parse command line: Option --nohmm is incompatible with option --noF3b\n");     goto ERROR; }
     if(esl_opt_IsUsed(go, "--noF4b"))      { esl_fprintf(stderr, "Failed to parse command line: Option --nohmm is incompatible with option --noF4b\n");     goto ERROR; }
+    if(esl_opt_IsUsed(go, "--noF4bsplit")) { esl_fprintf(stderr, "Failed to parse command line: Option --nohmm is incompatible with option --noF4bsplit\n"); goto ERROR; }
+    if(esl_opt_IsUsed(go, "--F4bsplit"))   { esl_fprintf(stderr, "Failed to parse command line: Option --nohmm is incompatible with option --F4bsplit\n");   goto ERROR; }
     if(esl_opt_IsUsed(go, "--doF5b"))      { esl_fprintf(stderr, "Failed to parse command line: Option --nohmm is incompatible with option --doF5b\n");     goto ERROR; }
     if(esl_opt_IsUsed(go, "--F1"))         { esl_fprintf(stderr, "Failed to parse command line: Option --nohmm is incompatible with option --F1\n");        goto ERROR; }
     if(esl_opt_IsUsed(go, "--F1b"))        { esl_fprintf(stderr, "Failed to parse command line: Option --nohmm is incompatible with option --F1b\n");       goto ERROR; }
@@ -2333,6 +2339,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *seqfile, int
   if (esl_opt_IsUsed(go, "--noF2b"))      fprintf(ofp, "# HMM Vit biased comp filter:            off\n");
   if (esl_opt_IsUsed(go, "--noF3b"))      fprintf(ofp, "# HMM Fwd biased comp filter:            off\n");
   if (esl_opt_IsUsed(go, "--noF4b"))      fprintf(ofp, "# HMM gFwd biased comp filter:           off\n");
+  if (esl_opt_IsUsed(go, "--noF4bsplit")) fprintf(ofp, "# HMM gFwd bias filter window split:     off\n");
   if (esl_opt_IsUsed(go, "--doF5b"))      fprintf(ofp, "# HMM per-envelope biased comp filter:   on\n");
   if (esl_opt_IsUsed(go, "--F1"))         fprintf(ofp, "# HMM MSV filter P threshold:            <= %g\n", esl_opt_GetReal(go, "--F1"));
   if (esl_opt_IsUsed(go, "--F1b"))        fprintf(ofp, "# HMM MSV bias P threshold:              <= %g\n", esl_opt_GetReal(go, "--F1b"));
@@ -2342,6 +2349,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *seqfile, int
   if (esl_opt_IsUsed(go, "--F3b"))        fprintf(ofp, "# HMM Fwd bias P threshold:              <= %g\n", esl_opt_GetReal(go, "--F3b"));
   if (esl_opt_IsUsed(go, "--F4"))         fprintf(ofp, "# HMM glocal Fwd filter P threshold:     <= %g\n", esl_opt_GetReal(go, "--F4"));
   if (esl_opt_IsUsed(go, "--F4b"))        fprintf(ofp, "# HMM glocal Fwd bias P threshold:       <= %g\n", esl_opt_GetReal(go, "--F4b"));
+  if (esl_opt_IsUsed(go, "--F4bsplit"))   fprintf(ofp, "# HMM gFwd bias window split P thresh:   <= %g\n", esl_opt_GetReal(go, "--F4bsplit"));
   if (esl_opt_IsUsed(go, "--F5"))         fprintf(ofp, "# HMM env defn filter P threshold:       <= %g\n", esl_opt_GetReal(go, "--F5"));
   if (esl_opt_IsUsed(go, "--F5b"))        fprintf(ofp, "# HMM env defn bias   P threshold:       <= %g\n", esl_opt_GetReal(go, "--F5b"));
   if (esl_opt_IsUsed(go, "--F6"))         fprintf(ofp, "# CM CYK filter P threshold:             <= %g\n", esl_opt_GetReal(go, "--F6"));
