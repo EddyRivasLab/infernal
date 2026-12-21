@@ -106,7 +106,6 @@
 1 exercise  bug/i64-el-dneg        !testsuite/bug-i64.pl! @src/cmbuild@ @src/cmalign@ !testsuite/bug-i64.sto!
 1 exercise  bug/i66-doctor-rprefix !testsuite/bug-i66.pl! @src/cmbuild@ !testsuite/bug-i66.sto!
 1 exercise  bug/degen-pair-struct  !testsuite/bug-degen-pair.pl! @src/cmbuild@ !testsuite/bug-degen-pair.sto!
-1 exercise  bug/illegal-letter     !testsuite/bug-illegal-letter.pl! @src/cmsearch@ @src/cmalign@ !testsuite/tRNA.c.cm!
 1 exercise  bug/sscons-ext-wuss    !testsuite/sscons-exterior-wuss.pl! @src/cmbuild@ @src/cmalign@ @src/cmemit@
 1 exercise  bug/eweight-bracket    !testsuite/bug-eweight-bracket.pl! @src/cmbuild@ !testsuite/bug-eweight-bracket.sto!
 1 exercise  bug/clen-maxm           !testsuite/bug-clen-maxm.pl! @src/cmstat@ !testsuite/4.c.cm!
@@ -116,6 +115,7 @@
 1 exercise  iss40-incT            !testsuite/iss40-incT.pl! @src/cmsearch@ !testsuite/iss40.cm! !testsuite/iss40.fa!
 1 exercise  iss42-bld-refine-frg  !testsuite/iss42-bld-refine-frg.pl! @src/cmbuild@ !testsuite/iss42.sto!
 1 exercise  iss87-trunc-collapse  !testsuite/iss87-trunc-collapse.pl! @src/cmalign@ !testsuite/tRNA.c.cm! !testsuite/iss87.fa!
+1 exercise  iss100-illegal-letter !testsuite/iss100-illegal-letter.pl! @src/cmsearch@ @src/cmalign@ !testsuite/tRNA.c.cm!
 
 ################################################################
 # Option tests

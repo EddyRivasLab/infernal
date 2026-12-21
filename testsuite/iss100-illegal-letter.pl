@@ -1,7 +1,8 @@
 #! /usr/bin/perl
 
-# bug: cmsearch and cmalign silently accepted a letter that is not an
-# RNA/DNA residue code (e.g. J) in a sequence file.
+# github issue 100 - cmsearch and cmalign silently accepted a letter
+#                    that is not an RNA/DNA residue code (e.g. J) in
+#                    a sequence file.
 #
 # They opened the sequence file in text mode and read it into digital
 # sequences. On that path Easel counted residues with the text-mode
@@ -21,7 +22,7 @@
 # EPN, Thu Dec 17 2026 (w/Claude)
 #
 
-$usage = "perl bug-illegal-letter.pl <cmsearch> <cmalign> <testsuite/tRNA.c.cm>\n";
+$usage = "perl iss100-illegal-letter.pl <cmsearch> <cmalign> <testsuite/tRNA.c.cm>\n";
 if ($#ARGV != 2) { die "Wrong argument number.\n$usage"; }
 
 $cmsearch = shift;

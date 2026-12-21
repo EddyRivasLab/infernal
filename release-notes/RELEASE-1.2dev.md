@@ -348,7 +348,7 @@
    off by one per dropped letter; `cmalign` dropped it but still
    counted it, so the aligned sequence ended with residues read from
    past its end. Both now stop with an "illegal character" error, as
-   `cmscan` already did (github issue #N). Both programs now read
+   `cmscan` already did (github issue #100). Both programs now read
    sequence files in digital mode, which newer Easel versions require.
 
  * consensus structure lines now annotate single-stranded positions
