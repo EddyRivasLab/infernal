@@ -8796,6 +8796,11 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   int      yvalid_ct;          /* for keeping track of which children are valid */
   int      jp_0;               /* L offset in ROOT_S's (v==0) j band */
   int      Lp_0;               /* L offset in ROOT_S's (v==0) d band */
+  int     *vhdnA = NULL;       /* [0..jmax[v]-jmin[v]] d band limits of v in the non-insert block (brief 26_0821-234) */
+  int     *vhdxA = NULL;
+  int      vhdn, vhdx;         /* d band limits for state v at the current j (IL/IR blocks) */
+  int      yhdnA[MAXCONNECT];  /* [0..yvalid_ct-1] d band limits for valid child yvalidA[] at the current j (IL/IR blocks) */
+  int      yhdxA[MAXCONNECT];  /* (brief 26_0821-234: looked up once per j, not once per (d, y)) */
 
   /* variables related to truncated alignment (not in cm_InsideAlignHB()) */
   char     mode = TRMODE_UNKNOWN;  /* truncation mode for obtaining optimal score <ret_sc> */
@@ -8851,6 +8856,8 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   /* yvalidA[0..cnum[v]] will hold TRUE for states y for which a transition is legal 
    * (some transitions are impossible due to the bands) */
   ESL_ALLOC(yvalidA, sizeof(int) * MAXCONNECT);
+  ESL_ALLOC(vhdnA, sizeof(int) * (L+1)); /* jmax[v]-jmin[v]+1 <= L+1 */
+  ESL_ALLOC(vhdxA, sizeof(int) * (L+1));
   esl_vec_ISet(yvalidA, MAXCONNECT, FALSE);
 
   /* initialize all cells of the matrix to IMPOSSIBLE */
@@ -8960,15 +8967,14 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	if(do_R_v) Ralpha[v][jp_v][0] = 0.; /* for End states, d must be 0 */
       }
     }
-    else if(cm->sttype[v] == IL_st || cm->sttype[v] == ML_st) { 
+    else if(cm->sttype[v] == IL_st) { 
       /* update {J,L,R}alpha[v][jp_v][dp_v] cells, for IL states, loop
        * nesting order is: for j { for d { for y { } } } because they
        * can self transit, and a {J,L,R}alpha[v][j][d] cell must be
        * complete (that is we must have looked at all children y)
        * before can start calc'ing for {J,L,R}alpha[v][j][d+1] 
-       * We could be slightly more efficient if we separated out 
-       * MR from IR b/c self-transits in MRs are impossible, but 
-       * we don't do that here. */
+       * ML states, which cannot self transit, are handled with the
+       * more efficient nesting order below, with MR states. */
       if(! StateIsDetached(cm, v)) { /* if we're detached (unreachable), leave all {J,L,R}alpha values as they were initialized, as IMPOSSIBLE */
 	for (j = jmin[v]; j <= jmax[v]; j++) {
 	  jp_v = j - jmin[v];
@@ -8977,11 +8983,11 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	
 	  /* determine which children y we can legally transit to for v, j */
 	  for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++) 
-	    if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset; /* is j-sdr valid for state y? */
+	    if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j-sdr valid for state y? */
 	
-	  for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
+	  for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
 	    i    = j - d + 1;
-	    dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	    dp_v = d - vhdn;  /* d index for state v in alpha */
 
 	    /* We need to treat R differently from and J and L here, by
 	     * doing separate 'for (yoffset...' loops for J and R
@@ -8998,10 +9004,10 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		if(do_J_y || do_L_y) { 
 		  jp_y_sdr = j - jmin[y] - sdr;
 		
-		  if((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) { /* make sure d is valid for this v, j and y */
-		    dp_y_sd = d - sd - hd_min(cp9b, y, jp_y_sdr);
+		  if((d-sd) >= yhdnA[yvalid_idx] && (d-sd) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		    dp_y_sd = d - sd - yhdnA[yvalid_idx];
 		    ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v)     - hd_min(cp9b, v, jp_v))));
-		    ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (hd_max(cp9b, y, jp_y_sdr) - hd_min(cp9b, y, jp_y_sdr))));
+		    ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		    if(do_J_v && do_J_y) Jalpha[v][jp_v][dp_v] = FLogsum(Jalpha[v][jp_v][dp_v], Jalpha[y][jp_y_sdr][dp_y_sd] + tsc_v[yoffset]);
 		    if(do_L_v && do_L_y) Lalpha[v][jp_v][dp_v] = FLogsum(Lalpha[v][jp_v][dp_v], Lalpha[y][jp_y_sdr][dp_y_sd] + tsc_v[yoffset]);
 		  }
@@ -9029,10 +9035,10 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		  jp_y_sdr = j - jmin[y] - sdr;
 		
 		  /* we use 'd' and 'dp_y' here, not 'd-sd' and 'dp_y_sd' (which we used in the corresponding loop for J,L above) */
-		  if((d) >= hd_min(cp9b, y, jp_y_sdr) && (d) <= hd_max(cp9b, y, jp_y_sdr)) { /* make sure d is valid for this v, j and y */
-		    dp_y = d - hd_min(cp9b, y, jp_y_sdr);
+		  if((d) >= yhdnA[yvalid_idx] && (d) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		    dp_y = d - yhdnA[yvalid_idx];
 		    ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v)     - hd_min(cp9b, v, jp_v))));
-		    ESL_DASSERT1((dp_y    >= 0 && dp_y     <= (hd_max(cp9b, y, jp_y_sdr) - hd_min(cp9b, y, jp_y_sdr))));
+		    ESL_DASSERT1((dp_y    >= 0 && dp_y     <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		    if(do_J_y) Ralpha[v][jp_v][dp_v] = FLogsum(Ralpha[v][jp_v][dp_v], Jalpha[y][jp_y_sdr][dp_y] + tsc_v[yoffset]);
 		    if(do_R_y) Ralpha[v][jp_v][dp_v] = FLogsum(Ralpha[v][jp_v][dp_v], Ralpha[y][jp_y_sdr][dp_y] + tsc_v[yoffset]);
 		  }
@@ -9044,15 +9050,14 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	}
       } /* end of if(! StateIsDetached(cm, v) */
     }
-    else if(cm->sttype[v] == IR_st || cm->sttype[v] == MR_st) { 
+    else if(cm->sttype[v] == IR_st) { 
       /* update {J,L,R}alpha[v][jp_v][dp_v] cells, for IR states, loop
        * nesting order is: for j { for d { for y { } } } because they
        * can self transit, and a {J,L,R}alpha[v][j][d] cell must be
        * complete (that is we must have looked at all children y)
        * before can start calc'ing for {J,L,R}alpha[v][j][d+1].
-       * We could be slightly more efficient if we separated out 
-       * MR from IR b/c self-transits in MRs are impossible, but 
-       * we don't do that here. */
+       * MR states, which cannot self transit, are handled with the
+       * more efficient nesting order below, with ML states. */
 
       if(! StateIsDetached(cm, v)) { /* if we're detached (unreachable), leave all {J,L,R}alpha values as they were initialized, as IMPOSSIBLE */
       /* The first MR_st/IR_st 'for (j...' loop is for J and R matrices which use the same set of j values */
@@ -9064,10 +9069,10 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	  
 	    /* determine which children y we can legally transit to for v, j */
 	    for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++) 
-	      if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset; /* is j-sdr is valid for state y? */
+	      if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j-sdr is valid for state y? */
 	  
-	    for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
-	      dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	    for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
+	      dp_v = d - vhdn;  /* d index for state v in alpha */
 	    
 	      /* We need to treat L differently from and J and R here, by
 	       * doing separate 'for (yoffset...' loops for J because we
@@ -9083,10 +9088,10 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		if(do_J_y || do_R_y) { 
 		  jp_y_sdr = j - jmin[y] - sdr;
 		
-		  if((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) { /* make sure d is valid for this v, j and y */
-		    dp_y_sd = d - sd - hd_min(cp9b, y, jp_y_sdr);
+		  if((d-sd) >= yhdnA[yvalid_idx] && (d-sd) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		    dp_y_sd = d - sd - yhdnA[yvalid_idx];
 		    ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v)     - hd_min(cp9b, v, jp_v))));
-		    ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (hd_max(cp9b, y, jp_y_sdr) - hd_min(cp9b, y, jp_y_sdr))));
+		    ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		    if(do_J_v && do_J_y) Jalpha[v][jp_v][dp_v] = FLogsum(Jalpha[v][jp_v][dp_v], Jalpha[y][jp_y_sdr][dp_y_sd] + tsc_v[yoffset]);
 		    if(do_R_v && do_R_y) Ralpha[v][jp_v][dp_v] = FLogsum(Ralpha[v][jp_v][dp_v], Ralpha[y][jp_y_sdr][dp_y_sd] + tsc_v[yoffset]);
 		  }
@@ -9113,10 +9118,10 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	    /* determine which children y we can legally transit to for v, j */
 	    /* we use 'j' and not 'j_sdr' here for the L matrix, differently from J and R matrices above */
 	    for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++) 
-	      if(j >= jmin[y] && j <= jmax[y]) yvalidA[yvalid_ct++] = yoffset; /* is j is valid for state y? */
+	      if(j >= jmin[y] && j <= jmax[y]) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j is valid for state y? */
 	  
-	    for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
-	      dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	    for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
+	      dp_v = d - vhdn;  /* d index for state v in alpha */
 	    
 	      for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) { /* for each valid child y, for v, j */
 		/* Note if we're an IL state, we can't self transit in R mode, this was ensured above when we set up yvalidA[] (xref:ELN3,p5)*/
@@ -9129,16 +9134,136 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		  jp_y = j - jmin[y];
 	      
 		  /* we use 'd' and 'dp_y' here, not 'd-sd' and 'dp_y_sd' (which we used in the corresponding loop for J,R above) */
-		  if((d) >= hd_min(cp9b, y, jp_y) && (d) <= hd_max(cp9b, y, jp_y)) { /* make sure d is valid for this v, j and y */
-		    dp_y = d - hd_min(cp9b, y, jp_y);
+		  if((d) >= yhdnA[yvalid_idx] && (d) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		    dp_y = d - yhdnA[yvalid_idx];
 		    ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v) - hd_min(cp9b, v, jp_v))));
-		    ESL_DASSERT1((dp_y    >= 0 && dp_y     <= (hd_max(cp9b, y, jp_y) - hd_min(cp9b, y, jp_y))));
+		    ESL_DASSERT1((dp_y    >= 0 && dp_y     <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		    if(do_J_y) Lalpha[v][jp_v][dp_v] = FLogsum(Lalpha[v][jp_v][dp_v], Jalpha[y][jp_y][dp_y] + tsc_v[yoffset]);
 		    if(do_L_y) Lalpha[v][jp_v][dp_v] = FLogsum(Lalpha[v][jp_v][dp_v], Lalpha[y][jp_y][dp_y] + tsc_v[yoffset]);
 		  }
 		}
 	      } /* end of for (yvalid_idx = 0... loop */
 	      Lalpha[v][jp_v][dp_v] = ESL_MAX(Lalpha[v][jp_v][dp_v], IMPOSSIBLE);
+	    }
+	  }
+	}
+      } /* end of if(! StateIsDetached(cm, v)) */
+    }
+    else if(cm->sttype[v] == ML_st || cm->sttype[v] == MR_st) {
+      /* ML and MR states cannot self transit, so (as for MP, D and S
+       * states below) all cells in {J,L,R}alpha[v] depend only on
+       * alpha[y] for previously calc'ed y, and we can use the more
+       * efficient nesting order: for y { for j { for d { } } }.
+       *
+       * This gives the same result as the for j { for d { for y { } } }
+       * order still used for IL and IR states: each cell sees its
+       * children y in the same (increasing) order, and the emission
+       * score and the IMPOSSIBLE floor are applied after all children,
+       * so the operations on each cell are the same and in the same
+       * order (brief 26_0821-234).
+       *
+       * The J deck and the deck in which v emits (L for ML, R for MR)
+       * use j-sdr and d-sd in y; the deck in which v is silent (R for
+       * ML, L for MR) uses j and d in y.
+       */
+      if(! StateIsDetached(cm, v)) { /* if we're detached (unreachable), leave all {J,L,R}alpha values as they were initialized, as IMPOSSIBLE */
+	int      is_ml  = (cm->sttype[v] == ML_st) ? TRUE : FALSE;
+	int      do_E_v = is_ml ? do_L_v : do_R_v;  /* must we fill the deck in which v emits? */
+	int      do_S_v = is_ml ? do_R_v : do_L_v;  /* must we fill the deck in which v is silent? */
+	int      do_E_y, do_S_y;                    /* same, for child y */
+	float ***Ealpha = is_ml ? Lalpha : Ralpha;  /* the deck in which v emits */
+	float ***Salpha = is_ml ? Ralpha : Lalpha;  /* the deck in which v is silent */
+	int      hdn_v, hdx_v, hdn_y, hdx_y;        /* d band limits for v and y at the current j */
+	
+	/* v's d band at each j in its j band, computed once for this v */
+	for (jp_v = 0; jp_v <= jmax[v] - jmin[v]; jp_v++) { 
+	  vhdnA[jp_v] = hd_min(cp9b, v, jp_v);
+	  vhdxA[jp_v] = hd_max(cp9b, v, jp_v);
+	}
+
+	for (y = cm->cfirst[v]; y < (cm->cfirst[v] + cm->cnum[v]); y++) {
+	  do_J_y  = cp9b->Jvalid[y] ? TRUE : FALSE;
+	  do_E_y  = is_ml ? (cp9b->Lvalid[y] && fill_L) : (cp9b->Rvalid[y] && fill_R);
+	  do_S_y  = is_ml ? (cp9b->Rvalid[y] && fill_R) : (cp9b->Lvalid[y] && fill_L);
+	  yoffset = y - cm->cfirst[v];
+	  tsc     = tsc_v[yoffset];
+
+	  /* J deck, and the deck in which v emits */
+	  if((do_J_v && do_J_y) || (do_E_v && do_E_y)) {
+	    /* j must satisfy: jmin[v] <= j <= jmax[v] and jmin[y] <= j-sdr <= jmax[y] */
+	    jn = ESL_MAX(jmin[v], jmin[y]+sdr);
+	    jx = ESL_MIN(jmax[v], jmax[y]+sdr);
+	    for (j = jn; j <= jx; j++) {
+	      jp_v     = j - jmin[v];
+	      jp_y_sdr = j - jmin[y] - sdr;
+	      hdn_v    = vhdnA[jp_v];
+	      hdx_v    = vhdxA[jp_v];
+	      hdn_y    = hd_min(cp9b, y, jp_y_sdr);
+	      hdx_y    = hd_max(cp9b, y, jp_y_sdr);
+	      /* d must satisfy: hdmin[v] <= d <= hdmax[v] and hdmin[y] <= d-sd <= hdmax[y] */
+	      dn       = ESL_MAX(hdn_v, hdn_y + sd);
+	      dx       = ESL_MIN(hdx_v, hdx_y + sd);
+	      dpn      = dn - hdn_v;
+	      dpx      = dx - hdn_v;
+	      dp_y_sd  = dn - hdn_y - sd;
+	      for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y_sd++) {
+		ESL_DASSERT1((dp_v    >= 0 && dp_v    <= (hdx_v - hdn_v)));
+		ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd <= (hdx_y - hdn_y)));
+		if(do_J_v && do_J_y) Jalpha[v][jp_v][dp_v] = FLogsum(Jalpha[v][jp_v][dp_v], Jalpha[y][jp_y_sdr][dp_y_sd] + tsc);
+		if(do_E_v && do_E_y) Ealpha[v][jp_v][dp_v] = FLogsum(Ealpha[v][jp_v][dp_v], Ealpha[y][jp_y_sdr][dp_y_sd] + tsc);
+	      }
+	    }
+	  }
+
+	  /* the deck in which v is silent: J and same-deck children,
+	   * using 'j' and 'd' in y, not 'j-sdr' and 'd-sd'
+	   */
+	  if(do_S_v && (do_J_y || do_S_y)) { /* ML/MR cannot self transit, so y != v */
+	    /* j must satisfy: jmin[v] <= j <= jmax[v] and jmin[y] <= j <= jmax[y] */
+	    jn = ESL_MAX(jmin[v], jmin[y]);
+	    jx = ESL_MIN(jmax[v], jmax[y]);
+	    for (j = jn; j <= jx; j++) {
+	      jp_v  = j - jmin[v];
+	      jp_y  = j - jmin[y];
+	      hdn_v = vhdnA[jp_v];
+	      hdx_v = vhdxA[jp_v];
+	      hdn_y = hd_min(cp9b, y, jp_y);
+	      hdx_y = hd_max(cp9b, y, jp_y);
+	      /* d must satisfy: hdmin[v] <= d <= hdmax[v] and hdmin[y] <= d <= hdmax[y] */
+	      dn    = ESL_MAX(hdn_v, hdn_y);
+	      dx    = ESL_MIN(hdx_v, hdx_y);
+	      dpn   = dn - hdn_v;
+	      dpx   = dx - hdn_v;
+	      dp_y  = dn - hdn_y;
+	      for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y++) {
+		ESL_DASSERT1((dp_v >= 0 && dp_v <= (hdx_v - hdn_v)));
+		ESL_DASSERT1((dp_y >= 0 && dp_y <= (hdx_y - hdn_y)));
+		if(do_J_y) Salpha[v][jp_v][dp_v] = FLogsum(Salpha[v][jp_v][dp_v], Jalpha[y][jp_y][dp_y] + tsc);
+		if(do_S_y) Salpha[v][jp_v][dp_v] = FLogsum(Salpha[v][jp_v][dp_v], Salpha[y][jp_y][dp_y] + tsc);
+	      }
+	    }
+	  }
+	} /* end of for (y = cm->cfirst[v]... loop */
+
+	/* add in emission score, and ensure all cells are >= IMPOSSIBLE */
+	if(do_J_v || do_E_v || do_S_v) {
+	  for (j = jmin[v]; j <= jmax[v]; j++) {
+	    jp_v  = j - jmin[v];
+	    hdn_v = vhdnA[jp_v];
+	    hdx_v = vhdxA[jp_v];
+	    i     = j - hdn_v + 1;
+	    for (d = hdn_v, dp_v = 0; d <= hdx_v; d++, dp_v++, i--) {
+	      if(do_J_v) {
+		Jalpha[v][jp_v][dp_v] += is_ml ? esc_v[dsq[i]] : esc_v[dsq[j]];
+		Jalpha[v][jp_v][dp_v] = ESL_MAX(Jalpha[v][jp_v][dp_v], IMPOSSIBLE);
+	      }
+	      if(do_E_v) {
+		Ealpha[v][jp_v][dp_v] = (d >= 2) ? Ealpha[v][jp_v][dp_v] + (is_ml ? esc_v[dsq[i]] : esc_v[dsq[j]]) : (is_ml ? esc_v[dsq[i]] : esc_v[dsq[j]]);
+		Ealpha[v][jp_v][dp_v] = ESL_MAX(Ealpha[v][jp_v][dp_v], IMPOSSIBLE);
+	      }
+	      if(do_S_v) {
+		Salpha[v][jp_v][dp_v] = ESL_MAX(Salpha[v][jp_v][dp_v], IMPOSSIBLE);
+	      }
 	    }
 	  }
 	}
@@ -9591,6 +9716,8 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   if(ret_sc   != NULL) *ret_sc   = sc;
 
   free(el_scA);
+  free(vhdnA); vhdnA = NULL;
+  free(vhdxA); vhdxA = NULL;
   free(yvalidA);
 
   if(ret_sc != NULL) *ret_sc = sc;
@@ -9602,6 +9729,8 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   return eslOK;
 
  ERROR: 
+  if(vhdnA != NULL) free(vhdnA);
+  if(vhdxA != NULL) free(vhdxA);
   ESL_FAIL(status, errbuf, "Memory allocation error.\n");
 }
 
@@ -10353,6 +10482,11 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   int      Lp;                 /* L index also changes depending on state */
   int      jp_0;               /* L offset in ROOT_S's (v==0) j band */
   int      Lp_0;               /* L offset in ROOT_S's (v==0) d band */
+  int     *vhdnA = NULL;       /* [0..jmax[v]-jmin[v]] d band limits of v in the non-insert block (brief 26_0821-234) */
+  int     *vhdxA = NULL;
+  int      vhdn, vhdx;         /* d band limits for state v at the current j (IL/IR blocks) */
+  int      yhdnA[MAXCONNECT];  /* [0..yvalid_ct-1] d band limits for valid child yvalidA[] at the current j (IL/IR blocks) */
+  int      yhdxA[MAXCONNECT];  /* (brief 26_0821-234: looked up once per j, not once per (d, y)) */
 
   /* other variables used in truncated version, but not standard version (not in cm_OptAccAlign()) */
   int   b = 0;		    /* best truncated entry state */
@@ -10489,6 +10623,8 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
    * (some transitions are impossible due to the bands) 
    */
   ESL_ALLOC(yvalidA, sizeof(int) * MAXCONNECT);
+  ESL_ALLOC(vhdnA, sizeof(int) * (L+1)); /* jmax[v]-jmin[v]+1 <= L+1 */
+  ESL_ALLOC(vhdxA, sizeof(int) * (L+1));
   esl_vec_ISet(yvalidA, MAXCONNECT, FALSE);
 
   /* Main recursion */
@@ -10537,15 +10673,14 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
     }
     /* note there's no E state update here, those cells all remain IMPOSSIBLE */
 
-    if(cm->sttype[v] == IL_st || cm->sttype[v] == ML_st) { 
-      /* update alpha[v][j][d] cells, for IL and ML states, loop
+    if(cm->sttype[v] == IL_st) { 
+      /* update alpha[v][j][d] cells, for IL states, loop
        * nesting order is: for j { for d { for y { } } } because they
        * can self transit, and a alpha[v][j][d] cell must be complete
        * (that is we must have looked at all children y) before can
-       * start calc'ing for alpha[v][j][d+1] We do ML states as well
-       * as IL states b/c they follow the same rules. We could possibly
-       * separate them out and get a small speedup, but I don't think
-       * it's worth further complicating the code.
+       * start calc'ing for alpha[v][j][d+1]. ML states, which cannot
+       * self transit, are handled with the more efficient nesting
+       * order below, with MR states.
        */
       
       /* In TrCYK: we need to treat R differently from and J and L
@@ -10563,16 +10698,16 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	    for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
 	      yoffset = (yctr + nins_v) % cm->cnum[v]; /* special y ordering for TrOptAcc, consider consensus state first, not inserts */
 	      y = cm->cfirst[v] + yoffset;
-	      if(j >= jmin[y] && j <= jmax[y]) yvalidA[yvalid_ct++] = yoffset; /* is j valid for state y? */
+	      if(j >= jmin[y] && j <= jmax[y]) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j valid for state y? */
 	    }
 
 	    if(do_J_v || do_L_v) { 
 	      i = j - hd_min(cp9b, v, jp_v) + 1;
-	      for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++, i--) { /* for each valid d for v, j */
+	      for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++, i--) { /* for each valid d for v, j */
 		assert(i >= imin[v] && i <= imax[v]);
 		ESL_DASSERT1((i >= imin[v] && i <= imax[v]));
 		ip_v = i - imin[v];         /* i index for state v in emit_mx->{J,L}l_pp */
-		dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+		dp_v = d - vhdn;  /* d index for state v in alpha */
 		
 		for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) { /* for each valid child y, for v, j */
 		  yoffset = yvalidA[yvalid_idx];
@@ -10582,10 +10717,10 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		  do_L_y = cp9b->Lvalid[y] && fill_L ? TRUE : FALSE;
 		  
 		  if(do_J_y || do_L_y) { 
-		    if((d-sd) >= hd_min(cp9b, y, jp_y) && (d-sd) <= hd_max(cp9b, y, jp_y)) { /* make sure d is valid for this v, j and y */
-		      dp_y_sd = d - hd_min(cp9b, y, jp_y) - sd;
+		    if((d-sd) >= yhdnA[yvalid_idx] && (d-sd) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		      dp_y_sd = d - yhdnA[yvalid_idx] - sd;
 		      ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v) - hd_min(cp9b, v, jp_v))));
-		      ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (hd_max(cp9b, y, jp_y) - hd_min(cp9b, y, jp_y))));
+		      ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		      if(do_J_v && do_J_y) { 
 			if ((sc = Jalpha[y][jp_y][dp_y_sd]) > Jalpha[v][jp_v][dp_v]) { 
 			  Jalpha[v][jp_v][dp_v]   = sc; 
@@ -10632,8 +10767,8 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	    }
 	    /* handle R separately */
 	    if(do_R_v) { 
-	      for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
-		dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	      for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
+		dp_v = d - vhdn;  /* d index for state v in alpha */
 		
 		for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) { /* for each valid child y, for v, j */
 		  yoffset = yvalidA[yvalid_idx];
@@ -10644,8 +10779,8 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		  
 		  if((do_J_y || do_R_y) && (y != v)) { /* (y != v) part is to disallow IL self transits in R mode */
 		    /* note we use 'd', not 'd_sd' (which we used in the corresponding loop for J,L above) */
-		    if(d >= hd_min(cp9b, y, jp_y) && d <= hd_max(cp9b, y, jp_y)) { /* make sure d is valid for this v, j and y */
-		      dp_y = d - hd_min(cp9b, y, jp_y);
+		    if(d >= yhdnA[yvalid_idx] && d <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		      dp_y = d - yhdnA[yvalid_idx];
 		      ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v) - hd_min(cp9b, v, jp_v))));
 		      if(do_J_y) { 
 			if ((sc = Jalpha[y][jp_y][dp_y]) > Ralpha[v][jp_v][dp_v]) { 
@@ -10669,17 +10804,15 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	  } /* end of for j loop */
 	} 
       } /* end of if(! StateIsDetached(cm,v )) */
-    } /* end of if IL/ML state */
-    else if(cm->sttype[v] == IR_st || cm->sttype[v] == MR_st) { 
-      /* update alpha[v][j][d] cells, for IR and MR states, loop
+    } /* end of if IL state */
+    else if(cm->sttype[v] == IR_st) { 
+      /* update alpha[v][j][d] cells, for IR states, loop
        * nesting order is: for j { for d { for y { } } } because they
        * can self transit, and a alpha[v][j][d] cell must be complete
        * (that is we must have looked at all children y) before can
-       * start calc'ing for alpha[v][j][d+1].  We do MR states as well
-       * as IR states here b/c they follow the same rules. We could
-       * possibly separate them out and get a small speedup, but I
-       * don't think it's worth further complicating the code.  and
-       * we're not worried about efficiency here.
+       * start calc'ing for alpha[v][j][d+1]. MR states, which cannot
+       * self transit, are handled with the more efficient nesting
+       * order below, with ML states.
        */
 
       /* In TrCYK: we need to treat L differently from and J and R
@@ -10699,12 +10832,12 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	    for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
 	      yoffset = (yctr + nins_v) % cm->cnum[v]; /* special y ordering for TrOptAcc, consider consensus state first, not inserts */
 	      y = cm->cfirst[v] + yoffset;
-	      if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset; /* is j-sdr valid for state y? */
+	      if((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j-sdr valid for state y? */
 	    }
 	    
 	    if(do_J_v || do_R_v) { 
-	      for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
-		dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	      for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
+		dp_v = d - vhdn;  /* d index for state v in alpha */
 		for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) { /* for each valid child y, for v, j */
 		  yoffset = yvalidA[yvalid_idx];
 		  y = cm->cfirst[v] + yoffset;
@@ -10713,10 +10846,10 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		  do_R_y = cp9b->Rvalid[y] && fill_R ? TRUE : FALSE;
 		  
 		  if(do_J_y || do_R_y) { 
-		    if((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) { /* make sure d is valid for this v, j and y */
-		      dp_y_sd = d - hd_min(cp9b, y, jp_y_sdr) - sd;
+		    if((d-sd) >= yhdnA[yvalid_idx] && (d-sd) <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		      dp_y_sd = d - yhdnA[yvalid_idx] - sd;
 		      ESL_DASSERT1((dp_v    >= 0 && dp_v     <= (hd_max(cp9b, v, jp_v)     - hd_min(cp9b, v, jp_v))));
-		      ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (hd_max(cp9b, y, jp_y_sdr) - hd_min(cp9b, y, jp_y_sdr))));
+		      ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd  <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		      if(do_J_v && do_J_y) { 
 			if ((sc = Jalpha[y][jp_y_sdr][dp_y_sd]) > Jalpha[v][jp_v][dp_v]) { 
 			  Jalpha[v][jp_v][dp_v]   = sc; 
@@ -10770,11 +10903,11 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	      for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
 		yoffset = (yctr + nins_v) % cm->cnum[v]; /* special y ordering for TrOptAcc, consider consensus state first, not inserts */
 		y = cm->cfirst[v] + yoffset;
-		if(j >= jmin[y] && j <= jmax[y]) yvalidA[yvalid_ct++] = yoffset; /* is j valid for state y? */
+		if(j >= jmin[y] && j <= jmax[y]) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j - jmin[y]); yvalidA[yvalid_ct++] = yoffset; } /* is j valid for state y? */
 	      }
 
-	      for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) { /* for each valid d for v, j */
-		dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha */
+	      for (vhdn = hd_min(cp9b, v, jp_v), vhdx = hd_max(cp9b, v, jp_v), d = vhdn; d <= vhdx; d++) { /* for each valid d for v, j */
+		dp_v = d - vhdn;  /* d index for state v in alpha */
 		for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) { /* for each valid child y, for v, j */
 		  yoffset = yvalidA[yvalid_idx];
 		  y = cm->cfirst[v] + yoffset;
@@ -10784,10 +10917,10 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		  
 		  /* note we use 'd' and not 'd-sd' below because IR/MR are silent in L marginal mode */
 		  if((do_J_y || do_L_y) && (y != v)) { /* (y != v) part is to disallow IR self transits in L mode */
-		    if(d >= hd_min(cp9b, y, jp_y) && d <= hd_max(cp9b, y, jp_y)) { /* make sure d is valid for this v, j and y */
-		      dp_y = d - hd_min(cp9b, y, jp_y) ;
+		    if(d >= yhdnA[yvalid_idx] && d <= yhdxA[yvalid_idx]) { /* make sure d is valid for this v, j and y */
+		      dp_y = d - yhdnA[yvalid_idx] ;
 		      ESL_DASSERT1((dp_v >= 0 && dp_v  <= (hd_max(cp9b, v, jp_v) - hd_min(cp9b, v, jp_v))));
-		      ESL_DASSERT1((dp_y >= 0 && dp_y  <= (hd_max(cp9b, y, jp_y) - hd_min(cp9b, y, jp_y))));
+		      ESL_DASSERT1((dp_y >= 0 && dp_y  <= (yhdxA[yvalid_idx] - yhdnA[yvalid_idx])));
 		      if(do_J_y) { 
 			if ((sc = Jalpha[y][jp_y][dp_y]) > Lalpha[v][jp_v][dp_v]) { 
 			  Lalpha[v][jp_v][dp_v]   = sc; 
@@ -10810,7 +10943,179 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	  }
 	}
       } /* end of if(! StateIsDetached(cm, v)) */
-    } /* end of if IR/MR state */
+    } /* end of if IR state */
+    else if(cm->sttype[v] == ML_st || cm->sttype[v] == MR_st) {
+      /* ML and MR states cannot self transit, so (as for MP, D and S
+       * states below) all cells in alpha[v] depend only on alpha[y]
+       * for previously calc'ed y, and we can use the more efficient
+       * nesting order: for y { for j { for d { } } }.
+       *
+       * This gives the same result as the for j { for d { for y { } } }
+       * order still used for IL and IR states: each cell sees its
+       * children y in the same (special TrOptAcc) order, so the same
+       * child wins ties and sets the shadow matrix, and the emission
+       * posterior, the IMPOSSIBLE floor and the USED_EL/USED_TRUNC_END
+       * special cases are applied after all children, in the same
+       * order (brief 26_0821-234).
+       *
+       * The J deck and the deck in which v emits (L for ML, R for MR)
+       * use j-sdr and d-sd in y; the deck in which v is silent (R for
+       * ML, L for MR) uses j and d in y.
+       */
+      if(! StateIsDetached(cm, v)) { /* if we're detached (unreachable), leave all {J,L,R}alpha values as they were initialized, as IMPOSSIBLE */
+	if(do_J_v || do_L_v || do_R_v) {
+	  int      is_ml     = (cm->sttype[v] == ML_st) ? TRUE : FALSE;
+	  int      do_E_v    = is_ml ? do_L_v : do_R_v;                    /* must we fill the deck in which v emits? */
+	  int      do_S_v    = is_ml ? do_R_v : do_L_v;                    /* must we fill the deck in which v is silent? */
+	  int      do_E_y, do_S_y;                                         /* same, for child y */
+	  float ***Ealpha    = is_ml ? Lalpha   : Ralpha;                  /* the deck in which v emits */
+	  float ***Salpha    = is_ml ? Ralpha   : Lalpha;                  /* the deck in which v is silent */
+	  char  ***Eyshadow  = is_ml ? Lyshadow : Ryshadow;
+	  char  ***Syshadow  = is_ml ? Ryshadow : Lyshadow;
+	  char     E_offset  = is_ml ? TRMODE_L_OFFSET : TRMODE_R_OFFSET;
+	  char     S_offset  = is_ml ? TRMODE_R_OFFSET : TRMODE_L_OFFSET;
+	  int      hdn_v, hdx_v, hdn_y, hdx_y;                             /* d band limits for v and y at the current j */
+	  
+	  /* v's d band at each j in its j band, computed once for this v */
+	  for (jp_v = 0; jp_v <= jmax[v] - jmin[v]; jp_v++) { 
+	    vhdnA[jp_v] = hd_min(cp9b, v, jp_v);
+	    vhdxA[jp_v] = hd_max(cp9b, v, jp_v);
+	  }
+	  float    epp;                                                    /* emission posterior */
+
+	  for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
+	    yoffset = (yctr + nins_v) % cm->cnum[v]; /* special y ordering for TrOptAcc, consider consensus state first, not inserts */
+	    y = cm->cfirst[v] + yoffset;
+	    do_J_y = cp9b->Jvalid[y] ? TRUE : FALSE;
+	    do_E_y = is_ml ? (cp9b->Lvalid[y] && fill_L) : (cp9b->Rvalid[y] && fill_R);
+	    do_S_y = is_ml ? (cp9b->Rvalid[y] && fill_R) : (cp9b->Lvalid[y] && fill_L);
+
+	    /* J deck, and the deck in which v emits */
+	    if((do_J_v && do_J_y) || (do_E_v && do_E_y)) {
+	      /* j must satisfy: jmin[v] <= j <= jmax[v] and jmin[y] <= j-sdr <= jmax[y] */
+	      jn = ESL_MAX(jmin[v], jmin[y]+sdr);
+	      jx = ESL_MIN(jmax[v], jmax[y]+sdr);
+	      for (j = jn; j <= jx; j++) {
+		jp_v     = j - jmin[v];
+		jp_y_sdr = j - jmin[y] - sdr;
+		hdn_v    = vhdnA[jp_v];
+		hdx_v    = vhdxA[jp_v];
+		hdn_y    = hd_min(cp9b, y, jp_y_sdr);
+		hdx_y    = hd_max(cp9b, y, jp_y_sdr);
+		/* d must satisfy: hdmin[v] <= d <= hdmax[v] and hdmin[y] <= d-sd <= hdmax[y] */
+		dn       = ESL_MAX(hdn_v, hdn_y + sd);
+		dx       = ESL_MIN(hdx_v, hdx_y + sd);
+		dpn      = dn - hdn_v;
+		dpx      = dx - hdn_v;
+		dp_y_sd  = dn - hdn_y - sd;
+		for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y_sd++) {
+		  ESL_DASSERT1((dp_v    >= 0 && dp_v    <= (hdx_v - hdn_v)));
+		  ESL_DASSERT1((dp_y_sd >= 0 && dp_y_sd <= (hdx_y - hdn_y)));
+		  if(do_J_v && do_J_y) {
+		    if ((sc = Jalpha[y][jp_y_sdr][dp_y_sd]) > Jalpha[v][jp_v][dp_v]) {
+		      Jalpha[v][jp_v][dp_v]   = sc;
+		      Jyshadow[v][jp_v][dp_v] = yoffset + TRMODE_J_OFFSET;
+		    }
+		  }
+		  if(do_E_v && do_E_y) {
+		    if ((sc = Ealpha[y][jp_y_sdr][dp_y_sd]) > Ealpha[v][jp_v][dp_v]) {
+		      Ealpha[v][jp_v][dp_v]   = sc;
+		      Eyshadow[v][jp_v][dp_v] = yoffset + E_offset;
+		    }
+		  }
+		}
+	      }
+	    }
+
+	    /* the deck in which v is silent: J and same-deck children,
+	     * using 'j' and 'd' in y, not 'j-sdr' and 'd-sd'
+	     */
+	    if(do_S_v && (do_J_y || do_S_y)) { /* ML/MR cannot self transit, so y != v */
+	      /* j must satisfy: jmin[v] <= j <= jmax[v] and jmin[y] <= j <= jmax[y] */
+	      jn = ESL_MAX(jmin[v], jmin[y]);
+	      jx = ESL_MIN(jmax[v], jmax[y]);
+	      for (j = jn; j <= jx; j++) {
+		jp_v  = j - jmin[v];
+		jp_y  = j - jmin[y];
+		hdn_v = vhdnA[jp_v];
+		hdx_v = vhdxA[jp_v];
+		hdn_y = hd_min(cp9b, y, jp_y);
+		hdx_y = hd_max(cp9b, y, jp_y);
+		/* d must satisfy: hdmin[v] <= d <= hdmax[v] and hdmin[y] <= d <= hdmax[y] */
+		dn    = ESL_MAX(hdn_v, hdn_y);
+		dx    = ESL_MIN(hdx_v, hdx_y);
+		dpn   = dn - hdn_v;
+		dpx   = dx - hdn_v;
+		dp_y  = dn - hdn_y;
+		for (dp_v = dpn; dp_v <= dpx; dp_v++, dp_y++) {
+		  ESL_DASSERT1((dp_v >= 0 && dp_v <= (hdx_v - hdn_v)));
+		  ESL_DASSERT1((dp_y >= 0 && dp_y <= (hdx_y - hdn_y)));
+		  if(do_J_y) {
+		    if ((sc = Jalpha[y][jp_y][dp_y]) > Salpha[v][jp_v][dp_v]) {
+		      Salpha[v][jp_v][dp_v]   = sc;
+		      Syshadow[v][jp_v][dp_v] = yoffset + TRMODE_J_OFFSET;
+		    }
+		  }
+		  if(do_S_y) {
+		    if ((sc = Salpha[y][jp_y][dp_y]) > Salpha[v][jp_v][dp_v]) {
+		      Salpha[v][jp_v][dp_v]   = sc;
+		      Syshadow[v][jp_v][dp_v] = yoffset + S_offset;
+		    }
+		  }
+		}
+	      }
+	    }
+	  } /* end of for (yctr = 0... loop */
+
+	  /* add emission PP, the IMPOSSIBLE floor and the special cases */
+	  for (j = jmin[v]; j <= jmax[v]; j++) {
+	    jp_v  = j - jmin[v];
+	    hdn_v = vhdnA[jp_v];
+	    hdx_v = vhdxA[jp_v];
+	    i     = j - hdn_v + 1;
+	    for (d = hdn_v, dp_v = 0; d <= hdx_v; d++, dp_v++, i--) {
+	      if(is_ml && (do_J_v || do_E_v)) {
+		assert(i >= imin[v] && i <= imax[v]);
+		ESL_DASSERT1((i >= imin[v] && i <= imax[v]));
+	      }
+	      ip_v = i - imin[v]; /* i index for state v in emit_mx->{J,L}l_pp, used only for ML */
+	      if(do_J_v) {
+		epp = is_ml ? Jl_pp[v][ip_v] : Jr_pp[v][jp_v];
+		Jalpha[v][jp_v][dp_v]  = FLogsum(Jalpha[v][jp_v][dp_v], epp);
+		Jalpha[v][jp_v][dp_v]  = ESL_MAX(Jalpha[v][jp_v][dp_v], IMPOSSIBLE);
+		/* special case if local ends are off: explicitly disallow transitions to EL that require EL emissions
+		 * (we do allow an 'illegal' transition to EL in OptAcc but only if no EL emissions are req'd)
+		 */
+		if((! have_el) && Jyshadow[v][jp_v][dp_v] == USED_EL && d > sd) {
+		  Jalpha[v][jp_v][dp_v] = IMPOSSIBLE;
+		}
+	      }
+	      if(do_E_v) {
+		epp = is_ml ? Ll_pp[v][ip_v] : Rr_pp[v][jp_v];
+		if(d >= 2) {
+		  Ealpha[v][jp_v][dp_v] = FLogsum(Ealpha[v][jp_v][dp_v], epp);
+		  /* special case if local ends are off: explicitly disallow transitions to EL that require EL emissions *
+		   * (we do allow an 'illegal' transition to EL in OptAcc but only if no EL emissions are req'd)
+		   */
+		  if((! have_el) && Eyshadow[v][jp_v][dp_v] == USED_EL) {
+		    Ealpha[v][jp_v][dp_v] = IMPOSSIBLE;
+		  }
+		}
+		else {
+		  Ealpha[v][jp_v][dp_v]   = epp;
+		  Eyshadow[v][jp_v][dp_v] = USED_TRUNC_END;
+		}
+		Ealpha[v][jp_v][dp_v] = ESL_MAX(Ealpha[v][jp_v][dp_v], IMPOSSIBLE);
+	      }
+	      if(do_S_v) {
+		/* no residue was emitted if we're in the silent deck */
+		Salpha[v][jp_v][dp_v] = ESL_MAX(Salpha[v][jp_v][dp_v], IMPOSSIBLE);
+	      }
+	    }
+	  }
+	}
+      } /* end of if(! StateIsDetached(cm, v)) */
+    } /* end of if ML/MR state */
     else if(cm->sttype[v] == MP_st) { 
       /* MP states cannot self transit, this means that all cells in
        * alpha[v] are independent of each other, only depending on
@@ -11425,12 +11730,16 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   if(ret_b  != NULL) *ret_b  = b;    
   if(ret_pp != NULL) *ret_pp = pp;
 
+  free(vhdnA); vhdnA = NULL;
+  free(vhdxA); vhdxA = NULL;
   free(yvalidA);
 
   ESL_DPRINTF1(("#DEBUG: cm_TrOptAccAlignHB() return pp: %f\n", pp));
   return eslOK;
 
  ERROR:
+  if(vhdnA != NULL) free(vhdnA);
+  if(vhdxA != NULL) free(vhdxA);
   ESL_FAIL(status, errbuf, "out of memory");
   return status; /* NEVERREACHED */
 }
@@ -13310,6 +13619,14 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   int      dn, dx;             /* current minimum/maximum d allowed */
   int      jp_0;               /* L offset in ROOT_S's (v==0) j band */
   int      Lp_0;               /* L offset in ROOT_S's (v==0) d band */
+  int      vhdn, vhdx;         /* d band limits for state v at the current j (IL/IR block) */
+  int     *yhdn0A = NULL;      /* [0..pnum[v]-1] d band limits of parent plast[v]-p at j (IL/IR block, brief 26_0821-234) */
+  int     *yhdx0A = NULL;
+  int     *yhdn1A = NULL;      /* [0..pnum[v]-1] d band limits of parent plast[v]-p at j+StateRightDelta(parent) */
+  int     *yhdx1A = NULL;
+  int      maxpnum;            /* max over v of cm->pnum[v] */
+  int     *vhdnA = NULL;       /* [0..jmax[v]-jmin[v]] d band limits of v in the non-insert block (brief 26_0821-234) */
+  int     *vhdxA = NULL;
 
   /* variables related to truncated alignment (not in cm_CYKInsideAlignHB() */
   int      fill_L, fill_R, fill_T; /* must we fill in the L, R, and T matrices? */
@@ -13406,6 +13723,16 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
     }
   }
   /* done allocation/initialization */
+
+  /* per-parent d band arrays for the IL/IR block */
+  maxpnum = 1;
+  for(v = 0; v < cm->M; v++) maxpnum = ESL_MAX(maxpnum, cm->pnum[v]);
+  ESL_ALLOC(yhdn0A, sizeof(int) * maxpnum);
+  ESL_ALLOC(yhdx0A, sizeof(int) * maxpnum);
+  ESL_ALLOC(yhdn1A, sizeof(int) * maxpnum);
+  ESL_ALLOC(yhdx1A, sizeof(int) * maxpnum);
+  ESL_ALLOC(vhdnA, sizeof(int) * (L+1)); /* jmax[v]-jmin[v]+1 <= L+1 */
+  ESL_ALLOC(vhdxA, sizeof(int) * (L+1));
 
   /* Recursion: main loop down through the decks */
   for (v = 1; v < cm->M; v++) { /* start at state 1 because we set all values for ROOT_S state 0 above */
@@ -13608,30 +13935,236 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 	  }
 	} /* end of for j loop */
       } /* end of 'else if (cm->stid[v] == BEGR_S */
-      else { /* (cm->sttype[v] != BEGL_S && cm->sttype[v] != BEGR_S */ 
-	/* in cm_CYKOutsideAlignHB(), IL and IR states are separated
-	 * out from the other states at this stage because only they
-	 * can self-transit, making it slightly more efficient to
-	 * handle non-inserts differently. In truncated mode there's
-	 * more special cases so I've decided to collapse all states
-	 * together here. An analogous form of the following block is
-	 * used only for IL/IR states in cm_CYKOutsideAlignHB().
+      else if(cm->sttype[v] != IL_st && cm->sttype[v] != IR_st) {
+	/* v is not BEGL_S, BEGR_S, IL or IR, so v cannot self transit
+	 * and its parents y are all states we already finished
+	 * (y < v). All cells in {J,L,R}beta[v] are then independent of
+	 * each other, and we use the more efficient nesting order for
+	 * y { for j { for d { } } } (brief 26_0821-234).
 	 *
-	 * ILs and IRs can self transit, this means that
+	 * This gives the same result as the for j { for d { for y { } } }
+	 * order used for IL/IR states in the block below: for each
+	 * parent y we do one (j, d) loop per kind of contribution, in the
+	 * order the IL/IR block adds them to a cell, with the same
+	 * expressions, the same conditions and the same parent order;
+	 * and the IMPOSSIBLE floor is applied after all parents. So the
+	 * operations on each cell are the same and in the same order.
+	 */
+	int   hdn_v, hdx_v, hdn_y, hdx_y; /* d band limits for v and y at the current j */
+	
+	/* v's d band at each j in its j band, computed once for this v */
+	for (jp_v = 0; jp_v <= jmax[v] - jmin[v]; jp_v++) { 
+	  vhdnA[jp_v] = hd_min(cp9b, v, jp_v);
+	  vhdxA[jp_v] = hd_max(cp9b, v, jp_v);
+	}
+	int   jsh, dsh;                   /* y's cell is at j+jsh, d+dsh */
+	float tsc_yv;                     /* transition score t_y(v) */
+
+	for (y = cm->plast[v]; y > cm->plast[v]-cm->pnum[v]; y--) {
+	  /* in truncated alignment the only way out of state 0 is
+	   * through a truncated begin, which we handled above (see the
+	   * IL/IR block below for more)
+	   */
+	  if(y == 0) continue;
+	  voffset = v - cm->cfirst[y]; /* gotta calculate the transition score index for t_y(v) */
+	  sd      = StateDelta(cm->sttype[y]);
+	  sdl     = StateLeftDelta(cm->sttype[y]);
+	  sdr     = StateRightDelta(cm->sttype[y]);
+	  tsc_yv  = cm->tsc[y][voffset];
+
+	  do_J_y = cp9b->Jvalid[y]           ? TRUE : FALSE;
+	  do_L_y = cp9b->Lvalid[y] && fill_L ? TRUE : FALSE;
+	  do_R_y = cp9b->Rvalid[y] && fill_R ? TRUE : FALSE;
+	  /* if the y deck is invalid in J, L and R mode, we don't have to update v based on transitions from y */
+	  if (! (do_J_y || do_L_y || do_R_y)) continue;
+
+	  switch(cm->sttype[y]) {
+	  case MP_st:
+	    /* J from J: j != L, d != j; y cell at j+sdr, d+sd */
+	    if(do_J_v && do_J_y) {
+	      jsh = sdr; dsh = sd;
+	      jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+	      jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j + jsh - jmin[y];
+		hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		dn    = ESL_MAX(hdn_v, hdn_y - dsh);
+		dx    = ESL_MIN(hdx_v, hdx_y - dsh);
+		for (d = dx; d >= dn; d--) {
+		  if(d == j) continue;
+		  i = j-d+1;
+		  Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Jbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + esc_vAA[y][dsq[i-1]*cm->abc->Kp+dsq[j+1]]);
+		}
+	      }
+	    }
+	    /* J and L from L: j == L, d != j; y cell at j, d+sdl */
+	    if(do_L_y && (do_J_v || do_L_v) && L >= jmin[v] && L <= jmax[v] && L >= jmin[y] && L <= jmax[y]) {
+	      j     = L;
+	      jp_v  = j - jmin[v];
+	      jp_y  = j - jmin[y];
+	      hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+	      hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+	      dn    = ESL_MAX(hdn_v, hdn_y - sdl);
+	      dx    = ESL_MIN(hdx_v, hdx_y - sdl);
+	      for (d = dx; d >= dn; d--) {
+		if(d == j) continue;
+		i = j-d+1;
+		if(do_J_v) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d+sdl-hdn_y] + tsc_yv + cm->lmesc[y][dsq[i-1]]);
+		if(do_L_v) Lbeta[v][jp_v][d-hdn_v] = FLogsum(Lbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d+sdl-hdn_y] + tsc_yv + cm->lmesc[y][dsq[i-1]]);
+	      }
+	    }
+	    /* J and R from R: i == 1 (d == j), j != L; y cell at j+sdr, d+sdr */
+	    if(do_R_y && (do_J_v || do_R_v)) {
+	      jsh = sdr; dsh = sdr;
+	      jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+	      jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j + jsh - jmin[y];
+		hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		d     = j;
+		if(d >= hdn_v && d <= hdx_v && d >= hdn_y - dsh && d <= hdx_y - dsh) {
+		  if(do_J_v) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->rmesc[y][dsq[j+1]]);
+		  if(do_R_v) Rbeta[v][jp_v][d-hdn_v] = FLogsum(Rbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->rmesc[y][dsq[j+1]]);
+		}
+	      }
+	    }
+	    break;
+
+	  case ML_st:
+	  case IL_st:
+	    /* J from J, L from L: d != j; y cell at j, d+sdl */
+	    if((do_J_v && do_J_y) || (do_L_v && do_L_y)) {
+	      jn  = ESL_MAX(jmin[v], jmin[y]);
+	      jx  = ESL_MIN(jmax[v], jmax[y]);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j - jmin[y];
+		hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		dn    = ESL_MAX(hdn_v, hdn_y - sdl);
+		dx    = ESL_MIN(hdx_v, hdx_y - sdl);
+		for (d = dx; d >= dn; d--) {
+		  if(d == j) continue;
+		  i = j-d+1;
+		  if(do_J_v && do_J_y) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Jbeta[y][jp_y][d+sd-hdn_y] + tsc_yv + cm->oesc[y][dsq[i-1]]);
+		  if(do_L_v && do_L_y) Lbeta[v][jp_v][d-hdn_v] = FLogsum(Lbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d+sd-hdn_y] + tsc_yv + cm->oesc[y][dsq[i-1]]);
+		}
+	      }
+	    }
+	    /* J and R from R: i == 1 (d == j); y cell at j, d */
+	    if(do_R_y && (do_J_v || do_R_v)) { /* v is not IL, so y != v */
+	      jn  = ESL_MAX(jmin[v], jmin[y]);
+	      jx  = ESL_MIN(jmax[v], jmax[y]);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j - jmin[y];
+		hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		d     = j;
+		if(d >= hdn_v && d <= hdx_v && d >= hdn_y && d <= hdx_y) {
+		  if(do_J_v) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		  if(do_R_v) Rbeta[v][jp_v][d-hdn_v] = FLogsum(Rbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		}
+	      }
+	    }
+	    break;
+
+	  case MR_st:
+	  case IR_st:
+	    /* J from J, R from R: j != L; y cell at j+sdr, d+sd */
+	    if((do_J_v && do_J_y) || (do_R_v && do_R_y)) {
+	      jsh = sdr; dsh = sd;
+	      jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+	      jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+	      for (j = jx; j >= jn; j--) {
+		jp_v  = j - jmin[v];
+		jp_y  = j + jsh - jmin[y];
+		hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+		hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+		dn    = ESL_MAX(hdn_v, hdn_y - dsh);
+		dx    = ESL_MIN(hdx_v, hdx_y - dsh);
+		for (d = dx; d >= dn; d--) {
+		  if(do_J_v && do_J_y) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Jbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->oesc[y][dsq[j+1]]);
+		  if(do_R_v && do_R_y) Rbeta[v][jp_v][d-hdn_v] = FLogsum(Rbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->oesc[y][dsq[j+1]]);
+		}
+	      }
+	    }
+	    /* J and L from L: j == L; y cell at j, d */
+	    if(do_L_y && (do_J_v || do_L_v) && /* v is not IR, so y != v */ L >= jmin[v] && L <= jmax[v] && L >= jmin[y] && L <= jmax[y]) {
+	      j     = L;
+	      jp_v  = j - jmin[v];
+	      jp_y  = j - jmin[y];
+	      hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+	      hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+	      dn    = ESL_MAX(hdn_v, hdn_y);
+	      dx    = ESL_MIN(hdx_v, hdx_y);
+	      for (d = dx; d >= dn; d--) {
+		if(do_J_v) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		if(do_L_v) Lbeta[v][jp_v][d-hdn_v] = FLogsum(Lbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d-hdn_y] + tsc_yv);
+	      }
+	    }
+	    break;
+
+	  case S_st:
+	  case E_st:
+	  case D_st:
+	    /* J from J, L from L, R from R; y cell at j, d */
+	    jn  = ESL_MAX(jmin[v], jmin[y]);
+	    jx  = ESL_MIN(jmax[v], jmax[y]);
+	    for (j = jx; j >= jn; j--) {
+	      jp_v  = j - jmin[v];
+	      jp_y  = j - jmin[y];
+	      hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+	      hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+	      dn    = ESL_MAX(hdn_v, hdn_y);
+	      dx    = ESL_MIN(hdx_v, hdx_y);
+	      for (d = dx; d >= dn; d--) {
+		if(do_J_v && do_J_y) Jbeta[v][jp_v][d-hdn_v] = FLogsum(Jbeta[v][jp_v][d-hdn_v], Jbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		if(do_L_v && do_L_y) Lbeta[v][jp_v][d-hdn_v] = FLogsum(Lbeta[v][jp_v][d-hdn_v], Lbeta[y][jp_y][d-hdn_y] + tsc_yv);
+		if(do_R_v && do_R_y) Rbeta[v][jp_v][d-hdn_v] = FLogsum(Rbeta[v][jp_v][d-hdn_v], Rbeta[y][jp_y][d-hdn_y] + tsc_yv);
+	      }
+	    }
+	    break;
+	  } /* end of switch(cm->sttype[y]) */
+	} /* end of for loop over parent states y */
+
+	/* ensure all cells are >= IMPOSSIBLE */
+	for (j = jmax[v]; j >= jmin[v]; j--) {
+	  jp_v  = j - jmin[v];
+	  hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+	  for (dp_v = hdx_v - hdn_v; dp_v >= 0; dp_v--) {
+	    if (do_J_v && Jbeta[v][jp_v][dp_v] < IMPOSSIBLE) Jbeta[v][jp_v][dp_v] = IMPOSSIBLE;
+	    if (do_L_v && Lbeta[v][jp_v][dp_v] < IMPOSSIBLE) Lbeta[v][jp_v][dp_v] = IMPOSSIBLE;
+	    if (do_R_v && Rbeta[v][jp_v][dp_v] < IMPOSSIBLE) Rbeta[v][jp_v][dp_v] = IMPOSSIBLE;
+	  }
+	}
+      } /* end of 'else if' entered if cm->sttype[v] is not BEGL_S, BEGR_S, IL or IR */
+      else { /* (cm->sttype[v] is IL or IR) */ 
+	/* ILs and IRs can self transit, this means that
 	 * {J,L,R}beta[v][j][d] must be fully calculated before
 	 * {J,L,R}beta[v][j][d+1] can be started to be calculated,
 	 * forcing the following nesting order: for j { for d { for y
-	 * { } } } for non-self-transitioners, we could do a more
-	 * efficient nesting order (you can see it in
-	 * cm_CYKOutsideAlignHB() but we don't here because truncation
-	 * makes it more complex.
+	 * { } } }. Non-self-transitioners are handled with the more
+	 * efficient nesting order in the block above, which mirrors
+	 * this one (brief 26_0821-234).
 	 */
 	for (j = jmax[v]; j >= jmin[v]; j--) {
 	  ESL_DASSERT1((j >= 0 && j <= L));
 	  jp_v = j - jmin[v];
-	  for (d = hd_max(cp9b, v, jp_v); d >= hd_min(cp9b, v, jp_v); d--) {
+	  /* d bands of each parent y at j and j+sdr(y), looked up once per j, not once per (d, y) (brief 26_0821-234) */
+	  for (y = cm->plast[v]; y > cm->plast[v]-cm->pnum[v]; y--) { 
+	    yhdn0A[cm->plast[v]-y] = hd_min(cp9b, y, j - jmin[y]);
+	    yhdx0A[cm->plast[v]-y] = hd_max(cp9b, y, j - jmin[y]);
+	    yhdn1A[cm->plast[v]-y] = hd_min(cp9b, y, j + StateRightDelta(cm->sttype[y]) - jmin[y]);
+	    yhdx1A[cm->plast[v]-y] = hd_max(cp9b, y, j + StateRightDelta(cm->sttype[y]) - jmin[y]);
+	  }
+	  for (vhdx = hd_max(cp9b, v, jp_v), vhdn = hd_min(cp9b, v, jp_v), d = vhdx; d >= vhdn; d--) {
 	    i = j-d+1;
-	    dp_v = d - hd_min(cp9b, v, jp_v);  /* d index for state v in alpha w/mem eff bands */
+	    dp_v = d - vhdn;  /* d index for state v in alpha w/mem eff bands */
 	    for (y = cm->plast[v]; y > cm->plast[v]-cm->pnum[v]; y--) {
 	      /* mind the following sneaky if statement: in truncated
 	       * aln, the only way out of state 0 is through a
@@ -13661,18 +14194,18 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 		  if(j != L && d != j &&                                           /* boundary condition */
 		     do_J_v && do_J_y &&                                           /* J deck is valid for v and y */
 		     (j+sdr >= jmin[y]            && j+sdr <= jmax[y]) &&          /* j+sdr is within y's j band */
-		     (d+sd  >= hd_min(cp9b, y, jp_y+sdr) && d+sd  <= hd_max(cp9b, y, jp_y+sdr))) /* d+sd  is within y's d band for j+sdr */
+		     (d+sd  >= yhdn1A[cm->plast[v]-y] && d+sd  <= yhdx1A[cm->plast[v]-y])) /* d+sd  is within y's d band for j+sdr */
 		    {
-		      dp_y = d - hd_min(cp9b, y, jp_y+sdr);  /* d index for state y */
+		      dp_y = d - yhdn1A[cm->plast[v]-y];  /* d index for state y */
 		      escore = esc_vAA[y][dsq[i-1]*cm->abc->Kp+dsq[j+1]];
 		      Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Jbeta[y][jp_y+sdr][dp_y+sd] + cm->tsc[y][voffset] + escore);
 		    }
 		  if(j == L && d != j &&                                           /* boundary condition, only allow transition from L if we haven't emitted any residues rightwise (j==L) */
 		     do_L_y &&                                                     /* L deck is valid for y */
 		     (j     >= jmin[y]        && j     <= jmax[y]) &&              /* j is within y's j band */
-		     (d+sdl >= hd_min(cp9b, y, jp_y) && d+sdl <= hd_max(cp9b, y, jp_y)))         /* d+sdl is within y's d band for j */
+		     (d+sdl >= yhdn0A[cm->plast[v]-y] && d+sdl <= yhdx0A[cm->plast[v]-y]))         /* d+sdl is within y's d band for j */
 		    {
-		      dp_y = d - hd_min(cp9b, y, jp_y);  /* d index for state y */
+		      dp_y = d - yhdn0A[cm->plast[v]-y];  /* d index for state y */
 		      escore = cm->lmesc[y][dsq[i-1]];
 		      if(do_J_v) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Lbeta[y][jp_y][dp_y+sdl] + cm->tsc[y][voffset] + escore);
 		      if(do_L_v) Lbeta[v][jp_v][dp_v] = FLogsum(Lbeta[v][jp_v][dp_v], Lbeta[y][jp_y][dp_y+sdl] + cm->tsc[y][voffset] + escore);
@@ -13680,9 +14213,9 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 		  if(i == 1 && j != L &&                                           /* boundary condition, only allow transition from R if we haven't emitted any residues leftwise (i==1) */
 		     do_R_y &&                                                     /* R deck is valid for y */ 
 		     (j+sdr >= jmin[y]            && j+sdr <= jmax[y]) &&          /* j+sdr is within y's j band */
-		     (d+sdr >= hd_min(cp9b, y, jp_y+sdr) && d+sdr <= hd_max(cp9b, y, jp_y+sdr))) /* d+sdr is within y's d band for j+sdr */
+		     (d+sdr >= yhdn1A[cm->plast[v]-y] && d+sdr <= yhdx1A[cm->plast[v]-y])) /* d+sdr is within y's d band for j+sdr */
 		    { 
-		      dp_y = d - hd_min(cp9b, y, jp_y+sdr);  /* d index for state y */
+		      dp_y = d - yhdn1A[cm->plast[v]-y];  /* d index for state y */
 		      escore = cm->rmesc[y][dsq[j+1]];
 		      if(do_J_v) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Rbeta[y][jp_y+sdr][dp_y+sdr] + cm->tsc[y][voffset] + escore);
 		      if(do_R_v) Rbeta[v][jp_v][dp_v] = FLogsum(Rbeta[v][jp_v][dp_v], Rbeta[y][jp_y+sdr][dp_y+sdr] + cm->tsc[y][voffset] + escore);
@@ -13694,9 +14227,9 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 		  jp_y = j - jmin[y];
 		  if(d != j &&                                              /* boundary case */
 		     (j     >= jmin[y]        && j     <= jmax[y]) &&       /* j is within y's j band */
-		     (d+sdl >= hd_min(cp9b, y, jp_y) && d+sdl <= hd_max(cp9b, y, jp_y)))  /* d+sdl is within y's d band for j */
+		     (d+sdl >= yhdn0A[cm->plast[v]-y] && d+sdl <= yhdx0A[cm->plast[v]-y]))  /* d+sdl is within y's d band for j */
 		    {
-		      dp_y = d - hd_min(cp9b, y, jp_y); 
+		      dp_y = d - yhdn0A[cm->plast[v]-y]; 
 		      escore = cm->oesc[y][dsq[i-1]];
 		      if(do_J_v && do_J_y) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Jbeta[y][jp_y][dp_y+sd] + cm->tsc[y][voffset] + escore);
 		      if(do_L_v && do_L_y) Lbeta[v][jp_v][dp_v] = FLogsum(Lbeta[v][jp_v][dp_v], Lbeta[y][jp_y][dp_y+sd] + cm->tsc[y][voffset] + escore);
@@ -13705,9 +14238,9 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 		     v != y &&                                              /* will only happen if v == IL, we don't allow silent self transitions from IL->IL */
 		     do_R_y &&                                              /* R deck is valid for y */
 		     (j     >= jmin[y]        && j     <= jmax[y]) &&       /* j is within y's j band */
-		     (d     >= hd_min(cp9b, y, jp_y) && d     <= hd_max(cp9b, y, jp_y)))  /* d+sdr(==d) is within y's d band for j */
+		     (d     >= yhdn0A[cm->plast[v]-y] && d     <= yhdx0A[cm->plast[v]-y]))  /* d+sdr(==d) is within y's d band for j */
 		    {
-		      dp_y = d - hd_min(cp9b, y, jp_y); 
+		      dp_y = d - yhdn0A[cm->plast[v]-y]; 
 		      if(do_J_v) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Rbeta[y][jp_y][dp_y] + cm->tsc[y][voffset]);
 		      if(do_R_v) Rbeta[v][jp_v][dp_v] = FLogsum(Rbeta[v][jp_v][dp_v], Rbeta[y][jp_y][dp_y] + cm->tsc[y][voffset]);
 		    }
@@ -13718,9 +14251,9 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 		  jp_y = j - jmin[y];
 		  if (j != L &&                                                    /* boundary condition */
 		      (j+sdr >= jmin[y]            && j+sdr <= jmax[y]) &&          /* j+sdr is within y's j band */
-		      (d+sd  >= hd_min(cp9b, y, jp_y+sdr) && d+sd  <= hd_max(cp9b, y, jp_y+sdr))) /* d+sd is within y's d band for j+sdr */
+		      (d+sd  >= yhdn1A[cm->plast[v]-y] && d+sd  <= yhdx1A[cm->plast[v]-y])) /* d+sd is within y's d band for j+sdr */
 		    {		  
-		      dp_y = d - hd_min(cp9b, y, jp_y+sdr);                                   
+		      dp_y = d - yhdn1A[cm->plast[v]-y];                                   
 		      escore = cm->oesc[y][dsq[j+1]];
 		      if(do_J_v && do_J_y) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Jbeta[y][jp_y+sdr][dp_y+sd] + cm->tsc[y][voffset] + escore);
 		      if(do_R_v && do_R_y) Rbeta[v][jp_v][dp_v] = FLogsum(Rbeta[v][jp_v][dp_v], Rbeta[y][jp_y+sdr][dp_y+sd] + cm->tsc[y][voffset] + escore);
@@ -13729,9 +14262,9 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 		     v != y &&                                                     /* will only happen if v == IR, we don't allow silent self transitions from IR->IR */
 		     do_L_y &&                                                     /* L deck is valid for y */
 		     (j     >= jmin[y]           && j      <= jmax[y]) &&          /* j is within y's j band */
-		     (d     >= hd_min(cp9b, y, jp_y)    && d      <= hd_max(cp9b, y, jp_y)))     /* d+sdl(==d) is within y's d band for j */
+		     (d     >= yhdn0A[cm->plast[v]-y]    && d      <= yhdx0A[cm->plast[v]-y]))     /* d+sdl(==d) is within y's d band for j */
 		    {
-		      dp_y = d - hd_min(cp9b, y, jp_y);                                   
+		      dp_y = d - yhdn0A[cm->plast[v]-y];                                   
 		      if(do_J_v) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Lbeta[y][jp_y][dp_y] + cm->tsc[y][voffset]);
 		      if(do_L_v) Lbeta[v][jp_v][dp_v] = FLogsum(Lbeta[v][jp_v][dp_v], Lbeta[y][jp_y][dp_y] + cm->tsc[y][voffset]);
 		    }
@@ -13741,9 +14274,9 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 		case D_st:
 		  jp_y = j - jmin[y];
 		  if((j >= jmin[y]        && j <= jmax[y]) &&
-		     (d >= hd_min(cp9b, y, jp_y) && d <= hd_max(cp9b, y, jp_y))) 
+		     (d >= yhdn0A[cm->plast[v]-y] && d <= yhdx0A[cm->plast[v]-y])) 
 		    {
-		      dp_y = d - hd_min(cp9b, y, jp_y);  /* d index for state y */
+		      dp_y = d - yhdn0A[cm->plast[v]-y];  /* d index for state y */
 		      if(do_J_v && do_J_y) Jbeta[v][jp_v][dp_v] = FLogsum(Jbeta[v][jp_v][dp_v], Jbeta[y][jp_y][dp_y] + cm->tsc[y][voffset]);
 		      if(do_L_v && do_L_y) Lbeta[v][jp_v][dp_v] = FLogsum(Lbeta[v][jp_v][dp_v], Lbeta[y][jp_y][dp_y] + cm->tsc[y][voffset]);
 		      if(do_R_v && do_R_y) Rbeta[v][jp_v][dp_v] = FLogsum(Rbeta[v][jp_v][dp_v], Rbeta[y][jp_y][dp_y] + cm->tsc[y][voffset]);
@@ -13906,6 +14439,12 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
       } /* end of calculating EL scores */
     } /* end of if !StateIsDetached() */
   } /* end loop over decks v. */
+  free(vhdnA); vhdnA = NULL;
+  free(vhdxA); vhdxA = NULL;
+  free(yhdn0A); yhdn0A = NULL;
+  free(yhdx0A); yhdx0A = NULL;
+  free(yhdn1A); yhdn1A = NULL;
+  free(yhdx1A); yhdx1A = NULL;
 
   /* Deal with last step needed for local alignment
    * w.r.t. ends: left-emitting, EL->EL transitions. (EL = deck at M.)
@@ -14043,6 +14582,12 @@ fail_flag = FALSE;
   return eslOK;
 
  ERROR:
+  if(vhdnA != NULL) free(vhdnA);
+  if(vhdxA != NULL) free(vhdxA);
+  if(yhdn0A != NULL) free(yhdn0A);
+  if(yhdx0A != NULL) free(yhdx0A);
+  if(yhdn1A != NULL) free(yhdn1A);
+  if(yhdx1A != NULL) free(yhdx1A);
   ESL_FAIL(status, errbuf, "Memory allocation error.\n");
 }
 
