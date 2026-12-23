@@ -2715,37 +2715,57 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
   }
 
   if (cm->sttype[v] == IL_st) { /* ML: see above */
+    /* IL self transits: in the J and L decks cell (j,d) reads (j,d-1).
+     * For each j, visit the children y with an inner d loop; children
+     * before v itself are max'ed into the cells, children after v into
+     * scratch rows, and a serial pass over d then compares each cell with
+     * the self transition and the scratch row, in the old child order,
+     * before the emission and floor. Identical to the old j-d-y order
+     * (brief 26_0821-240), as in cm_TrOptAccAlignHB(). */
     if (do_J_v || do_L_v || do_R_v) {
+      int    yhdnA[MAXCONNECT], yhdxA[MAXCONNECT], yself_idx, have_after, is_after, vhdn, vhdx, dn, dx, dpn;
+      float *JsA = malloc(sizeof(float) * (cx->L+1)), *LsA = malloc(sizeof(float) * (cx->L+1));
+      char  *JshA = malloc(sizeof(char) * (cx->L+1)), *LshA = malloc(sizeof(char) * (cx->L+1));
+      if (JsA == NULL || LsA == NULL || JshA == NULL || LshA == NULL) cm_Fail("trckpt_tr_optacc_deck OOM v=%d", v);
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v];
-        yvalid_ct = 0;
+        vhdn = hd_min(cp9b, v, jp_v); vhdx = hd_max(cp9b, v, jp_v);
+        yvalid_ct = 0; yself_idx = -1;
         for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
           yoffset = (yctr + nins_v) % cm->cnum[v];
           y = cm->cfirst[v] + yoffset;
-          if (j >= jmin[y] && j <= jmax[y]) yvalidA[yvalid_ct++] = yoffset;
+          if (j >= jmin[y] && j <= jmax[y]) {
+            if (y == v) yself_idx = yvalid_ct;
+            yhdnA[yvalid_ct] = hd_min(cp9b, y, j - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j - jmin[y]); yvalidA[yvalid_ct++] = yoffset;
+          }
         }
+        have_after = (yself_idx >= 0 && yself_idx < yvalid_ct-1);
         if (do_J_v || do_L_v) {
-          i = j - hd_min(cp9b, v, jp_v) + 1;
-          for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++, i--) {
+          if (have_after) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) { JsA[dp_v] = -eslINFINITY; LsA[dp_v] = -eslINFINITY; }
+          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+            if (yvalid_idx == yself_idx) continue;
+            yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
+            jp_y = j - jmin[y]; do_J_y = Jv[y]; do_L_y = (Lv[y] && fill_L);
+            dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
+            if (dn > dx) continue;
+            dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+            is_after = (yself_idx >= 0 && yvalid_idx > yself_idx);
+            if (do_J_v && do_J_y) ilir_rowmax(is_after ? JsA + dpn : Jav[jp_v] + dpn, is_after ? JshA + dpn : (Jshv ? Jshv[jp_v] + dpn : NULL), JOA(y)[jp_y] + dp_y_sd, dx-dn+1, yoffset + TRMODE_J_OFFSET);
+            if (do_L_v && do_L_y) ilir_rowmax(is_after ? LsA + dpn : Lav[jp_v] + dpn, is_after ? LshA + dpn : (Lshv ? Lshv[jp_v] + dpn : NULL), LOA(y)[jp_y] + dp_y_sd, dx-dn+1, yoffset + TRMODE_L_OFFSET);
+          }
+          i = j - vhdn + 1;
+          for (d = vhdn, dp_v = 0; d <= vhdx; d++, dp_v++, i--) {
             ip_v = i - imin[v];
-            dp_v = d - hd_min(cp9b, v, jp_v);
-            for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-              yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
-              jp_y = j - jmin[y]; do_J_y = Jv[y]; do_L_y = (Lv[y] && fill_L);
-              if (do_J_y || do_L_y) {
-                if ((d-sd) >= hd_min(cp9b, y, jp_y) && (d-sd) <= hd_max(cp9b, y, jp_y)) {
-                  dp_y_sd = d - hd_min(cp9b, y, jp_y) - sd;
-                  if (do_J_v && do_J_y) { if ((sc = JOA(y)[jp_y][dp_y_sd]) > Jav[jp_v][dp_v]) { Jav[jp_v][dp_v]=sc; if(Jshv) Jshv[jp_v][dp_v]=yoffset+TRMODE_J_OFFSET; } }
-                  if (do_L_v && do_L_y) { if ((sc = LOA(y)[jp_y][dp_y_sd]) > Lav[jp_v][dp_v]) { Lav[jp_v][dp_v]=sc; if(Lshv) Lshv[jp_v][dp_v]=yoffset+TRMODE_L_OFFSET; } }
-                }
-              }
-            }
             if (do_J_v) {
+              if (yself_idx >= 0 && dp_v > 0 && (sc = Jav[jp_v][dp_v-1]) > Jav[jp_v][dp_v]) { Jav[jp_v][dp_v] = sc; if (Jshv) Jshv[jp_v][dp_v] = yvalidA[yself_idx] + TRMODE_J_OFFSET; }
+              if (have_after && JsA[dp_v] > Jav[jp_v][dp_v]) { Jav[jp_v][dp_v] = JsA[dp_v]; if (Jshv) Jshv[jp_v][dp_v] = JshA[dp_v]; }
               Jav[jp_v][dp_v] = FLogsum(Jav[jp_v][dp_v], Jl_pp[v][ip_v]);
               Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE);
               if ((! cx->have_el) && Jshv && Jshv[jp_v][dp_v] == (char)USED_EL && d > sd) Jav[jp_v][dp_v] = IMPOSSIBLE;
             }
             if (do_L_v) {
+              if (yself_idx >= 0 && dp_v > 0 && (sc = Lav[jp_v][dp_v-1]) > Lav[jp_v][dp_v]) { Lav[jp_v][dp_v] = sc; if (Lshv) Lshv[jp_v][dp_v] = yvalidA[yself_idx] + TRMODE_L_OFFSET; }
+              if (have_after && LsA[dp_v] > Lav[jp_v][dp_v]) { Lav[jp_v][dp_v] = LsA[dp_v]; if (Lshv) Lshv[jp_v][dp_v] = LshA[dp_v]; }
               if (d >= 2) {
                 Lav[jp_v][dp_v] = FLogsum(Lav[jp_v][dp_v], Ll_pp[v][ip_v]);
                 if ((! cx->have_el) && Lshv && Lshv[jp_v][dp_v] == (char)USED_EL) Lav[jp_v][dp_v] = IMPOSSIBLE;
@@ -2757,52 +2777,52 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
             }
           }
         }
-        if (do_R_v) {
-          for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-            dp_v = d - hd_min(cp9b, v, jp_v);
-            for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-              yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
-              jp_y = j - jmin[y]; do_J_y = Jv[y]; do_R_y = (Rv[y] && fill_R);
-              if ((do_J_y || do_R_y) && (y != v)) {
-                if (d >= hd_min(cp9b, y, jp_y) && d <= hd_max(cp9b, y, jp_y)) {
-                  dp_y = d - hd_min(cp9b, y, jp_y);
-                  if (do_J_y) { if ((sc = JOA(y)[jp_y][dp_y]) > Rav[jp_v][dp_v]) { Rav[jp_v][dp_v]=sc; if(Rshv) Rshv[jp_v][dp_v]=yoffset+TRMODE_J_OFFSET; } }
-                  if (do_R_y) { if ((sc = ROA(y)[jp_y][dp_y]) > Rav[jp_v][dp_v]) { Rav[jp_v][dp_v]=sc; if(Rshv) Rshv[jp_v][dp_v]=yoffset+TRMODE_R_OFFSET; } }
-                }
-              }
-            }
-            Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE);
+        if (do_R_v) { /* IL cannot self transit in R mode */
+          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+            if (yvalid_idx == yself_idx) continue;
+            yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
+            jp_y = j - jmin[y]; do_J_y = Jv[y]; do_R_y = (Rv[y] && fill_R);
+            dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
+            if (dn > dx) continue;
+            dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+            if (do_J_y) ilir_rowmax(Rav[jp_v] + dpn, Rshv ? Rshv[jp_v] + dpn : NULL, JOA(y)[jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_J_OFFSET);
+            if (do_R_y) ilir_rowmax(Rav[jp_v] + dpn, Rshv ? Rshv[jp_v] + dpn : NULL, ROA(y)[jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_R_OFFSET);
           }
+          for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE);
         }
       }
+      free(JsA); free(LsA); free(JshA); free(LshA);
     }
     return;
   }
 
   if (cm->sttype[v] == IR_st) { /* MR: see above */
+    /* IR self transits, but cell (j,d) reads (j-1,d-1), complete before
+     * row j: for each j, visit the children y (v included) in the old
+     * order with an inner d loop, then the emission and floor (brief
+     * 26_0821-240). */
     if (do_J_v || do_L_v || do_R_v) {
+      int yhdnA[MAXCONNECT], yhdxA[MAXCONNECT], vhdn, vhdx, dn, dx, dpn;
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v]; j_sdr = j - sdr;
-        /* J/R yvalid (j_sdr) */
-        yvalid_ct = 0;
-        for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
-          yoffset = (yctr + nins_v) % cm->cnum[v]; y = cm->cfirst[v] + yoffset;
-          if ((j_sdr) >= jmin[y] && (j_sdr) <= jmax[y]) yvalidA[yvalid_ct++] = yoffset;
-        }
+        vhdn = hd_min(cp9b, v, jp_v); vhdx = hd_max(cp9b, v, jp_v);
         if (do_J_v || do_R_v) {
-          for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-            dp_v = d - hd_min(cp9b, v, jp_v);
-            for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-              yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
-              int jp_y_sdr = j - jmin[y] - sdr; do_J_y = Jv[y]; do_R_y = (Rv[y] && fill_R);
-              if (do_J_y || do_R_y) {
-                if ((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) {
-                  dp_y_sd = d - hd_min(cp9b, y, jp_y_sdr) - sd;
-                  if (do_J_v && do_J_y) { if ((sc = JOA(y)[jp_y_sdr][dp_y_sd]) > Jav[jp_v][dp_v]) { Jav[jp_v][dp_v]=sc; if(Jshv) Jshv[jp_v][dp_v]=yoffset+TRMODE_J_OFFSET; } }
-                  if (do_R_v && do_R_y) { if ((sc = ROA(y)[jp_y_sdr][dp_y_sd]) > Rav[jp_v][dp_v]) { Rav[jp_v][dp_v]=sc; if(Rshv) Rshv[jp_v][dp_v]=yoffset+TRMODE_R_OFFSET; } }
-                }
-              }
-            }
+          /* J/R yvalid (j_sdr) */
+          yvalid_ct = 0;
+          for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
+            yoffset = (yctr + nins_v) % cm->cnum[v]; y = cm->cfirst[v] + yoffset;
+            if ((j_sdr) >= jmin[y] && (j_sdr) <= jmax[y]) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset; }
+          }
+          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+            yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
+            int jp_y_sdr = j - jmin[y] - sdr; do_J_y = Jv[y]; do_R_y = (Rv[y] && fill_R);
+            dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
+            if (dn > dx) continue;
+            dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+            if (do_J_v && do_J_y) ilir_rowmax(Jav[jp_v] + dpn, Jshv ? Jshv[jp_v] + dpn : NULL, JOA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, yoffset + TRMODE_J_OFFSET);
+            if (do_R_v && do_R_y) ilir_rowmax(Rav[jp_v] + dpn, Rshv ? Rshv[jp_v] + dpn : NULL, ROA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, yoffset + TRMODE_R_OFFSET);
+          }
+          for (d = vhdn, dp_v = 0; d <= vhdx; d++, dp_v++) {
             if (do_J_v) {
               Jav[jp_v][dp_v] = FLogsum(Jav[jp_v][dp_v], Jr_pp[v][jp_v]);
               Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE);
@@ -2821,27 +2841,23 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
           }
         }
         if (do_L_v) {
-          /* L yvalid (j) */
+          /* L yvalid (j); IR cannot self transit in L mode */
           yvalid_ct = 0;
           for (yctr = 0; yctr < cm->cnum[v]; yctr++) {
             yoffset = (yctr + nins_v) % cm->cnum[v]; y = cm->cfirst[v] + yoffset;
-            if (j >= jmin[y] && j <= jmax[y]) yvalidA[yvalid_ct++] = yoffset;
+            if (j >= jmin[y] && j <= jmax[y]) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j - jmin[y]); yvalidA[yvalid_ct++] = yoffset; }
           }
-          for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-            dp_v = d - hd_min(cp9b, v, jp_v);
-            for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-              yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
-              jp_y = j - jmin[y]; do_J_y = Jv[y]; do_L_y = (Lv[y] && fill_L);
-              if ((do_J_y || do_L_y) && (y != v)) {
-                if (d >= hd_min(cp9b, y, jp_y) && d <= hd_max(cp9b, y, jp_y)) {
-                  dp_y = d - hd_min(cp9b, y, jp_y);
-                  if (do_J_y) { if ((sc = JOA(y)[jp_y][dp_y]) > Lav[jp_v][dp_v]) { Lav[jp_v][dp_v]=sc; if(Lshv) Lshv[jp_v][dp_v]=yoffset+TRMODE_J_OFFSET; } }
-                  if (do_L_y) { if ((sc = LOA(y)[jp_y][dp_y]) > Lav[jp_v][dp_v]) { Lav[jp_v][dp_v]=sc; if(Lshv) Lshv[jp_v][dp_v]=yoffset+TRMODE_L_OFFSET; } }
-                }
-              }
-            }
-            Lav[jp_v][dp_v] = ESL_MAX(Lav[jp_v][dp_v], IMPOSSIBLE);
+          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+            yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
+            if (y == v) continue;
+            jp_y = j - jmin[y]; do_J_y = Jv[y]; do_L_y = (Lv[y] && fill_L);
+            dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
+            if (dn > dx) continue;
+            dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+            if (do_J_y) ilir_rowmax(Lav[jp_v] + dpn, Lshv ? Lshv[jp_v] + dpn : NULL, JOA(y)[jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_J_OFFSET);
+            if (do_L_y) ilir_rowmax(Lav[jp_v] + dpn, Lshv ? Lshv[jp_v] + dpn : NULL, LOA(y)[jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_L_OFFSET);
           }
+          for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) Lav[jp_v][dp_v] = ESL_MAX(Lav[jp_v][dp_v], IMPOSSIBLE);
         }
       }
     }
@@ -4040,91 +4056,101 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
   }
 
   if (cm->sttype[v] == IL_st) { /* ML: see above */
+    /* IL self transits: in the J and L decks cell (j,d) reads (j,d-1).
+     * For each j, visit the children y with an inner d loop; v is its
+     * own first child, so the others are max'ed into scratch rows, and a
+     * serial pass over d then compares each cell with the self
+     * transition and the scratch row before the emission and floor.
+     * Identical to the old j-d-y order (brief 26_0821-240), as in
+     * cm_TrCYKInsideAlignHB(). */
+    int    yhdnA[MAXCONNECT], yhdxA[MAXCONNECT], yself_idx, have_after, is_after, vhdn, vhdx, dn, dx, dpn;
+    float *JsA = malloc(sizeof(float) * (cx->L+1)), *LsA = malloc(sizeof(float) * (cx->L+1));
+    char  *JshA = malloc(sizeof(char) * (cx->L+1)), *LshA = malloc(sizeof(char) * (cx->L+1));
+    if (JsA == NULL || LsA == NULL || JshA == NULL || LshA == NULL) cm_Fail("ckpt_trcyk_deck OOM v=%d", v);
     for (j = jmin[v]; j <= jmax[v]; j++) {
       jp_v = j - jmin[v];
-      yvalid_ct = 0; j_sdr = j - sdr;
-      for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++)
-        if ((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset;
-      for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-        i = j - d + 1;
-        dp_v = d - hd_min(cp9b, v, jp_v);
-        if (do_J_v || do_L_v) {
-          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-            yoffset = yvalidA[yvalid_idx];
-            y = cm->cfirst[v] + yoffset;
-            do_J_y = Jv[y]; do_L_y = (Lv[y] && fill_L);
-            if (do_J_y || do_L_y) {
-              jp_y_sdr = j - jmin[y] - sdr;
-              if ((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) {
-                dp_y_sd = d - sd - hd_min(cp9b, y, jp_y_sdr);
-                if (do_J_v && do_J_y && (sc = JA(y)[jp_y_sdr][dp_y_sd] + tsc_v[yoffset]) > Jav[jp_v][dp_v]) {
-                  Jav[jp_v][dp_v] = sc; if (Jysh) Jysh[jp_v][dp_v] = (char) (yoffset + TRMODE_J_OFFSET);
-                }
-                if (do_L_v && do_L_y && (sc = LA(y)[jp_y_sdr][dp_y_sd] + tsc_v[yoffset]) > Lav[jp_v][dp_v]) {
-                  Lav[jp_v][dp_v] = sc; if (Lysh) Lysh[jp_v][dp_v] = (char) (yoffset + TRMODE_L_OFFSET);
-                }
-              }
-            }
+      vhdn = hd_min(cp9b, v, jp_v); vhdx = hd_max(cp9b, v, jp_v);
+      yvalid_ct = 0; yself_idx = -1; j_sdr = j - sdr;
+      for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++) {
+        if ((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) {
+          if (y == v) yself_idx = yvalid_ct;
+          yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset;
+        }
+      }
+      have_after = (yself_idx >= 0 && yself_idx < yvalid_ct-1);
+      if (do_J_v || do_L_v) {
+        if (have_after) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) { JsA[dp_v] = -eslINFINITY; LsA[dp_v] = -eslINFINITY; }
+        for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+          if (yvalid_idx == yself_idx) continue;
+          yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
+          do_J_y = Jv[y]; do_L_y = (Lv[y] && fill_L);
+          jp_y_sdr = j - jmin[y] - sdr;
+          dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
+          if (dn > dx) continue;
+          dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+          is_after = (yself_idx >= 0 && yvalid_idx > yself_idx);
+          if (do_J_v && do_J_y) ilir_rowmax_tsc(is_after ? JsA + dpn : Jav[jp_v] + dpn, is_after ? JshA + dpn : (Jysh ? Jysh[jp_v] + dpn : NULL), JA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
+          if (do_L_v && do_L_y) ilir_rowmax_tsc(is_after ? LsA + dpn : Lav[jp_v] + dpn, is_after ? LshA + dpn : (Lysh ? Lysh[jp_v] + dpn : NULL), LA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_L_OFFSET);
+        }
+        for (d = vhdn, dp_v = 0; d <= vhdx; d++, dp_v++) {
+          i = j - d + 1;
+          if (do_J_v) {
+            if (yself_idx >= 0 && dp_v > 0 && (sc = Jav[jp_v][dp_v-1] + tsc_v[yvalidA[yself_idx]]) > Jav[jp_v][dp_v]) { Jav[jp_v][dp_v] = sc; if (Jysh) Jysh[jp_v][dp_v] = (char) (yvalidA[yself_idx] + TRMODE_J_OFFSET); }
+            if (have_after && JsA[dp_v] > Jav[jp_v][dp_v]) { Jav[jp_v][dp_v] = JsA[dp_v]; if (Jysh) Jysh[jp_v][dp_v] = JshA[dp_v]; }
+            Jav[jp_v][dp_v] += esc_v[dsq[i]]; Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE);
           }
-          if (do_J_v) { Jav[jp_v][dp_v] += esc_v[dsq[i]]; Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE); }
           if (do_L_v) {
+            if (yself_idx >= 0 && dp_v > 0 && (sc = Lav[jp_v][dp_v-1] + tsc_v[yvalidA[yself_idx]]) > Lav[jp_v][dp_v]) { Lav[jp_v][dp_v] = sc; if (Lysh) Lysh[jp_v][dp_v] = (char) (yvalidA[yself_idx] + TRMODE_L_OFFSET); }
+            if (have_after && LsA[dp_v] > Lav[jp_v][dp_v]) { Lav[jp_v][dp_v] = LsA[dp_v]; if (Lysh) Lysh[jp_v][dp_v] = LshA[dp_v]; }
             if (d >= 2) { Lav[jp_v][dp_v] += esc_v[dsq[i]]; }
             else        { Lav[jp_v][dp_v] = esc_v[dsq[i]]; if (Lysh) Lysh[jp_v][dp_v] = (char) USED_TRUNC_END; }
             Lav[jp_v][dp_v] = ESL_MAX(Lav[jp_v][dp_v], IMPOSSIBLE);
           }
-          i--;
-        }
-        if (do_R_v) {
-          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-            yoffset = yvalidA[yvalid_idx];
-            y = cm->cfirst[v] + yoffset;
-            do_R_y = (Rv[y] && fill_R); do_J_y = Jv[y];
-            if ((do_J_y || do_R_y) && (y != v)) {
-              jp_y_sdr = j - jmin[y] - sdr;
-              if ((d) >= hd_min(cp9b, y, jp_y_sdr) && (d) <= hd_max(cp9b, y, jp_y_sdr)) {
-                dp_y = d - hd_min(cp9b, y, jp_y_sdr);
-                if (do_J_y && (sc = JA(y)[jp_y_sdr][dp_y] + tsc_v[yoffset]) > Rav[jp_v][dp_v]) {
-                  Rav[jp_v][dp_v] = sc; if (Rysh) Rysh[jp_v][dp_v] = (char) (yoffset + TRMODE_J_OFFSET);
-                }
-                if (do_R_y && (sc = RA(y)[jp_y_sdr][dp_y] + tsc_v[yoffset]) > Rav[jp_v][dp_v]) {
-                  Rav[jp_v][dp_v] = sc; if (Rysh) Rysh[jp_v][dp_v] = (char) (yoffset + TRMODE_R_OFFSET);
-                }
-              }
-            }
-          }
-          Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE);
         }
       }
+      if (do_R_v) { /* IL cannot self transit in R mode */
+        for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+          if (yvalid_idx == yself_idx) continue;
+          yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
+          do_R_y = (Rv[y] && fill_R); do_J_y = Jv[y];
+          jp_y_sdr = j - jmin[y] - sdr;
+          dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
+          if (dn > dx) continue;
+          dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+          if (do_J_y) ilir_rowmax_tsc(Rav[jp_v] + dpn, Rysh ? Rysh[jp_v] + dpn : NULL, JA(y)[jp_y_sdr] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
+          if (do_R_y) ilir_rowmax_tsc(Rav[jp_v] + dpn, Rysh ? Rysh[jp_v] + dpn : NULL, RA(y)[jp_y_sdr] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_R_OFFSET);
+        }
+        for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE);
+      }
     }
+    free(JsA); free(LsA); free(JshA); free(LshA);
     return;
   }
 
   if (cm->sttype[v] == IR_st) { /* MR: see above */
+    /* IR self transits, but cell (j,d) reads (j-1,d-1), complete before
+     * row j: for each j, visit the children y (v included) in ascending
+     * order with an inner d loop, then the emission and floor (brief
+     * 26_0821-240). */
+    int yhdnA[MAXCONNECT], yhdxA[MAXCONNECT], vhdn, vhdx, dn, dx, dpn;
     if (do_J_v || do_R_v) {
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v];
+        vhdn = hd_min(cp9b, v, jp_v); vhdx = hd_max(cp9b, v, jp_v);
         yvalid_ct = 0; j_sdr = j - sdr;
         for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++)
-          if ((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset;
-        for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-          dp_v = d - hd_min(cp9b, v, jp_v);
-          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-            yoffset = yvalidA[yvalid_idx];
-            y = cm->cfirst[v] + yoffset;
-            do_J_y = Jv[y]; do_R_y = (Rv[y] && fill_R);
-            if (do_J_y || do_R_y) {
-              jp_y_sdr = j - jmin[y] - sdr;
-              if ((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) {
-                dp_y_sd = d - sd - hd_min(cp9b, y, jp_y_sdr);
-                if (do_J_v && do_J_y && (sc = JA(y)[jp_y_sdr][dp_y_sd] + tsc_v[yoffset]) > Jav[jp_v][dp_v]) {
-                  Jav[jp_v][dp_v] = sc; if (Jysh) Jysh[jp_v][dp_v] = (char) (yoffset + TRMODE_J_OFFSET);
-                }
-                if (do_R_v && do_R_y && (sc = RA(y)[jp_y_sdr][dp_y_sd] + tsc_v[yoffset]) > Rav[jp_v][dp_v]) {
-                  Rav[jp_v][dp_v] = sc; if (Rysh) Rysh[jp_v][dp_v] = (char) (yoffset + TRMODE_R_OFFSET);
-                }
-              }
-            }
-          }
+          if ((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset; }
+        for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+          yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
+          do_J_y = Jv[y]; do_R_y = (Rv[y] && fill_R);
+          jp_y_sdr = j - jmin[y] - sdr;
+          dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
+          if (dn > dx) continue;
+          dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+          if (do_J_v && do_J_y) ilir_rowmax_tsc(Jav[jp_v] + dpn, Jysh ? Jysh[jp_v] + dpn : NULL, JA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
+          if (do_R_v && do_R_y) ilir_rowmax_tsc(Rav[jp_v] + dpn, Rysh ? Rysh[jp_v] + dpn : NULL, RA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_R_OFFSET);
+        }
+        for (d = vhdn, dp_v = 0; d <= vhdx; d++, dp_v++) {
           if (do_J_v) { Jav[jp_v][dp_v] += esc_v[dsq[j]]; Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE); }
           if (do_R_v) {
             if (d >= 2) { Rav[jp_v][dp_v] += esc_v[dsq[j]]; }
@@ -4134,33 +4160,25 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
         }
       }
     }
-    if (do_L_v) {
+    if (do_L_v) { /* IR cannot self transit in L mode */
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v];
+        vhdn = hd_min(cp9b, v, jp_v); vhdx = hd_max(cp9b, v, jp_v);
         yvalid_ct = 0;
         for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++)
-          if (j >= jmin[y] && j <= jmax[y]) yvalidA[yvalid_ct++] = yoffset;
-        for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-          dp_v = d - hd_min(cp9b, v, jp_v);
-          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-            yoffset = yvalidA[yvalid_idx];
-            y = cm->cfirst[v] + yoffset;
-            do_L_y = (Lv[y] && fill_L); do_J_y = Jv[y];
-            if ((do_J_y || do_L_y) && (y != v)) {
-              jp_y = j - jmin[y];
-              if ((d) >= hd_min(cp9b, y, jp_y) && (d) <= hd_max(cp9b, y, jp_y)) {
-                dp_y = d - hd_min(cp9b, y, jp_y);
-                if (do_J_y && (sc = JA(y)[jp_y][dp_y] + tsc_v[yoffset]) > Lav[jp_v][dp_v]) {
-                  Lav[jp_v][dp_v] = sc; if (Lysh) Lysh[jp_v][dp_v] = (char) (yoffset + TRMODE_J_OFFSET);
-                }
-                if (do_L_y && (sc = LA(y)[jp_y][dp_y] + tsc_v[yoffset]) > Lav[jp_v][dp_v]) {
-                  Lav[jp_v][dp_v] = sc; if (Lysh) Lysh[jp_v][dp_v] = (char) (yoffset + TRMODE_L_OFFSET);
-                }
-              }
-            }
-          }
-          Lav[jp_v][dp_v] = ESL_MAX(Lav[jp_v][dp_v], IMPOSSIBLE);
+          if (j >= jmin[y] && j <= jmax[y]) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j - jmin[y]); yvalidA[yvalid_ct++] = yoffset; }
+        for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+          yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
+          if (y == v) continue;
+          do_L_y = (Lv[y] && fill_L); do_J_y = Jv[y];
+          jp_y = j - jmin[y];
+          dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
+          if (dn > dx) continue;
+          dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+          if (do_J_y) ilir_rowmax_tsc(Lav[jp_v] + dpn, Lysh ? Lysh[jp_v] + dpn : NULL, JA(y)[jp_y] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
+          if (do_L_y) ilir_rowmax_tsc(Lav[jp_v] + dpn, Lysh ? Lysh[jp_v] + dpn : NULL, LA(y)[jp_y] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_L_OFFSET);
         }
+        for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) Lav[jp_v][dp_v] = ESL_MAX(Lav[jp_v][dp_v], IMPOSSIBLE);
       }
     }
     return;
