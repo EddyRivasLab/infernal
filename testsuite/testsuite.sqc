@@ -36,6 +36,8 @@
 1 exercise  utest/p7_ibv      @src/p7_ibv_utest@
 1 exercise  utest/hmmband     @src/hmmband_utest@ !testsuite/tRNA.c.cm!
 1 exercise  utest/cp9_env      @src/cp9_env_utest@ !testsuite/tRNA.c.cm!
+1 exercise  utest/cm_file        @src/cm_file_utest@ !testsuite/tmRNA-pknot.cm!
+1 exercise  utest/cm_file-1a     @src/cm_file_utest@ !testsuite/4.1p1.c.cm!
 
 ################################################################
 # Integration tests
@@ -67,7 +69,8 @@
 1 exercise  itest/format1a-refused  !testsuite/itest26-format1a-refused.pl!  @@ !! %OUTFILES%
 1 exercise  itest/lowre-esim      !testsuite/itest27-lowre-esim.pl!       @@ !! %OUTFILES%
 1 exercise  itest/fastcal-dispatch !testsuite/itest28-fastcal-dispatch.pl!  @@ !! %OUTFILES%
-1 exercise  itest/h3pri-c1       !testsuite/itest29-h3pri-c1.pl!          @@ !! %OUTFILES%
+1 exercise  itest/h3pri-c1       !testsuite/itest31-h3pri-c1.pl!          @@ !! %OUTFILES%
+1 exercise  itest/evalue-source-modes !testsuite/itest29-evalue-source-modes.pl! @@ !! %OUTFILES%
 1 exercise  itest/cyk-score         !testsuite/itest-cmalign-cyk-score.pl!   @@ !! %OUTFILES%
 1 exercise  itest/brute             @src/itest_brute@
 
@@ -278,20 +281,20 @@
 1  exercise  calibrate/help/1   @src/cmcalibrate@ -h
 1  exercise  calibrate/tFC      @src/cmcalibrate@ --forecast %TRNA.CM%
 1  prep      build/se           @src/cmbuild@ -F %SE.CM% !testsuite/se.sto!
-1  exercise  calibrate/se       @src/cmcalibrate@ -L 0.1 %SE.CM%
+1  exercise  calibrate/se       @src/cmcalibrate@ --replace-fastcal -L 0.1 %SE.CM%
 1  prep      build2/se          @src/cmbuild@ -F %SE.CM% !testsuite/se.sto!
-1  exercise  calib/split/se     @src/cmcalibrate@ --proot se.tmp --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE.CM%
-1  exercise  calib/part1/se     @src/cmcalibrate@ --part 1  --ptot 10 --pfile se.tmp.1  -L 0.1 %SE.CM%
-1  exercise  calib/part2/se     @src/cmcalibrate@ --part 2  --ptot 10 --pfile se.tmp.2  -L 0.1 %SE.CM%
-1  exercise  calib/part3/se     @src/cmcalibrate@ --part 3  --ptot 10 --pfile se.tmp.3  -L 0.1 %SE.CM%
-1  exercise  calib/part4/se     @src/cmcalibrate@ --part 4  --ptot 10 --pfile se.tmp.4  -L 0.1 %SE.CM%
-1  exercise  calib/part5/se     @src/cmcalibrate@ --part 5  --ptot 10 --pfile se.tmp.5  -L 0.1 %SE.CM%
-1  exercise  calib/part6/se     @src/cmcalibrate@ --part 6  --ptot 10 --pfile se.tmp.6  -L 0.1 %SE.CM%
-1  exercise  calib/part7/se     @src/cmcalibrate@ --part 7  --ptot 10 --pfile se.tmp.7  -L 0.1 %SE.CM%
-1  exercise  calib/part8/se     @src/cmcalibrate@ --part 8  --ptot 10 --pfile se.tmp.8  -L 0.1 %SE.CM%
-1  exercise  calib/part9/se     @src/cmcalibrate@ --part 9  --ptot 10 --pfile se.tmp.9  -L 0.1 %SE.CM%
-1  exercise  calib/part10/se    @src/cmcalibrate@ --part 10 --ptot 10 --pfile se.tmp.10 -L 0.1 %SE.CM%
-1  exercise  calib/merge/se     @src/cmcalibrate@ --proot se.tmp --merge --ptot 10 -L 0.1 %SE.CM%
+1  exercise  calib/split/se     @src/cmcalibrate@ --replace-fastcal --proot se.tmp --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE.CM%
+1  exercise  calib/part1/se     @src/cmcalibrate@ --replace-fastcal --part 1  --ptot 10 --pfile se.tmp.1  -L 0.1 %SE.CM%
+1  exercise  calib/part2/se     @src/cmcalibrate@ --replace-fastcal --part 2  --ptot 10 --pfile se.tmp.2  -L 0.1 %SE.CM%
+1  exercise  calib/part3/se     @src/cmcalibrate@ --replace-fastcal --part 3  --ptot 10 --pfile se.tmp.3  -L 0.1 %SE.CM%
+1  exercise  calib/part4/se     @src/cmcalibrate@ --replace-fastcal --part 4  --ptot 10 --pfile se.tmp.4  -L 0.1 %SE.CM%
+1  exercise  calib/part5/se     @src/cmcalibrate@ --replace-fastcal --part 5  --ptot 10 --pfile se.tmp.5  -L 0.1 %SE.CM%
+1  exercise  calib/part6/se     @src/cmcalibrate@ --replace-fastcal --part 6  --ptot 10 --pfile se.tmp.6  -L 0.1 %SE.CM%
+1  exercise  calib/part7/se     @src/cmcalibrate@ --replace-fastcal --part 7  --ptot 10 --pfile se.tmp.7  -L 0.1 %SE.CM%
+1  exercise  calib/part8/se     @src/cmcalibrate@ --replace-fastcal --part 8  --ptot 10 --pfile se.tmp.8  -L 0.1 %SE.CM%
+1  exercise  calib/part9/se     @src/cmcalibrate@ --replace-fastcal --part 9  --ptot 10 --pfile se.tmp.9  -L 0.1 %SE.CM%
+1  exercise  calib/part10/se    @src/cmcalibrate@ --replace-fastcal --part 10 --ptot 10 --pfile se.tmp.10 -L 0.1 %SE.CM%
+1  exercise  calib/merge/se     @src/cmcalibrate@ --replace-fastcal --proot se.tmp --merge --ptot 10 -L 0.1 %SE.CM%
 1  prep      cleanup/se/1       rm se.tmp.1
 1  prep      cleanup/se/2       rm se.tmp.2
 1  prep      cleanup/se/3       rm se.tmp.3

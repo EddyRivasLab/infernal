@@ -1,6 +1,6 @@
 #! /usr/bin/perl
 
-# Test how cmbuild and cmconvert --upgrade calibrate the glocal Forward
+# Test how cmbuild and cmconvert calibrate the glocal Forward
 # filter stats of a lower-entropy CM (an entropy-modified CM with
 # basepairs whose relative entropy is below the default target), and
 # what they say about it:
@@ -15,8 +15,8 @@
 #    lambda equal to the lower-entropy predictor's (0.47987), and an
 #    EFP7GF line that differs from the --Esim build's.
 # 3. A default build prints no such NOTE.
-# 4. The CMs from 1 and 2, written in INFERNAL1/a and converted back with
-#    cmconvert --upgrade, get the same EFP7GF and EHP7GF lines as cmbuild
+# 4. The CMs from 1 and 2, written in INFERNAL1/a and converted back by
+#    cmconvert, get the same EFP7GF and EHP7GF lines as cmbuild
 #    wrote, with one NOTE on stderr for 1 and none for 2.
 #
 # Usage:    ./itest27-lowre-esim.pl <builddir> <srcdir> <tmpfile prefix>
@@ -83,11 +83,11 @@ foreach my $c ([$cm_lo, 1, "--eset 0.2"], [$cm_pr, 0, "--ere 0.3"]) {
   my ($cm1a, $cmup) = (tmp("1a.cm"), tmp("up.cm"));
   `$builddir/src/cmconvert --outfmt 1/a $cm > $cm1a 2> $err`;
   if ($? != 0) { die "FAIL: subtest 4 ($desc): cmconvert --outfmt 1/a failed:\n" . slurp($err); }
-  `$builddir/src/cmconvert --cpu 1 --upgrade $cm1a > $cmup 2> $err`;
-  if ($? != 0) { die "FAIL: subtest 4 ($desc): cmconvert --upgrade failed:\n" . slurp($err); }
+  `$builddir/src/cmconvert --cpu 1 $cm1a > $cmup 2> $err`;
+  if ($? != 0) { die "FAIL: subtest 4 ($desc): cmconvert failed:\n" . slurp($err); }
   $n = grep { $_ =~ $note } read_lines($err);
-  if ($n != $nexp) { die "FAIL: subtest 4 ($desc): cmconvert --upgrade printed $n NOTE lines, expected $nexp\n"; }
-  if (hmmstats($cmup) ne hmmstats($cm)) { die "FAIL: subtest 4 ($desc): cmconvert --upgrade EFP7GF/EHP7GF differ from cmbuild's:\n" . hmmstats($cm) . hmmstats($cmup); }
+  if ($n != $nexp) { die "FAIL: subtest 4 ($desc): cmconvert printed $n NOTE lines, expected $nexp\n"; }
+  if (hmmstats($cmup) ne hmmstats($cm)) { die "FAIL: subtest 4 ($desc): cmconvert EFP7GF/EHP7GF differ from cmbuild's:\n" . hmmstats($cm) . hmmstats($cmup); }
 }
 
 foreach my $f (@tmpfiles) { unlink $f if -e $f; }

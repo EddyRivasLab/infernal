@@ -52,6 +52,8 @@
 1 exercise  utest/p7_ibv      @src/p7_ibv_utest@
 1 exercise  utest/hmmband     @src/hmmband_utest@ !testsuite/tRNA.c.cm!
 1 exercise  utest/cp9_env      @src/cp9_env_utest@ !testsuite/tRNA.c.cm!
+1 exercise  utest/cm_file        @src/cm_file_utest@ !testsuite/tmRNA-pknot.cm!
+1 exercise  utest/cm_file-1a     @src/cm_file_utest@ !testsuite/4.1p1.c.cm!
 1 exercise  utest/cp9_env-srp  @src/cp9_env_utest@ !testsuite/srp-euk.c.cm!
 1 exercise  utest/hmmband-srp @src/hmmband_utest@ !testsuite/srp-euk.c.cm!
 1 exercise  utest/hmmband-rnp @src/hmmband_utest@ -S 5 !testsuite/rnaseP-eubact.c.cm!
@@ -87,7 +89,9 @@
 1 exercise  itest/format1a-refused  !testsuite/itest26-format1a-refused.pl!  @@ !! %OUTFILES%
 1 exercise  itest/lowre-esim      !testsuite/itest27-lowre-esim.pl!       @@ !! %OUTFILES%
 1 exercise  itest/fastcal-dispatch !testsuite/itest28-fastcal-dispatch.pl!  @@ !! %OUTFILES%
-1 exercise  itest/h3pri-c1       !testsuite/itest29-h3pri-c1.pl!          @@ !! %OUTFILES%
+1 exercise  itest/h3pri-c1       !testsuite/itest31-h3pri-c1.pl!          @@ !! %OUTFILES%
+1 exercise  itest/evalue-source-modes !testsuite/itest29-evalue-source-modes.pl! @@ !! %OUTFILES%
+1 exercise  itest/mxsize-hint         !testsuite/itest30-mxsize-hint.pl! @@ !! %OUTFILES%
 1 exercise  itest/brute             @src/itest_brute@
 
 ################################################################
@@ -156,14 +160,9 @@
 1  prep       build/t.pad.serial      @src/cmbuild@ --wnone --p7pad --p7pad-N 50 --p7pad-cpu 0 -F %T.SERIAL.CM%     !testsuite/tRNA.sto!
 1  prep       build/t.pad.cpu1        @src/cmbuild@ --wnone --p7pad --p7pad-N 50 --p7pad-cpu 1 -F %T.CPU1.CM%       !testsuite/tRNA.sto!
 
-# F1/F2/F3 P-value cutoff options smoke tests (cmbuild computes them only
-# with --fil-pcut; cmsearch reads them only with --use-fil-pcut, and falls
-# back to the default thresholds when the CM has none)
-1  prep       build/t.pcut.on         @src/cmbuild@ --wnone --fil-pcut --fil-pcut-N 50 -F %T.PCUT.CM%       !testsuite/tRNA.sto!
-1  prep       build/t.pcut.seed17     @src/cmbuild@ --wnone --fil-pcut --fil-pcut-N 50 --fil-pcut-seed 17 -F %T.PCUT17.CM% !testsuite/tRNA.sto!
-1  prep       build/t.pcut.no         @src/cmbuild@ --wnone --no-fil-pcut              -F %T.NOPCUT.CM%     !testsuite/tRNA.sto!
-2  exercise   search/t.pcut.use       @src/cmsearch@ --use-fil-pcut %T.PCUT.CM%   !testsuite/1k-tRNA.fa!
-2  exercise   search/t.pcut.absent    @src/cmsearch@ --use-fil-pcut %T.NOPCUT.CM% !testsuite/1k-tRNA.fa!
+# cmbuild's per-model filter P-value cutoff options were removed before 1.2
+1  fail       build/t.pcut.gone       @src/cmbuild@ --wnone --fil-pcut -F %T.PCUT.CM%       !testsuite/tRNA.sto!
+1  fail       search/t.pcut.gone      @src/cmsearch@ --use-fil-pcut !testsuite/tRNA.c.cm!   !testsuite/1k-tRNA.fa!
 
 # cmsearch exercises (CM must be calibrated)
 1  prep        copy/tC        cp !testsuite/tRNA.c.cm! %TRNA.C.CM%
@@ -223,8 +222,6 @@
 1  exercise    scan/help/1    @src/cmscan@ -h
 1  exercise    scan/help/2    @src/cmscan@ --devhelp
 1  exercise    scan/tC        @src/cmscan@ -Z 1000 %TRNA.C.CM% !testsuite/emitted-tRNA.fa!
-# --use-fil-pcut is cmsearch-only; cmscan refuses it
-1  fail        scan/t.pcut    @src/cmscan@ --use-fil-pcut -Z 1000 %TRNA.C.CM% !testsuite/emitted-tRNA.fa!
 1  prep        cleanup/tC     rm -f %TRNA.C.CM%.*
 1  exercise    scan/vC        @src/cmscan@ -Z 1000 %VAULT.C.CM% !testsuite/emitted-tRNA.fa!
 1  prep        cleanup/vC     rm -f %VAULT.C.CM%.*
@@ -331,11 +328,11 @@
 1  exercise  calibrate/help/1   @src/cmcalibrate@ -h
 1  exercise  calibrate/tFC      @src/cmcalibrate@ --forecast %TRNA.CM%
 1  prep      build/se           @src/cmbuild@ -F %SE.CM% !testsuite/se.sto!
-1  exercise  calibrate/se       @src/cmcalibrate@ -L 0.1 %SE.CM%
+1  exercise  calibrate/se       @src/cmcalibrate@ --replace-fastcal -L 0.1 %SE.CM%
 # Regression test for commit c09285c8: cmcalibrate failed when
 # rereading, on its second pass, its own output of a CM that carries
 # P7NODEPAD pads. %T.PAD.CM% is produced by the build/t.pad.on prep above.
-2  exercise  calibrate/t.pad    @src/cmcalibrate@ -L 0.01 --seed 42 %T.PAD.CM%
+2  exercise  calibrate/t.pad    @src/cmcalibrate@ --replace-fastcal -L 0.01 --seed 42 %T.PAD.CM%
 # cmsearch smoke for --p7padplus against a CM that carries embedded
 # P7NODEPAD pads (exercises the embedded-pads loader path in
 # cm_pipeline.c and the +plus add-to-every-pad adjustment). Runs at
@@ -343,18 +340,18 @@
 # E-value parameters (cmcalibrate edits the CM in place).
 2  exercise  search/t.padplus   @src/cmsearch@ --p7padplus 20 %T.PAD.CM% !testsuite/1k-tRNA.fa!
 1  prep      build2/se          @src/cmbuild@ -F %SE2.CM% !testsuite/se.sto!
-1  exercise  calib/split/se     @src/cmcalibrate@ --proot se.tmp --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
-1  exercise  calib/part1/se     @src/cmcalibrate@ --part 1  --ptot 10 --pfile se.tmp.1  -L 0.1 %SE2.CM%
-1  exercise  calib/part2/se     @src/cmcalibrate@ --part 2  --ptot 10 --pfile se.tmp.2  -L 0.1 %SE2.CM%
-1  exercise  calib/part3/se     @src/cmcalibrate@ --part 3  --ptot 10 --pfile se.tmp.3  -L 0.1 %SE2.CM%
-1  exercise  calib/part4/se     @src/cmcalibrate@ --part 4  --ptot 10 --pfile se.tmp.4  -L 0.1 %SE2.CM%
-1  exercise  calib/part5/se     @src/cmcalibrate@ --part 5  --ptot 10 --pfile se.tmp.5  -L 0.1 %SE2.CM%
-1  exercise  calib/part6/se     @src/cmcalibrate@ --part 6  --ptot 10 --pfile se.tmp.6  -L 0.1 %SE2.CM%
-1  exercise  calib/part7/se     @src/cmcalibrate@ --part 7  --ptot 10 --pfile se.tmp.7  -L 0.1 %SE2.CM%
-1  exercise  calib/part8/se     @src/cmcalibrate@ --part 8  --ptot 10 --pfile se.tmp.8  -L 0.1 %SE2.CM%
-1  exercise  calib/part9/se     @src/cmcalibrate@ --part 9  --ptot 10 --pfile se.tmp.9  -L 0.1 %SE2.CM%
-1  exercise  calib/part10/se    @src/cmcalibrate@ --part 10 --ptot 10 --pfile se.tmp.10 -L 0.1 %SE2.CM%
-1  exercise  calib/merge/se     @src/cmcalibrate@ --proot se.tmp --merge --ptot 10 -L 0.1 %SE2.CM%
+1  exercise  calib/split/se     @src/cmcalibrate@ --replace-fastcal --proot se.tmp --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
+1  exercise  calib/part1/se     @src/cmcalibrate@ --replace-fastcal --part 1  --ptot 10 --pfile se.tmp.1  -L 0.1 %SE2.CM%
+1  exercise  calib/part2/se     @src/cmcalibrate@ --replace-fastcal --part 2  --ptot 10 --pfile se.tmp.2  -L 0.1 %SE2.CM%
+1  exercise  calib/part3/se     @src/cmcalibrate@ --replace-fastcal --part 3  --ptot 10 --pfile se.tmp.3  -L 0.1 %SE2.CM%
+1  exercise  calib/part4/se     @src/cmcalibrate@ --replace-fastcal --part 4  --ptot 10 --pfile se.tmp.4  -L 0.1 %SE2.CM%
+1  exercise  calib/part5/se     @src/cmcalibrate@ --replace-fastcal --part 5  --ptot 10 --pfile se.tmp.5  -L 0.1 %SE2.CM%
+1  exercise  calib/part6/se     @src/cmcalibrate@ --replace-fastcal --part 6  --ptot 10 --pfile se.tmp.6  -L 0.1 %SE2.CM%
+1  exercise  calib/part7/se     @src/cmcalibrate@ --replace-fastcal --part 7  --ptot 10 --pfile se.tmp.7  -L 0.1 %SE2.CM%
+1  exercise  calib/part8/se     @src/cmcalibrate@ --replace-fastcal --part 8  --ptot 10 --pfile se.tmp.8  -L 0.1 %SE2.CM%
+1  exercise  calib/part9/se     @src/cmcalibrate@ --replace-fastcal --part 9  --ptot 10 --pfile se.tmp.9  -L 0.1 %SE2.CM%
+1  exercise  calib/part10/se    @src/cmcalibrate@ --replace-fastcal --part 10 --ptot 10 --pfile se.tmp.10 -L 0.1 %SE2.CM%
+1  exercise  calib/merge/se     @src/cmcalibrate@ --replace-fastcal --proot se.tmp --merge --ptot 10 -L 0.1 %SE2.CM%
 1  prep      cleanup/se/1       rm se.tmp.1
 1  prep      cleanup/se/2       rm se.tmp.2
 1  prep      cleanup/se/3       rm se.tmp.3
@@ -499,6 +496,36 @@
 1  fail      align:t/hmm/tfile    @src/cmalign@  --hmm --tfile %TMP.FILE% %TRNA.CM% !testsuite/emitted-tRNA.fa!
 1  fail      align:t/hmm/hbanded  @src/cmalign@  --hmm --hbanded  %TRNA.CM% !testsuite/emitted-tRNA.fa!
 1  exercise  align:pkhav/hmm/map  @src/cmalign@  --hmm --mapstr --mapali !testsuite/PK-HAV.sto! %PKHAV.CM% !testsuite/emitted-3pkhavs.fa!
+
+# --hmm uses --p7ibv bands at CLEN <= 4000, which --p7padplus does not
+# pad; it pads --p7kmerchain and --p7band bands (brief 26_0821-200).
+# A typed value equal to the default (10) is refused too (brief
+# 26_0821-225).
+1  fail      align:t/hmm/padplus      @src/cmalign@  --hmm --p7padplus 20 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/padplus10    @src/cmalign@  --hmm --p7padplus 10 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:z/padplus10        @src/cmalign@  --p7padplus 10 %ZBP.A.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/hmm/km/padplus   @src/cmalign@  --hmm --p7kmerchain --p7padplus 20 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/p7band/padplus   @src/cmalign@  --p7band --p7padplus 20 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+
+# The --p7ibv tuning options need --p7ibv bands: typed --p7ibv, or
+# --hmm (typed or the 0-basepair switch) at CLEN <= 4000, where
+# --p7ibv is the default; elsewhere they are errors (brief 26_0821-225).
+1  exercise  align:t/hmm/ibvdelta     @src/cmalign@  --hmm --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/hmm/ibvmode      @src/cmalign@  --hmm --p7ibv-mode hybrid --p7ibv-width 10 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/hmm/ibvmem       @src/cmalign@  --hmm --p7ibv-mem %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/hmm/ibvslab      @src/cmalign@  --hmm --p7ibv-base-slab 4 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/p7ibv/mem/slab   @src/cmalign@  --p7band --p7ibv --p7ibv-mem --p7ibv-base-slab 4 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/p7ibv/slab       @src/cmalign@  --p7band --p7ibv --p7ibv-base-slab 4 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/km/ibvslab   @src/cmalign@  --hmm --p7kmerchain --p7ibv-base-slab 4 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:z/ibvdelta         @src/cmalign@  --p7ibv-delta 30000 %ZBP.A.CM% !testsuite/emitted-tRNA.fa!
+1  exercise  align:t/p7ibv/ibvdelta   @src/cmalign@  --p7band --p7ibv --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/ibvdelta         @src/cmalign@  --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/p7band/ibvdelta  @src/cmalign@  --p7band --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/p7band/ibvmem    @src/cmalign@  --p7band --p7ibv-mem %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/km/ibvdelta  @src/cmalign@  --hmm --p7kmerchain --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/vit/ibvdelta @src/cmalign@  --hmm --hmmvit --p7ibv-delta 30000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:z/nohmm/ibvdelta   @src/cmalign@  --nohmm --p7ibv-delta 30000 %ZBP.A.CM% !testsuite/emitted-tRNA.fa!
+1  fail      align:t/hmm/ibvdelta20k  @src/cmalign@  --hmm --hmmnoband --p7ibv-delta 20000 %TRNA.CM% !testsuite/emitted-tRNA.fa!
 
 # Algorithm options:
 #
@@ -742,39 +769,40 @@
 1  exercise    calibrate:t/fc/rdm   @src/cmcalibrate@ --forecast --random %TRNA.CM%
 1  exercise    calibrate:t/fc/gc    @src/cmcalibrate@ --forecast --gc !testsuite/emitted-tRNA.fa! %TRNA.CM%
 
-# actual calibrations
-1  exercise    calibrate:se/L       @src/cmcalibrate@ -L 0.1 %SE.CM%
-1  exercise    calibrate:se/cpu     @src/cmcalibrate@ -L 0.1 --cpu 0 %SE.CM%
-1  exercise    calibrate:se/gtail   @src/cmcalibrate@ -L 0.1 --gtailn 300 --hfile %TMP.FILE% %SE.CM%
-1  exercise    calibrate:se/ltail   @src/cmcalibrate@ -L 0.1 --ltailn 500 --sfile %TMP.FILE% %SE.CM%
-1  exercise    calibrate:se/tailp   @src/cmcalibrate@ -L 0.1 --tailp 0.03 --qqfile %TMP.FILE% --ffile %TMP.FFILE% --xfile %TMP.XFILE% %SE.CM%
-1  exercise    calibrate:se/nn3     @src/cmcalibrate@ -L 0.1 --nonull3 %SE.CM%
-1  exercise    calibrate:se/rdm     @src/cmcalibrate@ -L 0.1 --random %SE.CM%
-1  exercise    calibrate:se/gc      @src/cmcalibrate@ -L 0.1 --gc !testsuite/emitted-tRNA.fa! %SE.CM%
+# actual calibrations (after the first, each replaces the last one's
+# E-value parameters, so says so)
+1  exercise    calibrate:se/L       @src/cmcalibrate@ --replace-fastcal -L 0.1 %SE.CM%
+1  exercise    calibrate:se/cpu     @src/cmcalibrate@ -L 0.1 --cpu 0 --replace-cmcalibrate %SE.CM%
+1  exercise    calibrate:se/gtail   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --gtailn 300 --hfile %TMP.FILE% %SE.CM%
+1  exercise    calibrate:se/ltail   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --ltailn 500 --sfile %TMP.FILE% %SE.CM%
+1  exercise    calibrate:se/tailp   @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --tailp 0.03 --qqfile %TMP.FILE% --ffile %TMP.FFILE% --xfile %TMP.XFILE% %SE.CM%
+1  exercise    calibrate:se/nn3     @src/cmcalibrate@ --replace-fastcal -L 0.1 --nonull3 %SE.CM%
+1  exercise    calibrate:se/rdm     @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --random %SE.CM%
+1  exercise    calibrate:se/gc      @src/cmcalibrate@ -L 0.1 --replace-cmcalibrate --gc !testsuite/emitted-tRNA.fa! %SE.CM%
 
 # split/part/merge options (--cbash is only one not tested in general testing above)
-1  exercise    calibrate:se/cbash   @src/cmcalibrate@ --proot se.tmp --cbash --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
+1  exercise    calibrate:se/cbash   @src/cmcalibrate@ --replace-fastcal --proot se.tmp --cbash --split --ptot 10 --cfile %SE.CFILE% -L 0.1 %SE2.CM%
 
 # repeat some exercises runs with a multi-cm file. 
 1  prep        calibrate:build/m    @src/cmbuild@ -F %SE.DBL.CM% !testsuite/se.dbl.sto!
 1  exercise    calibrate:m/fc       @src/cmcalibrate@ --forecast %SE.DBL.CM%
 1  exercise    calibrate:m/memreq   @src/cmcalibrate@ --memreq %SE.DBL.CM%
-1  exercise    calibrate:m          @src/cmcalibrate@ -L 0.1 %SE.DBL.CM%
+1  exercise    calibrate:m          @src/cmcalibrate@ --replace-fastcal -L 0.1 %SE.DBL.CM%
 
 # split/part/merge with a multi-cm file
 1  prep      calibrate:build/m2     @src/cmbuild@ -F %SE2.DBL.CM% !testsuite/se.dbl.sto!
-1  exercise  calibrate:m/split      @src/cmcalibrate@ --proot dbl.tmp --split --ptot 10 --cfile %SE2.DBL.CFILE% -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part1      @src/cmcalibrate@ --part 1  --ptot 10 --pfile dbl.tmp.1  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part2      @src/cmcalibrate@ --part 2  --ptot 10 --pfile dbl.tmp.2  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part3      @src/cmcalibrate@ --part 3  --ptot 10 --pfile dbl.tmp.3  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part4      @src/cmcalibrate@ --part 4  --ptot 10 --pfile dbl.tmp.4  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part5      @src/cmcalibrate@ --part 5  --ptot 10 --pfile dbl.tmp.5  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part6      @src/cmcalibrate@ --part 6  --ptot 10 --pfile dbl.tmp.6  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part7      @src/cmcalibrate@ --part 7  --ptot 10 --pfile dbl.tmp.7  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part8      @src/cmcalibrate@ --part 8  --ptot 10 --pfile dbl.tmp.8  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part9      @src/cmcalibrate@ --part 9  --ptot 10 --pfile dbl.tmp.9  -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/part10     @src/cmcalibrate@ --part 10 --ptot 10 --pfile dbl.tmp.10 -L 0.1 %SE2.DBL.CM%
-1  exercise  calibrate:m/merge      @src/cmcalibrate@ --proot dbl.tmp --merge --ptot 10 -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/split      @src/cmcalibrate@ --replace-fastcal --proot dbl.tmp --split --ptot 10 --cfile %SE2.DBL.CFILE% -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part1      @src/cmcalibrate@ --replace-fastcal --part 1  --ptot 10 --pfile dbl.tmp.1  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part2      @src/cmcalibrate@ --replace-fastcal --part 2  --ptot 10 --pfile dbl.tmp.2  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part3      @src/cmcalibrate@ --replace-fastcal --part 3  --ptot 10 --pfile dbl.tmp.3  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part4      @src/cmcalibrate@ --replace-fastcal --part 4  --ptot 10 --pfile dbl.tmp.4  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part5      @src/cmcalibrate@ --replace-fastcal --part 5  --ptot 10 --pfile dbl.tmp.5  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part6      @src/cmcalibrate@ --replace-fastcal --part 6  --ptot 10 --pfile dbl.tmp.6  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part7      @src/cmcalibrate@ --replace-fastcal --part 7  --ptot 10 --pfile dbl.tmp.7  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part8      @src/cmcalibrate@ --replace-fastcal --part 8  --ptot 10 --pfile dbl.tmp.8  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part9      @src/cmcalibrate@ --replace-fastcal --part 9  --ptot 10 --pfile dbl.tmp.9  -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/part10     @src/cmcalibrate@ --replace-fastcal --part 10 --ptot 10 --pfile dbl.tmp.10 -L 0.1 %SE2.DBL.CM%
+1  exercise  calibrate:m/merge      @src/cmcalibrate@ --replace-fastcal --proot dbl.tmp --merge --ptot 10 -L 0.1 %SE2.DBL.CM%
 1  prep      cleanup/m/1            rm dbl.tmp.1
 1  prep      cleanup/m/2            rm dbl.tmp.2
 1  prep      cleanup/m/3            rm dbl.tmp.3

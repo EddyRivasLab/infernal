@@ -146,10 +146,6 @@ static ESL_OPTIONS options[] = {
   { "--p7pad-q",    eslARG_REAL,   "0.99", NULL, "0<x<=1",NULL,  "--p7pad", NULL,   "quantile for p7 pad per-node deficit distribution",             107 },
   { "--p7pad-seed", eslARG_INT,      "42", NULL, "n>=0",  NULL,  "--p7pad", NULL,   "set RNG seed for p7 pad simulation (0=arbitrary)",              107 },
   { "--p7pad-cpu",  eslARG_INT,    CMNCPU, NULL, "n>=0",  NULL,  "--p7pad", NULL,   "number of parallel CPUs for p7 pad simulation (0=serial)",    107 },
-  { "--fil-pcut",     eslARG_NONE,    FALSE, NULL, NULL,    NULL,  NULL,  "--no-fil-pcut", "calibrate per-CM F1/F2/F3 P-value cutoffs (for cmsearch --use-fil-pcut)", 107 },
-  { "--no-fil-pcut",  eslARG_NONE,    FALSE, NULL, NULL,    NULL,  NULL,  "--fil-pcut",    "don't calibrate per-CM F1/F2/F3 P-value cutoffs (the default)",  107 },
-  { "--fil-pcut-N",   eslARG_INT,    "1000", NULL, "n>0",   NULL,  "--fil-pcut", NULL,    "number of CM emissions for F1/F2/F3 cutoff calibration",      107 },
-  { "--fil-pcut-seed",eslARG_INT,      "42", NULL, "n>=0",  NULL,  "--fil-pcut", NULL,    "set RNG seed for F1/F2/F3 cutoff calibration (0=arbitrary)",  107 },
   /* LocalMu mini-simulation options */
   { "--localmu-N",        eslARG_INT,     NULL,  NULL, "n>0",     NULL, "--localmu", "--no-localmu",  "number of seqs for local-mu mini-sim (default auto by clen)",        107 },
   { "--localmu-seed",     eslARG_INT,     "42",  NULL, "n>=0",    NULL, "--localmu", "--no-localmu",  "RNG seed for local-mu mini-simulation (0=arbitrary)",                107 },
@@ -316,6 +312,22 @@ static struct {
 #define ESET_RATIO_MIN  0.10
 #define ESET_RATIO_MAX 59.5
 
+/* Glocal E-value parameters that fastcal predicts unreliably, which
+ * cmbuild doesn't write (brief 26_0823-043): for --eset at least
+ * ESET_GLOCAL_RATIO_MIN times the default eff seq # (brief 26_0823-033:
+ * glocal errors ~200-fold at 5-10x), and for models with no base pairs
+ * and clen >= NOSS_GLOCAL_CLEN_MIN (brief 26_0823-038). */
+#define ESET_GLOCAL_RATIO_MIN  5.0
+#define NOSS_GLOCAL_CLEN_MIN   700
+
+/* Why output_result() withheld a CM's glocal E-value parameters, for
+ * output_withheld_note() (brief 26_0823-043) */
+enum nogl_reason_e {
+  NOGL_NONE      = 0,  /* all modes written (or none) */
+  NOGL_ESET      = 1,  /* --eset raised eff seq # >= ESET_GLOCAL_RATIO_MIN x the default */
+  NOGL_NOSS_LONG = 2   /* no base pairs, clen >= NOSS_GLOCAL_CLEN_MIN */
+};
+
 /* Why output_result() wrote no E-value statistics for an entropy-
  * modified CM, for output_no_evalue_note() (brief 26_0823-031) */
 enum noev_reason_e {
@@ -338,7 +350,8 @@ static int    output_result(const ESL_GETOPTS *go, const struct cfg_s *cfg, char
 static int    output_ere_outcome(const ESL_GETOPTS *go, const struct cfg_s *cfg, ESL_MSA *msa, CM_t *cm);
 static int    output_lowre_note(const struct cfg_s *cfg, CM_t *cm);
 static int    output_no_evalue_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason);
-static int    output_eset_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm);
+static int    output_eset_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int no_glocal);
+static int    output_withheld_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason);
 static int    check_and_clean_msa(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa, char **ret_pknot_ss);
 static int    set_relative_weights(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
 static int    check_fragments(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, ESL_MSA *msa);
@@ -1465,43 +1478,6 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
      if (w_pad != NULL) esl_stopwatch_Destroy(w_pad);
    }
 
-   /* Calibrate per-CM F1/F2/F3 P-value cutoffs and embed in CM file, only
-    * with --fil-pcut. Opt-in, like the p7 pads: the calibration is ~all of a
-    * default cmbuild's time at genome scale (~1 h at CLEN 30K, ~M^2), and the
-    * stored F1F2F3CUT is read only by cmsearch/cmscan --use-fil-pcut
-    * (briefs 26_0821-156/26_0821-160). --no-fil-pcut is still accepted, as a
-    * no-op, for existing scripts. Runs after p7nodepad so cm->fp7 + evparam
-    * are set.
-    */
-   if (esl_opt_GetBoolean(go, "--fil-pcut")) {
-     ESL_STOPWATCH *w_pcut = NULL;
-     if (cfg->be_verbose) {
-       w_pcut = esl_stopwatch_Create();
-       esl_stopwatch_Start(w_pcut);
-       fprintf(cfg->ofp, "%-40s ... ", "Calibrating F1/F2/F3 P-value cutoffs");
-       fflush(cfg->ofp);
-     }
-     ESL_RANDOMNESS *pcut_r = esl_randomness_Create((uint32_t) esl_opt_GetInteger(go, "--fil-pcut-seed"));
-     if (pcut_r == NULL) ESL_FAIL(eslEMEM, errbuf, "Failed to allocate RNG for F1/F2/F3 cutoff calibration");
-     /* Stores raw 99%-quantile P-values; floor/ceiling/monotonicity applied
-      * at search time in cm_pli_NewModel() using pli->F*_orig (Z-tier).
-      */
-     status = cm_CalibrateFilterPvalCutoffs(cm, pcut_r,
-                                            esl_opt_GetInteger(go, "--fil-pcut-N"),
-                                            errbuf);
-     esl_randomness_Destroy(pcut_r);
-     if (status != eslOK) return status;
-
-     if (cfg->be_verbose) {
-       fprintf(cfg->ofp, "done.  ");
-       esl_stopwatch_Stop(w_pcut);
-       esl_stopwatch_Display(cfg->ofp, w_pcut, "CPU time: ");
-       fprintf(cfg->ofp, "%-40s %.4g %.4g %.4g\n", "  F1/F2/F3 P-value cutoffs",
-               cm->F1_pcutoff, cm->F2_pcutoff, cm->F3_pcutoff);
-     }
-     if (w_pcut != NULL) esl_stopwatch_Destroy(w_pcut);
-   }
-
    /* Automatic E-value calibration (fastcal) was trained only on default
     * cmbuild construction. Non-default local-begin/end probabilities
     * (--pbegin/--pebegin/--pend/--pfend) or a custom null model (--null) take
@@ -1513,6 +1489,7 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
     * emits no ECM lines.
     */
    int no_evalue = NOEV_NONE; /* fastcal skipped for an entropy-modified build? (brief 26_0823-031) */
+   int no_glocal = NOGL_NONE; /* glocal modes withheld? (brief 26_0823-043) */
    int has_ere;
    int use_ere   = FALSE;     /* fastcal's ere predictor, not the default one? */
    int nondefault_construct =
@@ -1540,9 +1517,11 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
       * class with cells for only some modes (e.g. huge structured CMs,
       * no glocal cells) still falls back to it per mode, by design
       * (brief 26_0422-107). Like the
-      * non-default construction above, they get NO E-value statistics
-      * (all or nothing: a CM file can't omit some modes' ECM lines),
-      * and output_no_evalue_note() says why. */
+      * non-default construction above, they get NO E-value statistics,
+      * in any mode, and output_no_evalue_note() says why. (A CM file
+      * may omit some modes' lines: for models whose glocal predictions
+      * alone are unreliable, cmbuild writes the local ones only; see
+      * nogl_reason_e.) */
      /* An entropy-modified CM whose relative entropy is BELOW the
       * default target (its eff seq # ended below the default solve's:
       * --eset below the default, --ere below the default target) gets
@@ -1601,6 +1580,21 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
        fprintf(cfg->ofp, "%-40s %.2f s CPU, %.2f s elapsed\n", "  filter HMM simulation", sim_cpu, sim_wall);
        esl_stopwatch_Destroy(w_fc);
      }
+
+     /* Withhold the glocal modes where fastcal's glocal predictions are
+      * unreliable but its local ones aren't, in both sets (brief
+      * 26_0823-043; decided 2026-12-07 for --eset, 2026-12-10 for long
+      * 0-bp models). cmsearch/cmscan refuse a search that needs a
+      * missing mode, naming it; output_withheld_note() says why. */
+     if      (g_eset.ratio >= ESET_GLOCAL_RATIO_MIN)                                       no_glocal = NOGL_ESET;
+     else if (CMCountNodetype(cm, MATP_nd) == 0 && cm->clen >= NOSS_GLOCAL_CLEN_MIN)       no_glocal = NOGL_NOSS_LONG;
+     if (no_glocal != NOGL_NONE) {
+       int evset;
+       for (evset = 0; evset < CM_EVSET_N; evset++) {
+         if ((status = cm_ExpRemoveMode(cm, evset, EXP_CM_GC)) != eslOK) ESL_FAIL(status, errbuf, "failed to remove glocal E-value parameters");
+         if ((status = cm_ExpRemoveMode(cm, evset, EXP_CM_GI)) != eslOK) ESL_FAIL(status, errbuf, "failed to remove glocal E-value parameters");
+       }
+     }
    }
    if ((status = cm_file_WriteASCII(cfg->cmoutfp, -1, cm)) != eslOK) ESL_FAIL(status, errbuf, "CM save failed");
 
@@ -1608,8 +1602,9 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *alifile)
    if ((status = output_lowre_note(cfg, cm))            != eslOK) return status;
    if ((status = output_no_evalue_note(go, cfg, cm, no_evalue)) != eslOK) return status;
    if (! nondefault_construct && no_evalue == NOEV_NONE && g_lowre.emod) {
-     if ((status = output_eset_note(go, cfg, cm)) != eslOK) return status;
+     if ((status = output_eset_note(go, cfg, cm, no_glocal)) != eslOK) return status;
    }
+   if ((status = output_withheld_note(go, cfg, cm, no_glocal))  != eslOK) return status;
 
    if (avgpad >= 0.0) {
      fprintf(cfg->ofp, "%8d %-20s %8d %8.2f %6" PRId64 " %5d %4d %4d %5.3f %5.3f %6.1f %s\n",
@@ -2799,7 +2794,7 @@ set_consensus(const ESL_GETOPTS *go, const struct cfg_s *cfg, char *errbuf, CM_t
  * HMM is built: the CM file stores only their E-value parameters,
  * and every reader derives the same two HMMs from the CM. The caller
  * has set cm->hp7_alpha (determine_hp7_xform()). The work is done by
- * cm_p7_CalibrateDerivedFilterHMMs(), which cmconvert --upgrade
+ * cm_p7_CalibrateDerivedFilterHMMs(), which cmconvert's conversion
  * shares (brief 26_0821-165).
  */
 static int
@@ -3110,7 +3105,7 @@ fold_phrase(double x, char *buf, int n)
  * Returns:   eslOK.
  */
 static int
-output_eset_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm)
+output_eset_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int no_glocal)
 {
   char li_lo[64], li_hi[64], gi_lo[64], gi_hi[64];
   int  b;
@@ -3128,8 +3123,43 @@ output_eset_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm)
   fold_phrase(eset_band[b].gi_hi, gi_hi, sizeof(gi_hi));
   fprintf(cfg->ofp, "# WARNING: %s: --eset %g is %.2gx its default effective sequence number (%.2f);\n",
           cm->name, esl_opt_GetReal(go, "--eset"), g_eset.ratio, g_eset.default_effn);
-  fprintf(cfg->ofp, "#   at %s, predicted E-values were %s to %s (95%% interval;\n", eset_band[b].label, li_lo, li_hi);
-  fprintf(cfg->ofp, "#   glocal mode -g: %s to %s).\n", gi_lo, gi_hi);
+  if (no_glocal != NOGL_NONE) /* no glocal parameters written: output_withheld_note() says why */
+    fprintf(cfg->ofp, "#   at %s, predicted E-values were %s to %s (95%% interval).\n", eset_band[b].label, li_lo, li_hi);
+  else {
+    fprintf(cfg->ofp, "#   at %s, predicted E-values were %s to %s (95%% interval;\n", eset_band[b].label, li_lo, li_hi);
+    fprintf(cfg->ofp, "#   glocal mode -g: %s to %s).\n", gi_lo, gi_hi);
+  }
+  fflush(cfg->ofp);
+  return eslOK;
+}
+
+/* output_withheld_note()
+ * Incept:    EPN, Mon Dec 14 2026 (w/Claude)
+ *
+ * Purpose:   If output_result() withheld a CM's glocal E-value
+ *            parameters (<reason>, a nogl_reason_e), say which modes,
+ *            why, and how to add them, in the per-model output after
+ *            the other notes and before the tabular line (brief
+ *            26_0823-043).
+ */
+static int
+output_withheld_note(const ESL_GETOPTS *go, const struct cfg_s *cfg, CM_t *cm, int reason)
+{
+  if(reason == NOGL_ESET) {
+    fprintf(cfg->ofp, "# WARNING: %s: no E-value parameters for glocal CYK and glocal Inside were written: --eset %g\n", cm->name, esl_opt_GetReal(go, "--eset"));
+    fprintf(cfg->ofp, "# is %.1fx this model's default eff seq # (%.2f), where cmbuild can't predict them reliably.\n", g_eset.ratio, g_eset.default_effn);
+    fprintf(cfg->ofp, "# Glocal searches (cmsearch/cmscan -g) need them: to add them, run\n");
+    fprintf(cfg->ofp, "# 'cmcalibrate --replace-fastcal' on this CM (it recalibrates the local modes too).\n");
+  }
+  else if(reason == NOGL_NOSS_LONG) {
+    fprintf(cfg->ofp, "# WARNING: %s: no E-value parameters for glocal CYK and glocal Inside were written: cmbuild\n", cm->name);
+    fprintf(cfg->ofp, "# can't predict them reliably for a model with no base pairs and consensus length %d.\n", cm->clen);
+    fprintf(cfg->ofp, "# Searches of such a model are HMM-only by default and don't need them; glocal CM searches\n");
+    fprintf(cfg->ofp, "# (-g --nohmmonly) do: to add them, run 'cmcalibrate --replace-fastcal' on this CM\n");
+    fprintf(cfg->ofp, "# (it recalibrates the local modes too).\n");
+  }
+  else return eslOK;
+
   fflush(cfg->ofp);
   return eslOK;
 }

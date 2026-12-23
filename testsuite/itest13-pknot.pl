@@ -172,7 +172,7 @@ write_orphan_pk_sto("$tmppfx.orph.sto");
 run("$builddir/src/cmbuild --wnone -F $tmppfx.orph.cm $tmppfx.orph.sto > $tmppfx.log 2>&1",
     "subtest 8: cmbuild (orphan fixture) failed");
 if (! file_has_header("$tmppfx.orph.cm", "PKNOT", "yes")) { die "FAIL: subtest 8: orphan-fixture build missing 'PKNOT yes'\n"; }
-run("$builddir/src/cmcalibrate -L 0.01 --seed 19 $tmppfx.orph.cm > $tmppfx.orph.cal.log 2>&1",
+run("$builddir/src/cmcalibrate --replace-fastcal -L 0.01 --seed 19 $tmppfx.orph.cm > $tmppfx.orph.cal.log 2>&1",
     "subtest 8: cmcalibrate (orphan fixture) failed");
 
 # (a),(c): default (truncation-aware) pipeline over both a flanked complete

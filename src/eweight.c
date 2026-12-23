@@ -307,8 +307,8 @@ cm_DefaultTargetRelEntropy(int clen, int nbps, int rule)
  *            effective sequence number differs from the one default
  *            entropy weighting would have given it ("entropy-
  *            modified", e.g. by --enone, --eset, --ere or --eforce),
- *            or not ("default-like"), so that cmbuild and cmconvert
- *            --upgrade make the same decision for the same model
+ *            or not ("default-like"), so that cmbuild and cmconvert's
+ *            conversion make the same decision for the same model
  *            (brief 26_0824-096).
  *
  *            cm_EntropyWeight() leaves a default build in one of

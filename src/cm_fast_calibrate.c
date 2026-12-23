@@ -35,6 +35,7 @@
  */
 
 #include "esl_config.h"
+#include "config.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -2356,6 +2357,8 @@ cm_FastCalibrate(CM_t *cm)
   int           bucket;
   int           is_noss;
   int           mode, nd, i;
+  int           wgt_ere[EXP_NMODES]; /* TRUE if the ere predictor gave some of mode i's parameters */
+  char         *details = NULL;      /* EVSOURCE details (cm_SetEvalueSource()) */
   int           status;
 
   /* Lazy model load */
@@ -2476,6 +2479,7 @@ cm_FastCalibrate(CM_t *cm)
   for (i = 0; i < EXP_NMODES; i++)
     {
       mode = inf_to_model_mode[i];
+      wgt_ere[i] = FALSE;  /* before the A3 route's continue (A3 is default-path only) */
 
       if (a3 != NULL) {
         double a3_lam, a3_muo, a3_mue, a3_K, a3_tailp;
@@ -2551,6 +2555,7 @@ cm_FastCalibrate(CM_t *cm)
           if (e_mue->defined)   r_mue = e_mue;
           if (e_muo->defined)   r_muo = e_muo;
         }
+        wgt_ere[i] = (r_lam == e_lam || r_mue == e_mue || r_muo == e_muo) ? TRUE : FALSE;
       }
 
       if (r_lam->nfeat == 0) return eslFAIL;  /* no ridge for this slot */
@@ -2646,6 +2651,7 @@ cm_FastCalibrate(CM_t *cm)
                                           : &g_models.ere_str_K [bucket][mode];
         K_pred = e_K->defined ? ridge_predict(e_K, feats)
                               : predict_K(mode, is_noss, bucket, feats);
+        if (e_K->defined) wgt_ere[i] = TRUE;
       } else {
         K_pred = predict_K(mode, is_noss, bucket, feats);
       }
@@ -2740,10 +2746,29 @@ cm_FastCalibrate(CM_t *cm)
    * 26_0823-041). */
   if ((status = cm_FastCalibrate_Null3OffFromOn(cm, a3 ? FASTCAL_ONSET_A3 : FASTCAL_ONSET_LEGACY)) != eslOK) return status;
 
+  /* Record where each mode's parameters came from (EVSOURCE lines;
+   * cm_SetEvalueSource()), for cmcalibrate's replace guard and the
+   * reader: "<version> wgt-df|wgt-ere [cls-0bp|cls-short]", naming
+   * the predictor each mode actually used (an entropy-modified build's
+   * mode with no ere cells gets the default one), and the same plus
+   * "drv-ECM_N3ON" for the null3-off set derived from them (brief
+   * 26_0823-043). */
+  for (i = 0; i < EXP_NMODES; i++)
+    {
+      if ((status = esl_sprintf(&details, "%s %s%s", INFERNAL_VERSION, wgt_ere[i] ? "wgt-ere" : "wgt-df",
+                                is_noss ? " cls-0bp" : shortcm_route ? " cls-short" : "")) != eslOK) goto ERROR;
+      if ((status = cm_SetEvalueSource(cm, CM_EVSET_NULL3, (1 << i), CM_EVSRC_FASTCAL, details)) != eslOK) goto ERROR;
+      if ((status = esl_strcat(&details, -1, " drv-ECM_N3ON", -1)) != eslOK) goto ERROR;
+      if ((status = cm_SetEvalueSource(cm, CM_EVSET_NONULL3, (1 << i), CM_EVSRC_FASTCAL, details)) != eslOK) goto ERROR;
+      free(details);
+      details = NULL;
+    }
+
   return eslOK;
 
  ERROR:
-  return eslEMEM;
+  if (details != NULL) free(details);
+  return (status == eslOK) ? eslEMEM : status;
 }
 
 

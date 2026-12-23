@@ -70,7 +70,7 @@ if (!defined $clen || $clen < 121) { die "FAIL: step 1: CLEN is '" . (defined $c
 # calibration RNG only affects E-values, not the CYK alignment that
 # drives the PS/CS columns, so this does not affect the assertion.
 ######################################################################
-run("$builddir/src/cmcalibrate -L 0.05 --seed 19 $tmppfx.cm > $tmppfx.log 2>&1",
+run("$builddir/src/cmcalibrate --replace-fastcal -L 0.05 --seed 19 $tmppfx.cm > $tmppfx.log 2>&1",
     "step 2: cmcalibrate failed");
 
 ######################################################################

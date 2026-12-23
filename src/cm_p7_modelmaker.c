@@ -462,7 +462,7 @@ static const double gfcalib_p7ml_shrink_coefb[5] = {
  * used for a model with base pairs that cm_IsEntropyModified() calls
  * entropy-modified: its eff_nseq differs from what default weighting
  * would give it (--enone, --eset, --ere, --eforce), decided from the CM
- * alone, so that cmbuild and cmconvert --upgrade agree.
+ * alone, so that cmbuild and cmconvert's conversion agree.
  *
  * Training set: the ML-HMM filters of 741 real basepaired models built
  * with --enone (brief 26_0824-084's references; the other 51 of the 792
@@ -2161,11 +2161,11 @@ cm_p7_CalOptsSetDefaults(CM_P7_CALOPTS *co, int clen, int do_sim)
  *           26_0821-143 §8); these don't. <cm> must not carry a
  *           filter HMM read from an older CM file (1/e can't be
  *           written then). (brief 26_0821-162; moved here from
- *           cmbuild for cmconvert --upgrade, brief 26_0821-165)
+ *           cmbuild for cmconvert's conversion of older CMs, brief 26_0821-165)
  *
  *           Also decide, from the same copy, whether <cm> is
  *           entropy-modified (cm_IsEntropyModified() under rule
- *           <etarget_rule>), so that cmbuild and cmconvert --upgrade
+ *           <etarget_rule>), so that cmbuild and cmconvert's conversion
  *           decide from the same rounded parameters (brief
  *           26_0824-096), and return the copy's relative entropy and
  *           default target that it used (brief 26_0824-099).
@@ -2266,8 +2266,8 @@ h3pri_c1_lambda_scale(const P7_HMM *fhmm, int gfpred, double fgflambda)
  *           <co> on <ncpus> threads, and attach them to <cm> as
  *           cm->fp7 and cm->hp7 with their E-value parameters, raising
  *           CMH_FP7_DERIVED. This is how cmbuild gives a CM its
- *           filter HMMs (brief 26_0821-162), and how cmconvert
- *           --upgrade replaces the filter HMM stored in an older CM
+ *           filter HMMs (brief 26_0821-162), and how cmconvert's
+ *           conversion replaces the filter HMM stored in an older CM
  *           file (brief 26_0821-165). The filter HMM's glocal
  *           lambda/tau coefficients depend on whether <cm> is
  *           entropy-modified (cm_IsEntropyModified() under
@@ -2291,7 +2291,7 @@ h3pri_c1_lambda_scale(const P7_HMM *fhmm, int gfpred, double fgflambda)
  *           co->sim_gfwdN sequences and tail co->sim_gftailp (brief
  *           26_0824-099), and <*opt_ret_lowre_sim> says so, so the
  *           caller can say so too. The decision is made from <cm> as
- *           written, so cmbuild and cmconvert --upgrade make the same
+ *           written, so cmbuild and cmconvert's conversion make the same
  *           one, and with the same co->seed they write the same
  *           parameters.
  *
