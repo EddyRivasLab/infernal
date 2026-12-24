@@ -48,6 +48,8 @@ OBJS      = cm_optimized.o\
             sse_util.o
 
 HDRS  = ../infernal.h\
+        ../cm_p7_gbands.h\
+        ../cm_p7_gmxb.h\
         impl_sse.h
 
 # Definitions present in HMMER3's Makefile that are not yet necessary in Infernal's
