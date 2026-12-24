@@ -4059,6 +4059,47 @@ ilir_rowmax_tsc(float *cv, char *shv, const float *cy, int n, float tsc, char co
   if (shv) { for (k = 0; k < n; k++) if ((sc = cy[k] + tsc) > cv[k]) { cv[k] = sc; shv[k] = code; } }
   else     { for (k = 0; k < n; k++) if ((sc = cy[k] + tsc) > cv[k])   cv[k] = sc; }
 }
+/* Function: ilir_rowlogsum(), ilir_termrow(), ilir_max_dband()
+ * Date:     EPN, Thu Dec 24 2026 (w/Claude)
+ *
+ * Purpose:  Helpers for the IL/IR blocks of the HB Inside and Outside
+ *           kernels (brief 26_0821-240).
+ *           ilir_rowlogsum(): cv[k] = FLogsum(cv[k], cy[k] + tsc) for
+ *           k = 0..n-1, i.e. one child's contribution to n
+ *           consecutive cells, in the same operation as the
+ *           cell-by-cell loops.
+ *           ilir_termrow(): dst[k] = cy[k] + tsc, a child's term for
+ *           n consecutive cells, to be FLogsum'd in later.
+ *           ilir_max_dband(): the largest d band width (hdmax - hdmin
+ *           + 1) of any state at any j, at least 1; the size of a
+ *           term row.
+ *
+ *           Up to ILIR_NROWS rows j of an IL deck have their serial
+ *           FLogsum() chains interleaved: rows do not depend on each
+ *           other, so the CPU can overlap the chains' latencies.
+ */
+#define ILIR_NROWS 4
+static inline void
+ilir_rowlogsum(float *cv, const float *cy, int n, float tsc)
+{
+  int k;
+  for (k = 0; k < n; k++) cv[k] = FLogsum(cv[k], cy[k] + tsc);
+}
+static inline void
+ilir_termrow(float *dst, const float *cy, int n, float tsc)
+{
+  int k;
+  for (k = 0; k < n; k++) dst[k] = cy[k] + tsc;
+}
+static inline int
+ilir_max_dband(CP9Bands_t *cp9b, int M)
+{
+  int v, jp, w = 1;
+  for (v = 0; v < M; v++) 
+    for (jp = 0; jp <= cp9b->jmax[v] - cp9b->jmin[v]; jp++) 
+      w = ESL_MAX(w, hd_max(cp9b, v, jp) - hd_min(cp9b, v, jp) + 1);
+  return w;
+}
 
 /* ICP9PostSc()
  *
