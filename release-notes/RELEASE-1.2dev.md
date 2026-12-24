@@ -372,6 +372,15 @@
    characters also made the worker read past the end of its message
    buffer.
 
+ * fixes `cmsearch` and `cmalign` silently mishandling a sequence that
+   contains a letter outside the RNA/DNA alphabet (e.g. `J`).
+   `cmsearch` dropped the letter, so every hit coordinate after it was
+   off by one per dropped letter; `cmalign` dropped it but still
+   counted it, so the aligned sequence ended with residues read from
+   past its end. Both now stop with an "illegal character" error, as
+   `cmscan` already did (github issue #100). Both programs now read
+   sequence files in digital mode, which newer Easel versions require.
+
  * consensus structure lines now annotate single-stranded positions
    between top-level stems as `:` (full WUSS notation) instead of `-`
    or `,` (github issue #69).

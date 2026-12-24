@@ -548,7 +548,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   if (qhstatus == eslOK) {
     /* One-time initializations after alphabet <abc> becomes known */
     output_header(ofp, go, cfg->cmfile, cfg->dbfile, ncpus);
-    dbfp->abc = abc;
+    if((status = esl_sqfile_SetDigital(dbfp, abc)) != eslOK) cm_Fail("Failed to set sequence file %s to digital mode", cfg->dbfile);
     
     /* Determine database size and sequence lengths (do this here and
      * not earlier b/c it may take a little while so we make sure we
@@ -1615,6 +1615,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
      * earlier if we had a quickly detectable problem.
      */
     if((status = mpi_open_dbfile_ssi(go, cfg, dbfp, errbuf))  != eslOK) mpi_failure(errbuf); 
+    if((status = esl_sqfile_SetDigital(dbfp, abc)) != eslOK) mpi_failure("Failed to set sequence file %s to digital mode", cfg->dbfile); /* workers fetch sequences into a digital sq */
     /* Receive the database size broadcasted from the master */
     MPI_Bcast(&(cfg->Z), 1, MPI_LONG_LONG_INT, 0, MPI_COMM_WORLD);
     /*printf("MPIW cfg->Z: %" PRId64 " residues\n", cfg->Z);*/
@@ -2485,11 +2486,13 @@ dbsize_and_seq_lengths(ESL_GETOPTS *go, struct cfg_s *cfg, ESL_SQFILE **dbfp_ptr
   int64_t   i;                     /* counter */       
   char     *tmp_filename = NULL;   /* name of sqfile, used only if gzipped */
   int       tmp_fmt;               /* fmt of sqfile, used only if gzipped */
+  const ESL_ALPHABET *abc  = NULL; /* the file's digital alphabet */
   
   /* we'll only use this if seqfile is gzipped */
   ESL_ALLOC(tmp_filename, sizeof(char) * (strlen((*dbfp_ptr)->filename) + 1));
 
-  sq = esl_sq_Create();
+  abc = (*dbfp_ptr)->abc;  /* the file is in digital mode */
+  sq  = esl_sq_CreateDigital(abc);
   while ((status = esl_sqfile_ReadInfo(*dbfp_ptr, sq)) == eslOK) { 
     nres += sq->L;
     if(nseqs == nalloc_srcL) { /* reallocate */
@@ -2524,6 +2527,7 @@ dbsize_and_seq_lengths(ESL_GETOPTS *go, struct cfg_s *cfg, ESL_SQFILE **dbfp_ptr
     status = esl_sqfile_Open(tmp_filename, tmp_fmt, NULL, dbfp_ptr);
     if      (status == eslENOTFOUND) ESL_EXCEPTION(eslENOTFOUND, "failed to reopen alignment file");
     else if (status != eslOK)        ESL_FAIL(status, errbuf, "unexpected error when reopening sequence file");
+    if ((status = esl_sqfile_SetDigital(*dbfp_ptr, abc)) != eslOK) ESL_FAIL(status, errbuf, "failed to set reopened sequence file to digital mode");
   }
   else { 
     /* file is not gzipped, easier case */
@@ -2546,6 +2550,7 @@ dbsize_and_seq_lengths(ESL_GETOPTS *go, struct cfg_s *cfg, ESL_SQFILE **dbfp_ptr
     status = esl_sqfile_Open(tmp_filename, tmp_fmt, NULL, dbfp_ptr);
     if      (status == eslENOTFOUND) ESL_EXCEPTION(eslENOTFOUND, "failed to reopen alignment file");
     else if (status != eslOK)        ESL_XFAIL(status, errbuf, "unexpected error when reopening sequence file");
+    esl_sqfile_SetDigital(*dbfp_ptr, abc);
   }
   else { 
     /* file is not gzipped, easier case */
