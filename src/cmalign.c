@@ -1881,8 +1881,8 @@ hmm_align_one(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *st, char *
   int         pad       = 30;
   int         ckpt_mode = P7B_OAMEM_CKPTPP;  /* brief 26_0628-081: engine picked by the preflight below */
   CM_P7_DECSTATS decst;                       /* brief 26_0821-141: decode counts for --devdiag */
-  P7_GBANDS  *bnd       = NULL;
-  P7_GMXB    *bxb       = NULL;
+  CM_P7_GBANDS  *bnd       = NULL;
+  CM_P7_GMXB    *bxb       = NULL;
   P7_TRACE   *vtr       = NULL;
   const char *band_src  = NULL;                       /* brief 26_0821-096: deriver of the band, for the no-parse fallback */
   int         band_is_ibv     = FALSE;                /* brief 26_0821-096: band already from IBV => no further fallback */
@@ -2106,8 +2106,8 @@ hmm_align_one(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *st, char *
       if ((status = hmm_noparse_fallback(cm, sq, ha->do_trunc, ha->ibv_base_slab,
                                          band_is_ibv, band_src, &noparse_retried,
                                          &i2k, &kmin, &kmax, &ncells, errbuf)) != eslOK) goto ERROR;
-      p7_gbands_Destroy(bnd); bnd = NULL;
-      if (bxb) { p7_gmxb_Destroy(bxb); bxb = NULL; }
+      cm_p7_gbands_Destroy(bnd); bnd = NULL;
+      if (bxb) { cm_p7_gmxb_Destroy(bxb); bxb = NULL; }
       bandretry |= CM_BANDRETRY_IBV;
       goto HMM_NOPARSE_RETRY;
     }
@@ -2128,8 +2128,8 @@ hmm_align_one(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *st, char *
   free(kmax);
   free(nodepad);
   if (vtr) p7_trace_Destroy(vtr);
-  if (bnd) p7_gbands_Destroy(bnd);
-  if (bxb) p7_gmxb_Destroy(bxb);
+  if (bnd) cm_p7_gbands_Destroy(bnd);
+  if (bxb) cm_p7_gmxb_Destroy(bxb);
   return status;
 }
 

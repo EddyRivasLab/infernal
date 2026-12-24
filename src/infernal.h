@@ -67,8 +67,8 @@
 #include "esl_sqfile.h"
 
 #include "hmmer.h"
-#include "p7_gbands.h"
-#include "p7_gmxb.h"
+#include "cm_p7_gbands.h"
+#include "cm_p7_gmxb.h"
 
 #ifdef HAVE_MPI
 #include "mpi.h"
@@ -2460,8 +2460,8 @@ typedef struct cm_pipeline_s {
   P7_GMX       *gxb;		/* generic Backward matrix                  */
   P7_GMX       *gfwd;		/* generic full Fwd matrix for envelopes    */
   P7_GMX       *gbck;		/* generic full Bck matrix for envelopes    */
-  P7_GMXB      *gxfb;		/* banded Forward matrix  (--msvband) */
-  P7_GMXB      *gxbb;		/* banded Backward matrix (--msvband) */
+  CM_P7_GMXB      *gxfb;		/* banded Forward matrix  (--msvband) */
+  CM_P7_GMXB      *gxbb;		/* banded Backward matrix (--msvband) */
   P7_TRACE     *p7tr;		/* P7 trace, for MSV band derivation        */
   double      **phi;		/* HMM occupancy probs, for p7_Seq2Bands()  */
   int           phi_M;		/* model length for which phi is allocated  */
@@ -2557,7 +2557,7 @@ typedef struct cm_pipeline_s {
   float         p7_fwdsc;          /* banded glocal Forward score (nats) from F4/F5 banded run, for --p7post_cp9b */
   float         p7_fwdsc_unbanded; /* unbanded glocal Forward score (nats), computed alongside banded when --debug-f6-envs is on */
   int           p7_window_start; /* absolute start (1-indexed) of current window, for --p7post_cp9b coord map  */
-  P7_GBANDS    *p7bnd;           /* band structure kept alive across dispatch when --p7post_cp9b (gxfb->bnd ref) */
+  CM_P7_GBANDS    *p7bnd;           /* band structure kept alive across dispatch when --p7post_cp9b (gxfb->bnd ref) */
   /* Per-envelope precomputed pn_min/max bands for --p7post_cp9b.
    * Filled at F5 time (while gxfb/gxbb are valid) and used at CYK dispatch.
    * Flat arrays: index e*(p7pn_M+1)+k for envelope e, node k. */
@@ -3137,13 +3137,13 @@ typedef struct cm_p7_decstats_s {
 } CM_P7_DECSTATS;
 
 /* CM_P7_GMXBD (brief 26_0821-151): a banded p7 DP matrix in double
- * precision, laid out exactly like HMMER's float P7_GMXB (dp: ncell *
+ * precision, laid out exactly like the float CM_P7_GMXB (dp: ncell *
  * p7G_NSCELLS, xmx: nrow * p7G_NXCELLS). Holds the non-checkpointed
  * engine's optimal accuracy matrix, whose values grow to ~L. */
 typedef struct cm_p7_gmxbd_s {
   double    *dp;
   double    *xmx;
-  P7_GBANDS *bnd;   /* reference copy; caller frees the band */
+  CM_P7_GBANDS *bnd;   /* reference copy; caller frees the band */
 } CM_P7_GMXBD;
 
 /* CM_ALNDATA method codes: the engine that aligned a sequence, as
@@ -3679,13 +3679,14 @@ extern int          Parsetree2i_to_k(CM_t *cm, CMEmitMap_t *emap, int L, char *e
 extern int          prune_i2k(int *i2k, int *iconflict, float *isc, int L, double **phi, float min_sc, int min_len, int min_end, float min_mprob, float min_mcprob, float max_iprob, float max_ilprob);
 extern int          cm_p7_pins2bands(int *i2k, char *errbuf, int L, int M, int pad, int **ret_imin, int **ret_imax, int *ret_ncells);
 /* brief 26_0316-037: hoisted from block-local externs in cmalign.c/cm_pipeline.c/cm_p7_domaindef.c
- * (D17); infernal.h has included p7_gmxb.h/p7_gbands.h unconditionally since 7f360469 (2026-03-18). */
-extern int          cm_p7_kbands2gbands(int *i2k, int *kmin, int *kmax, int L, int M, P7_GBANDS **ret_bnd);
-extern int          cm_p7_GForwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, P7_GMXB *gxb, float *opt_sc);
-extern int          cm_p7_GBackwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, P7_GMXB *gxb, float *opt_sc);
-extern int          cm_p7_GDecodingBanded(const P7_PROFILE *gm, const P7_GMXB *fwd, P7_GMXB *bck, P7_GMXB *pp, float overall_sc);
-extern int          cm_p7_GOptimalAccuracyBanded(const P7_PROFILE *gm, const P7_GMXB *pp, CM_P7_GMXBD *gx, float *ret_e);
-extern int          cm_p7_GOATraceBanded(const P7_PROFILE *gm, const P7_GMXB *pp, const CM_P7_GMXBD *gx, P7_TRACE *tr);
+ * (D17); infernal.h has included the band-container headers (HMMER's p7_gmxb.h/p7_gbands.h, Infernal's
+ * own cm_p7_gmxb.h/cm_p7_gbands.h since brief 26_0821-242) unconditionally since 7f360469 (2026-03-18). */
+extern int          cm_p7_kbands2gbands(int *i2k, int *kmin, int *kmax, int L, int M, CM_P7_GBANDS **ret_bnd);
+extern int          cm_p7_GForwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMXB *gxb, float *opt_sc);
+extern int          cm_p7_GBackwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMXB *gxb, float *opt_sc);
+extern int          cm_p7_GDecodingBanded(const P7_PROFILE *gm, const CM_P7_GMXB *fwd, CM_P7_GMXB *bck, CM_P7_GMXB *pp, float overall_sc);
+extern int          cm_p7_GOptimalAccuracyBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, CM_P7_GMXBD *gx, float *ret_e);
+extern int          cm_p7_GOATraceBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, const CM_P7_GMXBD *gx, P7_TRACE *tr);
 /* unbanded generic F/B with a double recursion, float matrices; null2 in double (brief 26_0821-161) */
 extern int          cm_p7_GForwardDbl (const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, P7_GMX *gx, float *opt_sc);
 extern int          cm_p7_GBackwardDbl(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, P7_GMX *gx, float *opt_sc);
@@ -3702,20 +3703,20 @@ extern CM_P7_GMXD  *cm_p7_gmxd_CreateOver(P7_GMX *spare, int M, int L);
 extern void         cm_p7_gmxd_Destroy(CM_P7_GMXD *gx);
 extern int          cm_p7_GOptimalAccuracyDbl(const P7_PROFILE *gm, const P7_GMX *pp, CM_P7_GMXD *gx, float *ret_e);
 extern int          cm_p7_GOATraceDbl(const P7_PROFILE *gm, const P7_GMX *pp, const CM_P7_GMXD *gx, P7_TRACE *tr);
-extern CM_P7_GMXBD *cm_p7_gmxbd_Create(P7_GBANDS *bnd);                                                                       /* brief 26_0821-151 */
+extern CM_P7_GMXBD *cm_p7_gmxbd_Create(CM_P7_GBANDS *bnd);                                                                       /* brief 26_0821-151 */
 extern void         cm_p7_gmxbd_Destroy(CM_P7_GMXBD *gxd);                                                                     /* brief 26_0821-151 */
-extern int          cm_p7_GCheckptFBDecode_Banded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, P7_GMXB *pp, float *ret_fwdsc, CM_P7_DECSTATS *opt_st); /* brief 26_0526-016 */
-extern int          cm_p7_GCheckptOA_Banded(const P7_PROFILE *gm, P7_GMXB *pp, P7_TRACE *tr, float *ret_oasc);                    /* brief 26_0526-016 */
-extern int          cm_p7_GFBDecodeBandedDouble(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, P7_GMXB *pp, float *ret_fwdsc, float *opt_bwdsc, CM_P7_DECSTATS *opt_st); /* brief 26_0821-141 */
+extern int          cm_p7_GCheckptFBDecode_Banded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMXB *pp, float *ret_fwdsc, CM_P7_DECSTATS *opt_st); /* brief 26_0526-016 */
+extern int          cm_p7_GCheckptOA_Banded(const P7_PROFILE *gm, CM_P7_GMXB *pp, P7_TRACE *tr, float *ret_oasc);                    /* brief 26_0526-016 */
+extern int          cm_p7_GFBDecodeBandedDouble(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMXB *pp, float *ret_fwdsc, float *opt_bwdsc, CM_P7_DECSTATS *opt_st); /* brief 26_0821-141 */
 extern void         cm_p7_decstats_Init(CM_P7_DECSTATS *st);                                                                     /* brief 26_0821-141 */
-extern P7_GMXB     *p7b_pp_Create(P7_GBANDS *bnd);                                                                             /* brief 26_0526-017: compact 2-cell resident pp */
-extern int          cm_p7_CheckptBandedOAMemNeeded(const P7_GBANDS *bnd, int ckpt_mode, double *ret_bytes);                      /* brief 26_0430-266: post-band do_bandedoa mem preflight; ckpt_mode = P7B_OAMEM_* */
+extern CM_P7_GMXB     *p7b_pp_Create(CM_P7_GBANDS *bnd);                                                                             /* brief 26_0526-017: compact 2-cell resident pp */
+extern int          cm_p7_CheckptBandedOAMemNeeded(const CM_P7_GBANDS *bnd, int ckpt_mode, double *ret_bytes);                      /* brief 26_0430-266: post-band do_bandedoa mem preflight; ckpt_mode = P7B_OAMEM_* */
 extern double       cm_p7_ViterbiMxMb(int M, int64_t L);                                                                        /* brief 26_0821-193 */
 extern int          cm_MxsizeRecommend(double needed_Mb);                                                                       /* brief 26_0821-193 */
-extern int          cm_p7_GCheckptFBDecodeOA_Banded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, P7_GBANDS *bnd,
+extern int          cm_p7_GCheckptFBDecodeOA_Banded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GBANDS *bnd,
                                                  P7_TRACE *tr, float *ret_fwdsc, float *ret_oasc, CM_P7_DECSTATS *opt_st);     /* brief 26_0628-081: double-checkpointed, no resident posterior */
-extern int          cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded(const ESL_SQ *sq, P7_PROFILE *gm, P7_OPROFILE *om, P7_GMXB *gxfb, P7_GMXB *gxbb, float fwdsc, P7_DOMAINDEF *ddef, int do_aln);
-extern int          cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7_PROFILE *gm, P7_OPROFILE *om, P7_GMXB *gxfb, P7_GMXB *gxbb, float fwdsc, P7_GMX *fwd, P7_GMX *bck, P7_DOMAINDEF *ddef, int *kmin, int *kmax, int do_null2, int do_aln);
+extern int          cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded(const ESL_SQ *sq, P7_PROFILE *gm, P7_OPROFILE *om, CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc, P7_DOMAINDEF *ddef, int do_aln);
+extern int          cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7_PROFILE *gm, P7_OPROFILE *om, CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc, P7_GMX *fwd, P7_GMX *bck, P7_DOMAINDEF *ddef, int *kmin, int *kmax, int do_null2, int do_aln);
 extern int          DumpP7Bands(FILE *fp, int *i2k, int *kmin, int *kmax, int L);
 extern int          cp9_ForwardP7B(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int L, int *kmin, int *kmax, float *ret_sc);
 extern int          cp9_ForwardP7B_OLD_WITH_EL(CP9_t *cp9, char *errbuf, CP9_MX *mx, ESL_DSQ *dsq, int L, int *kmin, int *kmax, float *ret_sc);
@@ -3725,9 +3726,9 @@ extern int          cp9_Seq2BandsP7B     (CM_t *cm, char *errbuf, CP9_MX *fmx, C
 extern int          cp9_FBMatrices2BandsP7B(CM_t *cm, char *errbuf, CP9_t *cp9, CP9_MX *fmx, CP9_MX *bmx, CP9_MX *pmx, ESL_DSQ *dsq, CP9Bands_t *cp9b, int *kmin, int *kmax, int L, int i0, int j0, int pass_idx, int doing_search, int debug_level, int do_pnmono, int do_pnmono_print);
 extern int          cp9_IterateSeq2BandsP7B(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, int *kmin, int *kmax, int i0, int j0, int pass_idx, float size_limit, int doing_search, int do_sample, int do_post, double maxtau, int do_pnmono, int do_pnmono_print, P7B_RATCHET *rp, float *ret_Mb);
 extern void         pn_match_bands_enforce_monotone(int *pn_min_m, int *pn_max_m, int M, int L, int do_print, const char *ctx);
-extern int          p7banded_post_to_cp9bands(CM_t *cm, char *errbuf, P7_GMXB *gxfb, P7_GMXB *gxbb, float fwdsc, P7_GBANDS *bnd, int ws, int L, CP9Bands_t *cp9b, int i0, int j0, int pass_idx, float thresh, int debug_level);
-extern int          p7banded_post_to_pn_bands(P7_GMXB *gxfb, P7_GMXB *gxbb, float fwdsc, P7_GBANDS *bnd, int ws, int M, int i0, int j0, float thresh, int L, int *pn_min_m, int *pn_max_m, int *pn_min_i, int *pn_max_i, int *pn_min_d, int *pn_max_d, float *pocc, int do_pnmono, int do_pnmono_print);
-extern int          p7banded_post_to_pn_bands_tau(P7_GMXB *gxfb, P7_GMXB *gxbb, float fwdsc, P7_GBANDS *bnd, int ws, int M, int i0, int j0, float tau, int L, int *pn_min_m, int *pn_max_m, int *pn_min_i, int *pn_max_i, int *pn_min_d, int *pn_max_d, int do_pnmono, int do_pnmono_print);
+extern int          p7banded_post_to_cp9bands(CM_t *cm, char *errbuf, CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc, CM_P7_GBANDS *bnd, int ws, int L, CP9Bands_t *cp9b, int i0, int j0, int pass_idx, float thresh, int debug_level);
+extern int          p7banded_post_to_pn_bands(CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc, CM_P7_GBANDS *bnd, int ws, int M, int i0, int j0, float thresh, int L, int *pn_min_m, int *pn_max_m, int *pn_min_i, int *pn_max_i, int *pn_min_d, int *pn_max_d, float *pocc, int do_pnmono, int do_pnmono_print);
+extern int          p7banded_post_to_pn_bands_tau(CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc, CM_P7_GBANDS *bnd, int ws, int M, int i0, int j0, float tau, int L, int *pn_min_m, int *pn_max_m, int *pn_min_i, int *pn_max_i, int *pn_min_d, int *pn_max_d, int do_pnmono, int do_pnmono_print);
 extern int          p7pn_bands_to_cp9cm_bands(CM_t *cm, char *errbuf, int *pn_min_m, int *pn_max_m, int *pn_min_i, int *pn_max_i, int *pn_min_d, int *pn_max_d, const float *pocc, CP9Bands_t *cp9b, int i0, int j0, int L, int pass_idx, int debug_level);
 extern int          cm_BandsFromParsetree(CM_t *cm, Parsetree_t *tr, int L, int pad, int *pn_min_m, int *pn_max_m, int *pn_min_i, int *pn_max_i, int *pn_min_d, int *pn_max_d);
 extern int          cm_BandsFromCYKParsetree(CM_t *cm, char *errbuf, Parsetree_t *tr, int i0, int j0, int pad, int strict_unvisited, CP9Bands_t *cp9b, int pass_idx, int debug);
