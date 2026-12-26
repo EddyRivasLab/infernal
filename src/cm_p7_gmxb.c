@@ -4,8 +4,9 @@
  * with symbols renamed into Infernal's cm_ namespace; HMMER removed the
  * file in d6356313. Functions Infernal does not use (Reinit, Reuse,
  * Dump) were not copied. Changed since the copy: Create() is now a
- * wrapper around the new CreateN(), which takes the dp cell stride.
- * HMMER's copyright notice:
+ * wrapper around the new CreateN(), which takes the dp cell stride,
+ * and the dp/xmx allocations get one spare float so an empty band does
+ * not make a zero-size request. HMMER's copyright notice:
  *
  * HMMER - Biological sequence analysis with profile hidden Markov models
  * Copyright (C) 1992-2026 Sean R. Eddy
@@ -34,7 +35,8 @@
  *            p7G_NSCELLS (M,I,D); the compact resident posterior of
  *            cm_p7_band.c uses 2 (M,I). The matrix does not record
  *            <nscells>; its users must know it. <dalloc> and <xalloc>
- *            are in cells and rows.
+ *            are in cells and rows. An empty band (no rows) is
+ *            allowed.
  *
  * Returns:   the new matrix, or NULL on allocation failure.
  */
@@ -51,8 +53,10 @@ cm_p7_gmxb_CreateN(CM_P7_GBANDS *bnd, int nscells)
   gxb->dalloc = 0;
   gxb->xalloc = 0;
 
-  ESL_ALLOC(gxb->dp,  sizeof(float) * bnd->ncell * nscells);
-  ESL_ALLOC(gxb->xmx, sizeof(float) * bnd->nrow  * p7G_NXCELLS); /* i.e. *5, for ENJBC (0..4) */
+  /* +1: Easel's ESL_ALLOC() throws on a zero-size request, and an empty
+   * band (nrow == ncell == 0) asks for one. dalloc/xalloc stay logical. */
+  ESL_ALLOC(gxb->dp,  sizeof(float) * ((int64_t) bnd->ncell * nscells    + 1));
+  ESL_ALLOC(gxb->xmx, sizeof(float) * ((int64_t) bnd->nrow  * p7G_NXCELLS + 1)); /* i.e. *5, for ENJBC (0..4) */
   gxb->dalloc = bnd->ncell;
   gxb->xalloc = bnd->nrow;
   return gxb;

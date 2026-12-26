@@ -10179,6 +10179,31 @@ utest_gbands_from_kminkmax(void)
   cm_p7_gbands_Destroy(bnd);
 }
 
+/* utest_gmxb_empty_band(): cm_p7_gmxb_Create(), cm_p7_gmxb_CreateN()
+ * and p7b_pp_Create() allocate a matrix for an empty band (nrow ==
+ * ncell == 0) instead of raising Easel's "zero malloc disallowed"
+ * exception, and report the band's logical sizes. */
+static void
+utest_gmxb_empty_band(void)
+{
+  CM_P7_GBANDS *bnd = cm_p7_gbands_Create();
+  CM_P7_GMXB   *gxb[3];
+  int           i;
+
+  if (bnd == NULL) esl_fatal("utest_gmxb_empty_band: cm_p7_gbands_Create() failed");
+  esl_exception_SetHandler(&esl_nonfatal_handler);   /* so a throw shows up as NULL, not an abort */
+  gxb[0] = cm_p7_gmxb_Create(bnd);
+  gxb[1] = cm_p7_gmxb_CreateN(bnd, 1);
+  gxb[2] = p7b_pp_Create(bnd);
+  esl_exception_ResetDefaultHandler();
+  for (i = 0; i < 3; i++) {
+    if (gxb[i] == NULL)                             esl_fatal("utest_gmxb_empty_band: allocator %d failed on an empty band", i);
+    if (gxb[i]->dalloc != 0 || gxb[i]->xalloc != 0) esl_fatal("utest_gmxb_empty_band: allocator %d dalloc %ld xalloc %d, expected 0 0", i, (long) gxb[i]->dalloc, gxb[i]->xalloc);
+    cm_p7_gmxb_Destroy(gxb[i]);
+  }
+  cm_p7_gbands_Destroy(bnd);
+}
+
 /* utest_dlogsum(): p7b_dlogsum() against exact log(e^a + e^b), over the
  * table's whole range, at the score magnitudes genome-scale F/B reach. */
 static void
@@ -10727,6 +10752,7 @@ main(int argc, char **argv)
 
   p7_FLogsumInit();
   utest_gbands_from_kminkmax();
+  utest_gmxb_empty_band();
   utest_dlogsum();
   utest_generic_dbl(r, abc, esl_opt_GetBoolean(go, "-v"));
   utest_null2_dbl(r, abc, esl_opt_GetBoolean(go, "-v"));
