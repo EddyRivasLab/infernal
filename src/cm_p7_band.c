@@ -9469,9 +9469,9 @@ cm_p7_GBands_FromKminKmax(int *kmin, int *kmax, int L, int M, CM_P7_GBANDS *bnd)
   int i;
   int status;
 
+  if ((status = cm_p7_gbands_Reuse(bnd)) != eslOK) return status;   /* zeroes L, M: set them after */
   bnd->L = L;
   bnd->M = M;
-  if ((status = cm_p7_gbands_Reuse(bnd)) != eslOK) return status;
 
   /* Append rows 1..L as a single segment: cm_p7_gbands_Append handles
    * segment opening/closing automatically when consecutive i's are
@@ -10170,6 +10170,34 @@ goad_select_b(const P7_PROFILE *gm, const CM_P7_GMXD *gx, int i)
 #include "esl_random.h"
 #include "esl_randomseq.h"
 
+/* utest_gbands_from_kminkmax(): cm_p7_GBands_FromKminKmax() sets the
+ * band's L and M (it once set them before cm_p7_gbands_Reuse(), which
+ * zeroed them) and appends rows 1..L, clamping each to 1..M, into a
+ * reused band that held another sequence's rows. */
+static void
+utest_gbands_from_kminkmax(void)
+{
+  CM_P7_GBANDS *bnd = cm_p7_gbands_Create();
+  int           L   = 6;
+  int           M   = 4;
+  int           kmin[7] = { 0, 1, 0, 2, 3, 4, 3 };   /* row 2 clamps up to 1 */
+  int           kmax[7] = { 0, 2, 3, 9, 4, 4, 2 };   /* row 3 clamps down to M; row 6 is empty, so 1..M */
+  int64_t       ncell   = 2 + 3 + 3 + 2 + 1 + 4;
+  int           i;
+
+  if (bnd == NULL) esl_fatal("utest_gbands_from_kminkmax: cm_p7_gbands_Create() failed");
+  for (i = 1; i <= 9; i++) cm_p7_gbands_Append(bnd, i, 1, 7);   /* stale rows, L and M */
+  bnd->L = 9; bnd->M = 7;
+
+  if (cm_p7_GBands_FromKminKmax(kmin, kmax, L, M, bnd) != eslOK) esl_fatal("utest_gbands_from_kminkmax: call failed");
+  if (bnd->L     != L)     esl_fatal("utest_gbands_from_kminkmax: L = %d, expected %d", bnd->L, L);
+  if (bnd->M     != M)     esl_fatal("utest_gbands_from_kminkmax: M = %d, expected %d", bnd->M, M);
+  if (bnd->nseg  != 1)     esl_fatal("utest_gbands_from_kminkmax: nseg = %d, expected 1", bnd->nseg);
+  if (bnd->nrow  != L)     esl_fatal("utest_gbands_from_kminkmax: nrow = %d, expected %d", bnd->nrow, L);
+  if (bnd->ncell != ncell) esl_fatal("utest_gbands_from_kminkmax: ncell = %ld, expected %ld", (long) bnd->ncell, (long) ncell);
+  cm_p7_gbands_Destroy(bnd);
+}
+
 /* utest_dlogsum(): p7b_dlogsum() against exact log(e^a + e^b), over the
  * table's whole range, at the score magnitudes genome-scale F/B reach. */
 static void
@@ -10545,7 +10573,6 @@ utest_genome_scale(ESL_RANDOMNESS *r, const ESL_ALPHABET *abc, int M, int W, dou
       if (etr->i[z] > 0) { kmin[etr->i[z]] = ESL_MAX(1, etr->k[z] - W); kmax[etr->i[z]] = ESL_MIN(M, etr->k[z] + W); }
   }
   if (cm_p7_GBands_FromKminKmax(kmin, kmax, L, M, bnd) != eslOK)   esl_fatal("utest_genome_scale: band setup failed");
-  bnd->L = L; bnd->M = M;   /* cm_p7_GBands_FromKminKmax() sets these before cm_p7_gbands_Reuse() zeroes them */
 
   /* engine 0: non-checkpointed */
   pp0 = cm_p7_gmxb_Create(bnd);
@@ -10718,6 +10745,7 @@ main(int argc, char **argv)
   ESL_ALPHABET   *abc = esl_alphabet_Create(eslRNA);
 
   p7_FLogsumInit();
+  utest_gbands_from_kminkmax();
   utest_dlogsum();
   utest_generic_dbl(r, abc, esl_opt_GetBoolean(go, "-v"));
   utest_null2_dbl(r, abc, esl_opt_GetBoolean(go, "-v"));
