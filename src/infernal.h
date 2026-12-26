@@ -4022,6 +4022,13 @@ extern int   ILogsumNI_diff(int s1a, int s1b, int s2a, int s2b, int db);
 extern void  FLogsumInit(void);
 extern float LogSum2(float p1, float p2);
 extern float flogsum_lookup[LOGSUM_TBL];
+/* FLogsum(): note that FLogsum(c, -eslINFINITY) returns c exactly
+ * (min == -eslINFINITY returns max). The IL/IR blocks of the HB
+ * Inside/Outside kernels rely on this: they FLogsum -inf for the
+ * cells a term row skips, and stay identical to the old cell-by-cell
+ * loops only because those terms change nothing (brief 26_0821-240).
+ * logsum_utest checks it; keep it if this function changes.
+ */
 static inline float
 FLogsum(float s1, float s2)
 {

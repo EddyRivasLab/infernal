@@ -940,6 +940,12 @@ align_size_needed_hb_ex(CM_t *cm, char *errbuf, int L, float size_limit, int do_
     cmtotmb += shmxmb;
   }
 
+  /* <size_limit> (--mxsize) bounds the CM DP matrices only. Like the HMM matrices, the
+   * scratch rows the HB kernels' IL/IR blocks allocate are not counted: at most a few
+   * band widths of floats per row group, ~0.3% of the matrices on the inputs measured
+   * (brief 26_0821-240).
+   */
+
   cp9mxmb = SizeNeededCP9Matrix(L, cm->cp9->M, NULL, NULL);
   cp9mxmb += cp9mxmb; /* add size of bck matrix */
 
@@ -14722,7 +14728,8 @@ cm_TrOutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 	      in1     = (j+sdr >= jmin[y] && j+sdr <= jmax[y]) ? TRUE : FALSE; /* is j+sdr within y's j band? */
 	      h0n     = in0 ? hd_min(cp9b, y, jp_y)     : 0; h0x = in0 ? hd_max(cp9b, y, jp_y)     : -1;
 	      h1n     = in1 ? hd_min(cp9b, y, jp_y+sdr) : 0; h1x = in1 ? hd_max(cp9b, y, jp_y+sdr) : -1;
-	      /* ILIR_TERM(): a new term row t for d in [on,ox], fed to the J, L and/or R deck */
+	      /* ILIR_TERM(): a new term row t for d in [on,ox], fed to the J, L and/or R deck. A skipped
+	       * cell (d == j) holds -inf, which FLogsum() adds exactly as nothing (see FLogsum()). */
 #define ILIR_TERM(feedJ, feedL, feedR) do {				\
 		ESL_DASSERT1((on >= vhdn && ox <= vhdx && ox - on < maxdw)); \
 		t = termA + (int64_t) nt * maxdw; nt++;			\

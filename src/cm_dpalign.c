@@ -561,6 +561,12 @@ align_size_needed_hb_ex(CM_t *cm, char *errbuf, int L, float size_limit, int do_
     cmtotmb += shmxmb;
   }
 
+  /* <size_limit> (--mxsize) bounds the CM DP matrices only. Like the HMM matrices, the
+   * scratch rows the HB kernels' IL/IR blocks allocate are not counted: at most a few
+   * band widths of floats per row group, ~0.3% of the matrices on the inputs measured
+   * (brief 26_0821-240).
+   */
+
   cp9mxmb = SizeNeededCP9Matrix(L, cm->cp9->M, NULL, NULL);
   cp9mxmb += cp9mxmb; /* add size of bck matrix */
 
@@ -8108,7 +8114,7 @@ cm_OutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit,
 	    tsc     = cm->tsc[y][voffset];
 	    jp_y    = j - jmin[y];
 	    t       = termA + (int64_t) (r * maxpnum + nTo) * maxdw;
-	    on      = 1; ox = 0; /* empty unless set below */
+	    on      = 1; ox = 0; /* empty unless set below; a skipped cell (d == j) holds -inf, which FLogsum() adds exactly as nothing (see FLogsum()) */
 	    switch(cm->sttype[y]) {
 	    case MP_st: 
 	      /* j != L, d != j; y cell at j+1, d+2 */

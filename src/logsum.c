@@ -241,3 +241,49 @@ LogSum2(float p1, float p2)
 
 #endif  /* #if 0 */
 
+
+/*****************************************************************
+ * Test driver (brief 26_0821-240)
+ *****************************************************************/
+#ifdef CM_LOGSUM_TESTDRIVE
+#include <string.h>
+#include "esl_getopts.h"
+
+/* utest_flogsum_neginf(): FLogsum(x, -inf) and FLogsum(-inf, x) must
+ * return x bit for bit; the IL/IR blocks of the HB Inside/Outside
+ * kernels depend on it (see FLogsum() in infernal.h).
+ */
+static void
+utest_flogsum_neginf(void)
+{
+  float xA[] = { 0., -0., 1., -1., 0.123456f, -7.5f, 23.f, -23.f, 1e30f, -1e30f, IMPOSSIBLE, -eslINFINITY, eslINFINITY };
+  int   n    = sizeof(xA) / sizeof(float);
+  int   k;
+  float a, b;
+  for (k = 0; k < n; k++) { 
+    a = FLogsum(xA[k], -eslINFINITY);
+    b = FLogsum(-eslINFINITY, xA[k]);
+    if (memcmp(&a, &xA[k], sizeof(float)) != 0) esl_fatal("FLogsum(%g, -inf) = %g, not bit-identical to %g", xA[k], a, xA[k]);
+    if (memcmp(&b, &xA[k], sizeof(float)) != 0) esl_fatal("FLogsum(-inf, %g) = %g, not bit-identical to %g", xA[k], b, xA[k]);
+  }
+}
+
+static ESL_OPTIONS options[] = {
+  /* name           type      default  env  range toggles reqs incomp  help                       docgroup*/
+  { "-h",        eslARG_NONE,    FALSE, NULL, NULL,  NULL,  NULL, NULL, "show brief help and exit",             0 },
+  { "--version", eslARG_NONE,    FALSE, NULL, NULL,  NULL,  NULL, NULL, "show version info and exit",           0 },
+  {  0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+};
+static char usage[]  = "[-options]";
+static char banner[] = "unit test driver for logsum.c";
+
+int
+main(int argc, char **argv)
+{
+  ESL_GETOPTS *go = cm_CreateDefaultApp("logsum_utest", options, 0, argc, argv, banner, usage);
+  FLogsumInit();
+  utest_flogsum_neginf();
+  esl_getopts_Destroy(go);
+  return 0;
+}
+#endif /*CM_LOGSUM_TESTDRIVE*/
