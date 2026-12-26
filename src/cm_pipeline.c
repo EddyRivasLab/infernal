@@ -21,8 +21,6 @@
 #include "esl_vectorops.h"
 
 #include "hmmer.h"
-#include "p7_gmxb.h"   /* P7_GMXB banded matrix, for --msvband */
-#include "p7_gbands.h" /* P7_GBANDS band boundaries, for --msvband */
 
 #include "infernal.h"
 
@@ -981,13 +979,13 @@ cm_pipeline_Destroy(CM_PIPELINE *pli, CM_t *cm)
   p7_gmx_Destroy(pli->gbck);
   p7_gmx_Destroy(pli->gxf);
   p7_gmx_Destroy(pli->gxb);
-  if (pli->gxfb) p7_gmxb_Destroy(pli->gxfb);
-  if (pli->gxbb) p7_gmxb_Destroy(pli->gxbb);
+  if (pli->gxfb) cm_p7_gmxb_Destroy(pli->gxfb);
+  if (pli->gxbb) cm_p7_gmxb_Destroy(pli->gxbb);
   if (pli->p7tr) p7_trace_Destroy(pli->p7tr);
   if (pli->phi)  { int k; for (k = 0; k <= pli->phi_M; k++) free(pli->phi[k]); free(pli->phi); }
   if (pli->band_kmin) free(pli->band_kmin);
   if (pli->band_kmax) free(pli->band_kmax);
-  if (pli->p7bnd)     p7_gbands_Destroy(pli->p7bnd);
+  if (pli->p7bnd)     cm_p7_gbands_Destroy(pli->p7bnd);
   if (pli->p7pn_es)    free(pli->p7pn_es);
   if (pli->p7pn_ee)    free(pli->p7pn_ee);
   if (pli->p7pn_pass)  free(pli->p7pn_pass);
@@ -4090,7 +4088,7 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
   int             *kmin = NULL;       /* band lower bound [0..L]                */
   int             *kmax = NULL;       /* band upper bound [0..L]                */
   int              ncells;            /* cells in banded matrix                 */
-  P7_GBANDS       *bnd  = NULL;       /* band boundaries for P7_GMXB           */
+  CM_P7_GBANDS       *bnd  = NULL;       /* band boundaries for CM_P7_GMXB           */
   /* thresholds and statistics that differ in glocal HMM only mode (--hmmonly -g,
    * brief 26_0824-075): that mode has its own F4/F4b/F5 thresholds, no F5 bias
    * filter, uses null2 as local HMM only mode does, and uses glocal Forward (GF) statistics for the truncated passes
@@ -4322,13 +4320,13 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    p7_gmx_GrowTo(pli->gxf, Tgm->M, wlen);
 	    cm_p7_GForwardDbl(seq->dsq, wlen, Tgm, pli->gxf, &fwdsc);
 	  } else {
-	    if(bnd) { p7_gbands_Destroy(bnd); bnd = NULL; }
+	    if(bnd) { cm_p7_gbands_Destroy(bnd); bnd = NULL; }
 	    if((status = p7_kbands2gbands(i2k, kmin, kmax, (int)wlen, Tgm->M, &bnd)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "p7_kbands2gbands() failed");
 	    free(i2k); free(kmin); free(kmax); i2k = kmin = kmax = NULL;
-	    if(pli->p7bnd) { p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
-	    if(pli->gxfb) { p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
-	    if((pli->gxfb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed");
+	    if(pli->p7bnd) { cm_p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
+	    if(pli->gxfb) { cm_p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
+	    if((pli->gxfb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed");
 	    if((status = my_p7_GForwardBanded(seq->dsq, (int)wlen, Tgm, pli->gxfb, &fwdsc)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "my_p7_GForwardBanded() failed");
 	  }
@@ -4348,13 +4346,13 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    p7_gmx_GrowTo(pli->gxf, Tgm->M, wlen);
 	    cm_p7_GForwardDbl(seq->dsq, wlen, Tgm, pli->gxf, &fwdsc);
 	  } else {
-	    if(bnd) { p7_gbands_Destroy(bnd); bnd = NULL; }
+	    if(bnd) { cm_p7_gbands_Destroy(bnd); bnd = NULL; }
 	    if((status = p7_kbands2gbands(i2k, kmin, kmax, (int)wlen, Tgm->M, &bnd)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "p7_kbands2gbands() failed");
 	    free(i2k); free(kmin); free(kmax); i2k = kmin = kmax = NULL;
-	    if(pli->p7bnd) { p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
-	    if(pli->gxfb) { p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
-	    if((pli->gxfb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed");
+	    if(pli->p7bnd) { cm_p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
+	    if(pli->gxfb) { cm_p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
+	    if((pli->gxfb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed");
 	    if((status = my_p7_GForwardBanded(seq->dsq, (int)wlen, Tgm, pli->gxfb, &fwdsc)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "my_p7_GForwardBanded() failed");
 	  }
@@ -4401,15 +4399,15 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    p7_gmx_GrowTo(pli->gxf, Rgm->M, wlen);
 	    cm_p7_GForwardDbl(seq->dsq, wlen, Rgm, pli->gxf, &fwdsc);
 	  } else {
-	    if(bnd) { p7_gbands_Destroy(bnd); bnd = NULL; }
+	    if(bnd) { cm_p7_gbands_Destroy(bnd); bnd = NULL; }
 	    if((status = p7_kbands2gbands(i2k, kmin, kmax, (int)wlen, Rgm->M, &bnd)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "p7_kbands2gbands() failed");
 	    free(i2k); i2k = NULL;
 	    if(pli->band_kmin) free(pli->band_kmin); if(pli->band_kmax) free(pli->band_kmax);
 	    pli->band_kmin = kmin; kmin = NULL; pli->band_kmax = kmax; kmax = NULL; pli->band_L = (int)wlen;
-	    if(pli->p7bnd) { p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
-	    if(pli->gxfb) { p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
-	    if((pli->gxfb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed");
+	    if(pli->p7bnd) { cm_p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
+	    if(pli->gxfb) { cm_p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
+	    if((pli->gxfb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed");
 	    if((status = my_p7_GForwardBanded(seq->dsq, (int)wlen, Rgm, pli->gxfb, &fwdsc)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "my_p7_GForwardBanded() failed");
 	  }
@@ -4435,15 +4433,15 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    p7_gmx_GrowTo(pli->gxf, Rgm->M, wlen);
 	    cm_p7_GForwardDbl(seq->dsq, wlen, Rgm, pli->gxf, &fwdsc);
 	  } else {
-	    if(bnd) { p7_gbands_Destroy(bnd); bnd = NULL; }
+	    if(bnd) { cm_p7_gbands_Destroy(bnd); bnd = NULL; }
 	    if((status = p7_kbands2gbands(i2k, kmin, kmax, (int)wlen, Rgm->M, &bnd)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "p7_kbands2gbands() failed");
 	    free(i2k); i2k = NULL;
 	    if(pli->band_kmin) free(pli->band_kmin); if(pli->band_kmax) free(pli->band_kmax);
 	    pli->band_kmin = kmin; kmin = NULL; pli->band_kmax = kmax; kmax = NULL; pli->band_L = (int)wlen;
-	    if(pli->p7bnd) { p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
-	    if(pli->gxfb) { p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
-	    if((pli->gxfb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed");
+	    if(pli->p7bnd) { cm_p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
+	    if(pli->gxfb) { cm_p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
+	    if((pli->gxfb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed");
 	    if((status = my_p7_GForwardBanded(seq->dsq, (int)wlen, Rgm, pli->gxfb, &fwdsc)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "my_p7_GForwardBanded() failed");
 	  }
@@ -4487,15 +4485,15 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    p7_gmx_GrowTo(pli->gxf, Lgm->M, wlen);
 	    cm_p7_GForwardDbl(seq->dsq, wlen, Lgm, pli->gxf, &fwdsc);
 	  } else {
-	    if(bnd) { p7_gbands_Destroy(bnd); bnd = NULL; }
+	    if(bnd) { cm_p7_gbands_Destroy(bnd); bnd = NULL; }
 	    if((status = p7_kbands2gbands(i2k, kmin, kmax, (int)wlen, Lgm->M, &bnd)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "p7_kbands2gbands() failed");
 	    free(i2k); i2k = NULL;
 	    if(pli->band_kmin) free(pli->band_kmin); if(pli->band_kmax) free(pli->band_kmax);
 	    pli->band_kmin = kmin; kmin = NULL; pli->band_kmax = kmax; kmax = NULL; pli->band_L = (int)wlen;
-	    if(pli->p7bnd) { p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
-	    if(pli->gxfb) { p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
-	    if((pli->gxfb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed");
+	    if(pli->p7bnd) { cm_p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
+	    if(pli->gxfb) { cm_p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
+	    if((pli->gxfb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed");
 	    if((status = my_p7_GForwardBanded(seq->dsq, (int)wlen, Lgm, pli->gxfb, &fwdsc)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "my_p7_GForwardBanded() failed");
 	  }
@@ -4520,15 +4518,15 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    p7_gmx_GrowTo(pli->gxf, Lgm->M, wlen);
 	    cm_p7_GForwardDbl(seq->dsq, wlen, Lgm, pli->gxf, &fwdsc);
 	  } else {
-	    if(bnd) { p7_gbands_Destroy(bnd); bnd = NULL; }
+	    if(bnd) { cm_p7_gbands_Destroy(bnd); bnd = NULL; }
 	    if((status = p7_kbands2gbands(i2k, kmin, kmax, (int)wlen, Lgm->M, &bnd)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "p7_kbands2gbands() failed");
 	    free(i2k); i2k = NULL;
 	    if(pli->band_kmin) free(pli->band_kmin); if(pli->band_kmax) free(pli->band_kmax);
 	    pli->band_kmin = kmin; kmin = NULL; pli->band_kmax = kmax; kmax = NULL; pli->band_L = (int)wlen;
-	    if(pli->p7bnd) { p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
-	    if(pli->gxfb) { p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
-	    if((pli->gxfb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed");
+	    if(pli->p7bnd) { cm_p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
+	    if(pli->gxfb) { cm_p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
+	    if((pli->gxfb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed");
 	    if((status = my_p7_GForwardBanded(seq->dsq, (int)wlen, Lgm, pli->gxfb, &fwdsc)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "my_p7_GForwardBanded() failed");
 	  }
@@ -4586,7 +4584,7 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    esl_stopwatch_Stop(stg_watch);
 	    pli->stg_time_F4 += stg_watch->elapsed;
 	  } else {
-	    if(bnd) { p7_gbands_Destroy(bnd); bnd = NULL; }
+	    if(bnd) { cm_p7_gbands_Destroy(bnd); bnd = NULL; }
 	    if((status = p7_kbands2gbands(i2k, kmin, kmax, (int)wlen, gm->M, &bnd)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "p7_kbands2gbands() failed");
 	    free(i2k); i2k = NULL;
@@ -4595,9 +4593,9 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    pli->band_kmin = kmin; kmin = NULL;
 	    pli->band_kmax = kmax; kmax = NULL;
 	    pli->band_L    = (int)wlen;
-	    if(pli->p7bnd) { p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
-	    if(pli->gxfb) { p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
-	    if((pli->gxfb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed");
+	    if(pli->p7bnd) { cm_p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
+	    if(pli->gxfb) { cm_p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
+	    if((pli->gxfb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed");
 	    esl_stopwatch_Start(stg_watch);
 	    if((status = my_p7_GForwardBanded(seq->dsq, (int)wlen, gm, pli->gxfb, &fwdsc)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "my_p7_GForwardBanded() failed");
@@ -4633,7 +4631,7 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    esl_stopwatch_Stop(stg_watch);
 	    pli->stg_time_F4 += stg_watch->elapsed;
 	  } else {
-	    if(bnd) { p7_gbands_Destroy(bnd); bnd = NULL; }
+	    if(bnd) { cm_p7_gbands_Destroy(bnd); bnd = NULL; }
 	    if((status = p7_kbands2gbands(i2k, kmin, kmax, (int)wlen, gm->M, &bnd)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "p7_kbands2gbands() failed");
 	    free(i2k); i2k = NULL;
@@ -4642,9 +4640,9 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    pli->band_kmin = kmin; kmin = NULL;
 	    pli->band_kmax = kmax; kmax = NULL;
 	    pli->band_L    = (int)wlen;
-	    if(pli->p7bnd) { p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
-	    if(pli->gxfb) { p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
-	    if((pli->gxfb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed");
+	    if(pli->p7bnd) { cm_p7_gbands_Destroy(pli->p7bnd); pli->p7bnd = NULL; } /* free prev window's bnd */
+	    if(pli->gxfb) { cm_p7_gmxb_Destroy(pli->gxfb); pli->gxfb = NULL; }
+	    if((pli->gxfb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed");
 	    esl_stopwatch_Start(stg_watch);
 	    if((status = my_p7_GForwardBanded(seq->dsq, (int)wlen, gm, pli->gxfb, &fwdsc)) != eslOK)
 	      ESL_FAIL(status, pli->errbuf, "my_p7_GForwardBanded() failed");
@@ -4759,8 +4757,8 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	  /* Banded F5: run banded Backward and banded domaindef.
 	   * Supports both do_aln=TRUE (OA alignment) and do_aln=FALSE (--noali).
 	   */
-	  if(pli->gxbb) { p7_gmxb_Destroy(pli->gxbb); pli->gxbb = NULL; }
-	  if((pli->gxbb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed for Backward");
+	  if(pli->gxbb) { cm_p7_gmxb_Destroy(pli->gxbb); pli->gxbb = NULL; }
+	  if((pli->gxbb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed for Backward");
 	  if((status = p7_GBackwardBanded(seq->dsq, (int)wlen, Tgm, pli->gxbb, &bcksc)) != eslOK)
 	    ESL_FAIL(status, pli->errbuf, "p7_GBackwardBanded() failed");
 	  if((status = p7_domaindef_GlocalByPosteriorHeuristics_Banded(seq, Tgm, om, pli->gxfb, pli->gxbb, fwdsc, pli->ddef, do_aln)) != eslOK)
@@ -4770,7 +4768,7 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    pli->p7_window_start = (int)ws[i];
 	    pli->p7bnd = bnd; bnd = NULL;
 	  } else {
-	    p7_gbands_Destroy(bnd); bnd = NULL;
+	    cm_p7_gbands_Destroy(bnd); bnd = NULL;
 	  }
 	} else {
 	  p7_gmx_GrowTo(pli->gxb, Tgm->M, wlen);
@@ -4782,8 +4780,8 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
       }
       else if(use_Rgm) {
 	if((pli->do_msvband || pli->do_vitband) && pli->gxfb != NULL && bnd != NULL) {
-	  if(pli->gxbb) { p7_gmxb_Destroy(pli->gxbb); pli->gxbb = NULL; }
-	  if((pli->gxbb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed for Backward");
+	  if(pli->gxbb) { cm_p7_gmxb_Destroy(pli->gxbb); pli->gxbb = NULL; }
+	  if((pli->gxbb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed for Backward");
 	  if((status = p7_GBackwardBanded(seq->dsq, (int)wlen, Rgm, pli->gxbb, &bcksc)) != eslOK)
 	    ESL_FAIL(status, pli->errbuf, "p7_GBackwardBanded() failed");
 	  if((status = p7_domaindef_GlocalByPosteriorHeuristics_Banded(seq, Rgm, om, pli->gxfb, pli->gxbb, fwdsc, pli->ddef, do_aln)) != eslOK)
@@ -4793,7 +4791,7 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    pli->p7_window_start = (int)ws[i];
 	    pli->p7bnd = bnd; bnd = NULL;
 	  } else {
-	    p7_gbands_Destroy(bnd); bnd = NULL;
+	    cm_p7_gbands_Destroy(bnd); bnd = NULL;
 	  }
 	} else {
 	  p7_gmx_GrowTo(pli->gxb, Rgm->M, wlen);
@@ -4804,8 +4802,8 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
       }
       else if(use_Lgm) {
 	if((pli->do_msvband || pli->do_vitband) && pli->gxfb != NULL && bnd != NULL) {
-	  if(pli->gxbb) { p7_gmxb_Destroy(pli->gxbb); pli->gxbb = NULL; }
-	  if((pli->gxbb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed for Backward");
+	  if(pli->gxbb) { cm_p7_gmxb_Destroy(pli->gxbb); pli->gxbb = NULL; }
+	  if((pli->gxbb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed for Backward");
 	  if((status = p7_GBackwardBanded(seq->dsq, (int)wlen, Lgm, pli->gxbb, &bcksc)) != eslOK)
 	    ESL_FAIL(status, pli->errbuf, "p7_GBackwardBanded() failed");
 	  if((status = p7_domaindef_GlocalByPosteriorHeuristics_Banded(seq, Lgm, om, pli->gxfb, pli->gxbb, fwdsc, pli->ddef, do_aln)) != eslOK)
@@ -4815,7 +4813,7 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	    pli->p7_window_start = (int)ws[i];
 	    pli->p7bnd = bnd; bnd = NULL;
 	  } else {
-	    p7_gbands_Destroy(bnd); bnd = NULL;
+	    cm_p7_gbands_Destroy(bnd); bnd = NULL;
 	  }
 	} else {
 	  p7_gmx_GrowTo(pli->gxb, Lgm->M, wlen);
@@ -4836,8 +4834,8 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	   * stage falls back to per-envelope vitband when no pn-band precompute
 	   * exists).
 	   */
-	  if(pli->gxbb) { p7_gmxb_Destroy(pli->gxbb); pli->gxbb = NULL; }
-	  if((pli->gxbb = p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "p7_gmxb_Create failed for Backward");
+	  if(pli->gxbb) { cm_p7_gmxb_Destroy(pli->gxbb); pli->gxbb = NULL; }
+	  if((pli->gxbb = cm_p7_gmxb_Create(bnd)) == NULL) ESL_FAIL(eslEMEM, pli->errbuf, "cm_p7_gmxb_Create failed for Backward");
 	  if((status = p7_GBackwardBanded(seq->dsq, (int)wlen, gm, pli->gxbb, &bcksc)) != eslOK)
 	    ESL_FAIL(status, pli->errbuf, "p7_GBackwardBanded() failed");
 	  if((status = p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(
@@ -4851,7 +4849,7 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	  if(pli->do_p7post_cp9b) {
 	    pli->p7bnd = bnd; bnd = NULL;
 	  } else {
-	    p7_gbands_Destroy(bnd); bnd = NULL;
+	    cm_p7_gbands_Destroy(bnd); bnd = NULL;
 	  }
 	} else {
 	  p7_gmx_GrowTo(pli->gxb, gm->M, wlen);

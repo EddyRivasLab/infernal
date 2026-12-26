@@ -99,7 +99,9 @@ PROGOBJS = \
 	cp9-test.o\
 	truncyk_check.o
 
-HDRS =  infernal.h
+HDRS =  infernal.h\
+	cm_p7_gbands.h\
+	cm_p7_gmxb.h
 
 OBJS  = cm.o\
 	cm_alidisplay.o\
@@ -121,6 +123,8 @@ OBJS  = cm.o\
 	cm_p7_band.o\
 	cm_p7_band_chk.o\
 	cm_p7_domaindef.o\
+	cm_p7_gbands.o\
+	cm_p7_gmxb.o\
 	p7_ibv.o\
 	cm_p7_modelconfig_trunc.o\
 	cm_p7_modelmaker.o\

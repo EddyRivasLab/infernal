@@ -51,7 +51,6 @@
 #include "esl_vectorops.h"
 
 #include "hmmer.h"
-#include "p7_gmxb.h"
 
 #include "infernal.h"
 
@@ -632,7 +631,7 @@ glocal_rescore_isolated_domain(P7_DOMAINDEF *ddef, const P7_PROFILE *gm, P7_OPRO
 int
 cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded(const ESL_SQ *sq, P7_PROFILE *gm,
                                                 P7_OPROFILE *om,
-                                                P7_GMXB *gxfb, P7_GMXB *gxbb,
+                                                CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb,
                                                 float fwdsc, P7_DOMAINDEF *ddef,
                                                 int do_aln)
 {
@@ -729,7 +728,7 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded(const ESL_SQ *sq, P7_PROFILE 
 int
 cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7_PROFILE *gm,
 							 P7_OPROFILE *om,
-							 P7_GMXB *gxfb, P7_GMXB *gxbb,
+							 CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb,
 							 float fwdsc,
 							 P7_GMX *fwd, P7_GMX *bck,
 							 P7_DOMAINDEF *ddef,
@@ -775,7 +774,7 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7
 
   /* --- Domain decoding from banded xmx --- */
   /* Compute btot, etot, mocc from banded Forward/Backward xmx.
-   * This is the same calculation as p7_GDomainDecoding() but reads from P7_GMXB xmx.
+   * This is the same calculation as p7_GDomainDecoding() but reads from CM_P7_GMXB xmx.
    */
   {
     float fwd_xN_prev = 0.0f, fwd_xJ_prev = -eslINFINITY, fwd_xC_prev = -eslINFINITY;
@@ -919,9 +918,9 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7
 		int     p;
 		int    *sub_kmin = NULL;
 		int    *sub_kmax = NULL;
-		P7_GBANDS *sub_bnd = NULL;
-		P7_GMXB   *sub_fwd_bx = NULL;
-		P7_GMXB   *sub_bck_bx = NULL;
+		CM_P7_GBANDS *sub_bnd = NULL;
+		CM_P7_GMXB   *sub_fwd_bx = NULL;
+		CM_P7_GMXB   *sub_bck_bx = NULL;
 		float      sub_fwdsc;
 		P7_DOMAIN *dom;
 
@@ -940,23 +939,23 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7
 		free(sub_kmin); free(sub_kmax);
 
 		/* Banded Forward on domain subsequence */
-		if ((sub_fwd_bx = p7_gmxb_Create(sub_bnd)) == NULL) { p7_gbands_Destroy(sub_bnd); goto ERROR; }
+		if ((sub_fwd_bx = cm_p7_gmxb_Create(sub_bnd)) == NULL) { cm_p7_gbands_Destroy(sub_bnd); goto ERROR; }
 		if ((status = my_p7_GForwardBanded(sq->dsq + i - 1, Ld, gm, sub_fwd_bx, &sub_fwdsc)) != eslOK) {
-		  p7_gmxb_Destroy(sub_fwd_bx); p7_gbands_Destroy(sub_bnd); goto ERROR;
+		  cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		}
 
 		if (do_null2 || do_aln) {
 		  /* Banded Backward */
-		  if ((sub_bck_bx = p7_gmxb_Create(sub_bnd)) == NULL) {
-		    p7_gmxb_Destroy(sub_fwd_bx); p7_gbands_Destroy(sub_bnd); goto ERROR;
+		  if ((sub_bck_bx = cm_p7_gmxb_Create(sub_bnd)) == NULL) {
+		    cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		  }
 		  if ((status = p7_GBackwardBanded(sq->dsq + i - 1, Ld, gm, sub_bck_bx, NULL)) != eslOK) {
-		    p7_gmxb_Destroy(sub_fwd_bx); p7_gmxb_Destroy(sub_bck_bx); p7_gbands_Destroy(sub_bnd); goto ERROR;
+		    cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gmxb_Destroy(sub_bck_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		  }
 
 		  /* Banded Decoding: overwrites sub_bck_bx with posteriors */
 		  if ((status = p7_GDecodingBanded(gm, sub_fwd_bx, sub_bck_bx, sub_bck_bx, sub_fwdsc)) != eslOK) {
-		    p7_gmxb_Destroy(sub_fwd_bx); p7_gmxb_Destroy(sub_bck_bx); p7_gbands_Destroy(sub_bnd); goto ERROR;
+		    cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gmxb_Destroy(sub_bck_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		  }
 
 		  if (do_aln) {
@@ -964,16 +963,16 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7
 		    CM_P7_GMXBD *sub_oa_bx = cm_p7_gmxbd_Create(sub_bnd);
 		    if (sub_oa_bx == NULL) {
 		      status = eslEMEM;
-		      p7_gmxb_Destroy(sub_fwd_bx); p7_gmxb_Destroy(sub_bck_bx); p7_gbands_Destroy(sub_bnd); goto ERROR;
+		      cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gmxb_Destroy(sub_bck_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		    }
 		    if ((status = p7_GOptimalAccuracyBanded(gm, sub_bck_bx, sub_oa_bx, &oasc)) != eslOK) {
 		      cm_p7_gmxbd_Destroy(sub_oa_bx);
-		      p7_gmxb_Destroy(sub_fwd_bx); p7_gmxb_Destroy(sub_bck_bx); p7_gbands_Destroy(sub_bnd); goto ERROR;
+		      cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gmxb_Destroy(sub_bck_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		    }
 		    /* Banded OA Trace */
 		    if ((status = p7_GOATraceBanded(gm, sub_bck_bx, sub_oa_bx, ddef->tr)) != eslOK) {
 		      cm_p7_gmxbd_Destroy(sub_oa_bx);
-		      p7_gmxb_Destroy(sub_fwd_bx); p7_gmxb_Destroy(sub_bck_bx); p7_gbands_Destroy(sub_bnd); goto ERROR;
+		      cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gmxb_Destroy(sub_bck_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		    }
 		    cm_p7_gmxbd_Destroy(sub_oa_bx);
 		    /* Adjust trace coords: domain starts at position i in original sequence */
@@ -1005,9 +1004,9 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7
 		ddef->ndom++;
 
 		if (do_aln) p7_trace_Reuse(ddef->tr);
-		p7_gmxb_Destroy(sub_fwd_bx);
-		if (sub_bck_bx) p7_gmxb_Destroy(sub_bck_bx);
-		p7_gbands_Destroy(sub_bnd);
+		cm_p7_gmxb_Destroy(sub_fwd_bx);
+		if (sub_bck_bx) cm_p7_gmxb_Destroy(sub_bck_bx);
+		cm_p7_gbands_Destroy(sub_bnd);
 	      }
 	    }
 	  i = -1;
