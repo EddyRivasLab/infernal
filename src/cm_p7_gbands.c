@@ -3,9 +3,16 @@
  * Copied from HMMER's src/p7_gbands.c (HMMER develop commit 30ec83d4),
  * with symbols renamed into Infernal's cm_ namespace; HMMER removed the
  * file in d6356313. Functions Infernal does not use (Prepend, Reverse,
- * Dump) were not copied, and GrowSegs/GrowRows are now static. HMMER is
- * Copyright (C) Sean R. Eddy and others and is distributed under the
- * BSD-3 license in HMMER's LICENSE file.
+ * Dump) were not copied, and GrowSegs/GrowRows are now static. HMMER's
+ * copyright notice:
+ *
+ * HMMER - Biological sequence analysis with profile hidden Markov models
+ * Copyright (C) 1992-2026 Sean R. Eddy
+ * Copyright (C) 2015-2026 President and Fellows of Harvard College
+ * Copyright (C) 2000-2025 Howard Hughes Medical Institute
+ * Copyright (C) 1995-2006 Washington University School of Medicine
+ * Copyright (C) 1992-1995 MRC Laboratory of Molecular Biology
+ * Distributed under the BSD three-clause license in HMMER's LICENSE file.
  */
 #include <esl_config.h>
 #include <p7_config.h>

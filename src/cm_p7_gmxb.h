@@ -2,13 +2,22 @@
  *
  * Copied from HMMER's src/p7_gmxb.h (HMMER develop commit 30ec83d4),
  * with symbols renamed into Infernal's cm_ namespace; HMMER removed the
- * file in d6356313. HMMER is Copyright (C) Sean R. Eddy and others and
- * is distributed under the BSD-3 license in HMMER's LICENSE file.
+ * file in d6356313. HMMER's copyright notice:
+ *
+ * HMMER - Biological sequence analysis with profile hidden Markov models
+ * Copyright (C) 1992-2026 Sean R. Eddy
+ * Copyright (C) 2015-2026 President and Fellows of Harvard College
+ * Copyright (C) 2000-2025 Howard Hughes Medical Institute
+ * Copyright (C) 1995-2006 Washington University School of Medicine
+ * Copyright (C) 1992-1995 MRC Laboratory of Molecular Biology
+ * Distributed under the BSD three-clause license in HMMER's LICENSE file.
  * HMMER's p7_GForwardBanded() is not copied; Infernal uses its own
  * cm_p7_GForwardBanded() (cm_p7_band.c).
  */
 #ifndef CM_P7_GMXB_INCLUDED
 #define CM_P7_GMXB_INCLUDED
+
+#include <stdint.h>
 
 #include "cm_p7_gbands.h"
 

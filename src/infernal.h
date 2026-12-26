@@ -3679,8 +3679,8 @@ extern int          Parsetree2i_to_k(CM_t *cm, CMEmitMap_t *emap, int L, char *e
 extern int          prune_i2k(int *i2k, int *iconflict, float *isc, int L, double **phi, float min_sc, int min_len, int min_end, float min_mprob, float min_mcprob, float max_iprob, float max_ilprob);
 extern int          cm_p7_pins2bands(int *i2k, char *errbuf, int L, int M, int pad, int **ret_imin, int **ret_imax, int *ret_ncells);
 /* brief 26_0316-037: hoisted from block-local externs in cmalign.c/cm_pipeline.c/cm_p7_domaindef.c
- * (D17); infernal.h has included the band-container headers (HMMER's p7_gmxb.h/p7_gbands.h, Infernal's
- * own cm_p7_gmxb.h/cm_p7_gbands.h since brief 26_0821-242) unconditionally since 7f360469 (2026-03-18). */
+ * (D17); infernal.h included HMMER's p7_gmxb.h/p7_gbands.h unconditionally from 7f360469 (2026-03-18),
+ * and includes Infernal's own copies, cm_p7_gmxb.h/cm_p7_gbands.h, since brief 26_0821-242. */
 extern int          cm_p7_kbands2gbands(int *i2k, int *kmin, int *kmax, int L, int M, CM_P7_GBANDS **ret_bnd);
 extern int          cm_p7_GForwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMXB *gxb, float *opt_sc);
 extern int          cm_p7_GBackwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMXB *gxb, float *opt_sc);
