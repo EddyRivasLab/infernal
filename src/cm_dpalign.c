@@ -5335,6 +5335,7 @@ cm_InsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
 	    dpn = dn - vhdn; 
 	    dpx = dx - vhdn;
 	    dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+	    ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 	    k = r * MAXCONNECT + rn[r];
 	    ilir_termrow(termA + k * maxdw + dpn, alpha[y][jp_y_sdr] + dp_y_sd, dpx-dpn+1, tsc_v[yoffset]);
 	    rT[r][rn[r]] = termA + k * maxdw; rTn[r][rn[r]] = dpn; rTx[r][rn[r]] = dpx; rn[r]++;
@@ -5385,6 +5386,7 @@ cm_InsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
 	  dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd);
 	  dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
 	  if(dn > dx) continue;
+	  ESL_DASSERT1((dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx]));
 	  ilir_rowlogsum(alpha[v][jp_v] + dn - vhdn, alpha[y][jp_y_sdr] + dn - sd - yhdnA[yvalid_idx], dx-dn+1, tsc_v[yoffset]);
 	}
 	for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) { 
@@ -8141,6 +8143,7 @@ cm_OutsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit,
 	      for (d = on; d <= ox; d++) t[d-vhdn] = (beta[y][jp_y][d-h0n] + cm->tsc[y][voffset]);
 	      break;
 	    } /* end of switch(cm->sttype[y]) */
+	    ESL_DASSERT1((on > ox || (on >= vhdn && ox <= vhdx)));
 	    if(on <= ox) { oT[nTo] = t; oTn[nTo] = on - vhdn; oTx[nTo] = ox - vhdn; nTo++; }
 	  } /* end of loop over parents y */
 	  rn[r] = nTo;
