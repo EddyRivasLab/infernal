@@ -130,36 +130,6 @@
 static int   cm_tr_alignT   (CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char optimal_mode, int pass_idx, int do_optacc, CM_TR_MX    *mx, CM_TR_SHADOW_MX    *shmx, CM_TR_EMIT_MX    *emit_mx, Parsetree_t **ret_tr, char *ret_mode, float *ret_sc_or_pp);
 static int   cm_tr_alignT_hb(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char optimal_mode, int pass_idx, int do_optacc, CM_TR_HB_MX *mx, CM_TR_HB_SHADOW_MX *shmx, CM_TR_HB_EMIT_MX *emit_mx, Parsetree_t **ret_tr, char *ret_mode, float *ret_sc_or_pp);
 
-/* Function: ilir_rowmax(), ilir_rowmax_tsc()
- * Date:     EPN, Wed Dec 23 2026 (w/Claude)
- *
- * Purpose:  Combine one child y into <n> consecutive d cells of an
- *           IL or IR state's deck row in CYK or optimal accuracy: for
- *           each k, if <cy>[k] (+ <tsc> for CYK) is greater than
- *           <cv>[k], set <cv>[k] to it and <shv>[k] to <code>.
- *           The comparison is a strict >, as in the cell-by-cell
- *           loops, so visiting the children in the same order gives
- *           the same values and lets the same child win ties.
- *           <shv> may be NULL (no shadow matrix). Used by the
- *           IL/IR blocks of the HB and checkpointed CYK and optimal
- *           accuracy kernels (brief 26_0821-240).
- */
-static inline void
-ilir_rowmax(float *cv, char *shv, const float *cy, int n, char code)
-{
-  int k;
-  if (shv) { for (k = 0; k < n; k++) if (cy[k] > cv[k]) { cv[k] = cy[k]; shv[k] = code; } }
-  else     { for (k = 0; k < n; k++) if (cy[k] > cv[k])   cv[k] = cy[k]; }
-}
-static inline void
-ilir_rowmax_tsc(float *cv, char *shv, const float *cy, int n, float tsc, char code)
-{
-  int   k;
-  float sc;
-  if (shv) { for (k = 0; k < n; k++) if ((sc = cy[k] + tsc) > cv[k]) { cv[k] = sc; shv[k] = code; } }
-  else     { for (k = 0; k < n; k++) if ((sc = cy[k] + tsc) > cv[k])   cv[k] = sc; }
-}
-
 /* Function: cm_tr_alignT()
  * Date:     EPN, Sat Sep 10 11:25:37 2011
  *           EPN, Sun Nov 18 19:21:30 2007 [cm_alignT()]
@@ -1342,6 +1312,8 @@ typedef struct tr_ckpt_ctx_s {
   int     *Jeldmax, *Leldmax, *Reldmax;      /* [0..L] per-mode EL row d-upper-edge */
   float  **Jelbeta,  **Lelbeta,  **Relbeta;  /* [0..L][0..eldmax[r]] Outside EL decks (Step B) */
   float  **Jelalpha, **Lelalpha, **Relalpha; /* [0..L][0..eldmax[r]] OptAcc EL prefix-sums (Step OA/TB) */
+  float   *ilsc;               /* [0..2*(L+1)-1] IL scratch rows (J, L) for the OptAcc/CYK deck helpers, allocated on first use (brief 26_0821-240) */
+  char    *ilsh;               /* [0..2*(L+1)-1] their shadow codes */
 } TR_CKPT_CTX;
 
 /* deck = float** of j-rows; row[0] is the start of the contiguous cell block. */
@@ -2724,9 +2696,10 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
      * (brief 26_0821-240), as in cm_TrOptAccAlignHB(). */
     if (do_J_v || do_L_v || do_R_v) {
       int    yhdnA[MAXCONNECT], yhdxA[MAXCONNECT], yself_idx, have_after, is_after, vhdn, vhdx, dn, dx, dpn;
-      float *JsA = malloc(sizeof(float) * (cx->L+1)), *LsA = malloc(sizeof(float) * (cx->L+1));
-      char  *JshA = malloc(sizeof(char) * (cx->L+1)), *LshA = malloc(sizeof(char) * (cx->L+1));
-      if (JsA == NULL || LsA == NULL || JshA == NULL || LshA == NULL) cm_Fail("trckpt_tr_optacc_deck OOM v=%d", v);
+      float *JsA, *LsA; char *JshA, *LshA;
+      if (cx->ilsc == NULL) { cx->ilsc = malloc(sizeof(float) * 2 * (cx->L+1)); cx->ilsh = malloc(sizeof(char) * 2 * (cx->L+1)); }
+      if (cx->ilsc == NULL || cx->ilsh == NULL) cm_Fail("trckpt_tr_optacc_deck OOM v=%d", v);
+      JsA = cx->ilsc; LsA = cx->ilsc + (cx->L+1); JshA = cx->ilsh; LshA = cx->ilsh + (cx->L+1);
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v];
         vhdn = hd_min(cp9b, v, jp_v); vhdx = hd_max(cp9b, v, jp_v);
@@ -2741,7 +2714,8 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
         }
         have_after = (yself_idx >= 0 && yself_idx < yvalid_ct-1);
         if (do_J_v || do_L_v) {
-          if (have_after) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) { JsA[dp_v] = -eslINFINITY; LsA[dp_v] = -eslINFINITY; }
+          if (have_after && do_J_v) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) JsA[dp_v] = -eslINFINITY;
+        if (have_after && do_L_v) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) LsA[dp_v] = -eslINFINITY;
           for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
             if (yvalid_idx == yself_idx) continue;
             yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
@@ -2749,9 +2723,10 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
             dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
             if (dn > dx) continue;
             dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+            ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
             is_after = (yself_idx >= 0 && yvalid_idx > yself_idx);
-            if (do_J_v && do_J_y) ilir_rowmax(is_after ? JsA + dpn : Jav[jp_v] + dpn, is_after ? JshA + dpn : (Jshv ? Jshv[jp_v] + dpn : NULL), JOA(y)[jp_y] + dp_y_sd, dx-dn+1, yoffset + TRMODE_J_OFFSET);
-            if (do_L_v && do_L_y) ilir_rowmax(is_after ? LsA + dpn : Lav[jp_v] + dpn, is_after ? LshA + dpn : (Lshv ? Lshv[jp_v] + dpn : NULL), LOA(y)[jp_y] + dp_y_sd, dx-dn+1, yoffset + TRMODE_L_OFFSET);
+            if (do_J_v && do_J_y) ilir_rowmax(is_after ? JsA + dpn : Jav[jp_v] + dpn, is_after ? (Jshv ? JshA + dpn : NULL) : (Jshv ? Jshv[jp_v] + dpn : NULL), JOA(y)[jp_y] + dp_y_sd, dx-dn+1, yoffset + TRMODE_J_OFFSET);
+            if (do_L_v && do_L_y) ilir_rowmax(is_after ? LsA + dpn : Lav[jp_v] + dpn, is_after ? (Lshv ? LshA + dpn : NULL) : (Lshv ? Lshv[jp_v] + dpn : NULL), LOA(y)[jp_y] + dp_y_sd, dx-dn+1, yoffset + TRMODE_L_OFFSET);
           }
           i = j - vhdn + 1;
           for (d = vhdn, dp_v = 0; d <= vhdx; d++, dp_v++, i--) {
@@ -2785,13 +2760,13 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
             dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
             if (dn > dx) continue;
             dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+            ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn >= yhdnA[yvalid_idx] && dx <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
             if (do_J_y) ilir_rowmax(Rav[jp_v] + dpn, Rshv ? Rshv[jp_v] + dpn : NULL, JOA(y)[jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_J_OFFSET);
             if (do_R_y) ilir_rowmax(Rav[jp_v] + dpn, Rshv ? Rshv[jp_v] + dpn : NULL, ROA(y)[jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_R_OFFSET);
           }
           for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE);
         }
       }
-      free(JsA); free(LsA); free(JshA); free(LshA);
     }
     return;
   }
@@ -2819,6 +2794,7 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
             dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
             if (dn > dx) continue;
             dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+            ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
             if (do_J_v && do_J_y) ilir_rowmax(Jav[jp_v] + dpn, Jshv ? Jshv[jp_v] + dpn : NULL, JOA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, yoffset + TRMODE_J_OFFSET);
             if (do_R_v && do_R_y) ilir_rowmax(Rav[jp_v] + dpn, Rshv ? Rshv[jp_v] + dpn : NULL, ROA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, yoffset + TRMODE_R_OFFSET);
           }
@@ -2854,6 +2830,7 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
             dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
             if (dn > dx) continue;
             dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+            ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn >= yhdnA[yvalid_idx] && dx <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
             if (do_J_y) ilir_rowmax(Lav[jp_v] + dpn, Lshv ? Lshv[jp_v] + dpn : NULL, JOA(y)[jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_J_OFFSET);
             if (do_L_y) ilir_rowmax(Lav[jp_v] + dpn, Lshv ? Lshv[jp_v] + dpn : NULL, LOA(y)[jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_L_OFFSET);
           }
@@ -3328,7 +3305,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   cx.fill_L = TRUE; cx.fill_R = TRUE;   /* Inside fills all valid modes */
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
   /* R-L.3 EL: have_el/el_selfsc are cheap scalars; the data-dependent EL
    * decks/dmax arrays are allocated lazily in Step B/OA below (need L, M). */
   cx.have_el   = (cm->flags & CMH_LOCAL_END) ? TRUE : FALSE;
@@ -3782,7 +3759,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   for (v = 0; v < M; v++) { if (JAoa[v]) trckpt_deck_free(&cx, v, JAoa[v]); if (LAoa[v]) trckpt_deck_free(&cx, v, LAoa[v]); if (RAoa[v]) trckpt_deck_free(&cx, v, RAoa[v]); }
   free(JA); free(LA); free(RA); free(Jba); free(Lba); free(Rba); free(Jbb); free(Lbb); free(Rbb);
   free(JAoa); free(LAoa); free(RAoa); free(tJa); free(tLa); free(tRa); free(tJs); free(tLs); free(tRs);
-  free(cx.deck_nc); free(cx.deck_njr);
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
   /* R-L.3 EL scratch: elbeta decks are freed right after their Step-B fold;
    * elalpha decks + el_esc + eldmax arrays live through Step OA/TB and are
    * freed here. */
@@ -3821,6 +3798,8 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   if (tLs)  { for (v = 0; v < M; v++) if (tLs[v])  trckpt_cdeck_free(&cx, v, tLs[v]); free(tLs); }
   if (tRs)  { for (v = 0; v < M; v++) if (tRs[v])  trckpt_cdeck_free(&cx, v, tRs[v]); free(tRs); }
   if (cx.deck_nc)  free(cx.deck_nc);
+  if (cx.ilsc) free(cx.ilsc);
+  if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelbeta)  trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelbeta);
   if (cx.Lelbeta)  trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelbeta);
@@ -4064,9 +4043,10 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
      * Identical to the old j-d-y order (brief 26_0821-240), as in
      * cm_TrCYKInsideAlignHB(). */
     int    yhdnA[MAXCONNECT], yhdxA[MAXCONNECT], yself_idx, have_after, is_after, vhdn, vhdx, dn, dx, dpn;
-    float *JsA = malloc(sizeof(float) * (cx->L+1)), *LsA = malloc(sizeof(float) * (cx->L+1));
-    char  *JshA = malloc(sizeof(char) * (cx->L+1)), *LshA = malloc(sizeof(char) * (cx->L+1));
-    if (JsA == NULL || LsA == NULL || JshA == NULL || LshA == NULL) cm_Fail("ckpt_trcyk_deck OOM v=%d", v);
+    float *JsA, *LsA; char *JshA, *LshA;
+    if (cx->ilsc == NULL) { cx->ilsc = malloc(sizeof(float) * 2 * (cx->L+1)); cx->ilsh = malloc(sizeof(char) * 2 * (cx->L+1)); }
+    if (cx->ilsc == NULL || cx->ilsh == NULL) cm_Fail("ckpt_trcyk_deck OOM v=%d", v);
+    JsA = cx->ilsc; LsA = cx->ilsc + (cx->L+1); JshA = cx->ilsh; LshA = cx->ilsh + (cx->L+1);
     for (j = jmin[v]; j <= jmax[v]; j++) {
       jp_v = j - jmin[v];
       vhdn = hd_min(cp9b, v, jp_v); vhdx = hd_max(cp9b, v, jp_v);
@@ -4079,7 +4059,8 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
       }
       have_after = (yself_idx >= 0 && yself_idx < yvalid_ct-1);
       if (do_J_v || do_L_v) {
-        if (have_after) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) { JsA[dp_v] = -eslINFINITY; LsA[dp_v] = -eslINFINITY; }
+        if (have_after && do_J_v) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) JsA[dp_v] = -eslINFINITY;
+        if (have_after && do_L_v) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) LsA[dp_v] = -eslINFINITY;
         for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
           if (yvalid_idx == yself_idx) continue;
           yoffset = yvalidA[yvalid_idx]; y = cm->cfirst[v] + yoffset;
@@ -4088,9 +4069,10 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
           dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
           if (dn > dx) continue;
           dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+          ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
           is_after = (yself_idx >= 0 && yvalid_idx > yself_idx);
-          if (do_J_v && do_J_y) ilir_rowmax_tsc(is_after ? JsA + dpn : Jav[jp_v] + dpn, is_after ? JshA + dpn : (Jysh ? Jysh[jp_v] + dpn : NULL), JA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
-          if (do_L_v && do_L_y) ilir_rowmax_tsc(is_after ? LsA + dpn : Lav[jp_v] + dpn, is_after ? LshA + dpn : (Lysh ? Lysh[jp_v] + dpn : NULL), LA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_L_OFFSET);
+          if (do_J_v && do_J_y) ilir_rowmax_tsc(is_after ? JsA + dpn : Jav[jp_v] + dpn, is_after ? (Jysh ? JshA + dpn : NULL) : (Jysh ? Jysh[jp_v] + dpn : NULL), JA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
+          if (do_L_v && do_L_y) ilir_rowmax_tsc(is_after ? LsA + dpn : Lav[jp_v] + dpn, is_after ? (Lysh ? LshA + dpn : NULL) : (Lysh ? Lysh[jp_v] + dpn : NULL), LA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_L_OFFSET);
         }
         for (d = vhdn, dp_v = 0; d <= vhdx; d++, dp_v++) {
           i = j - d + 1;
@@ -4117,13 +4099,13 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
           dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
           if (dn > dx) continue;
           dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+          ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn >= yhdnA[yvalid_idx] && dx <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
           if (do_J_y) ilir_rowmax_tsc(Rav[jp_v] + dpn, Rysh ? Rysh[jp_v] + dpn : NULL, JA(y)[jp_y_sdr] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
           if (do_R_y) ilir_rowmax_tsc(Rav[jp_v] + dpn, Rysh ? Rysh[jp_v] + dpn : NULL, RA(y)[jp_y_sdr] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_R_OFFSET);
         }
         for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE);
       }
     }
-    free(JsA); free(LsA); free(JshA); free(LshA);
     return;
   }
 
@@ -4147,6 +4129,7 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
           dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
           if (dn > dx) continue;
           dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+          ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
           if (do_J_v && do_J_y) ilir_rowmax_tsc(Jav[jp_v] + dpn, Jysh ? Jysh[jp_v] + dpn : NULL, JA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
           if (do_R_v && do_R_y) ilir_rowmax_tsc(Rav[jp_v] + dpn, Rysh ? Rysh[jp_v] + dpn : NULL, RA(y)[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_R_OFFSET);
         }
@@ -4175,6 +4158,7 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
           dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]); dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
           if (dn > dx) continue;
           dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+          ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn >= yhdnA[yvalid_idx] && dx <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
           if (do_J_y) ilir_rowmax_tsc(Lav[jp_v] + dpn, Lysh ? Lysh[jp_v] + dpn : NULL, JA(y)[jp_y] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
           if (do_L_y) ilir_rowmax_tsc(Lav[jp_v] + dpn, Lysh ? Lysh[jp_v] + dpn : NULL, LA(y)[jp_y] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_L_OFFSET);
         }
@@ -4811,7 +4795,7 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
   cx.bkind = NULL; cx.kpin = NULL; cx.bbmode = cx.blmode = cx.brmode = NULL;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
   /* brief 26_0610-079 (R2-L): was hardcoded FALSE (R2 was GLOBAL-only); now
    * live-wired like every other rung-4 checkpointed engine (mirror
    * cm_CheckptTrPostAlignHB/cm_CheckptTrOptAccAlignHB's R-L.5a setup). */
@@ -4952,7 +4936,7 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
   }
   free(JCY); free(LCY); free(RCY); free(TCY);
   free(tJa); free(tLa); free(tRa); free(tJs); free(tLs); free(tRs);
-  free(cx.deck_nc); free(cx.deck_njr);
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
 
   if (ret_tr   != NULL) *ret_tr   = tr; else FreeParsetree(tr);
   if (ret_mode != NULL) *ret_mode = mode;
@@ -4971,6 +4955,8 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
   if (tLs) { for (v = 0; v < M; v++) if (tLs[v]) trckpt_cdeck_free(&cx, v, tLs[v]); free(tLs); }
   if (tRs) { for (v = 0; v < M; v++) if (tRs[v]) trckpt_cdeck_free(&cx, v, tRs[v]); free(tRs); }
   if (cx.deck_nc)  free(cx.deck_nc);
+  if (cx.ilsc) free(cx.ilsc);
+  if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (tr) FreeParsetree(tr);
   return status;
@@ -5035,7 +5021,7 @@ cm_PinTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_inside_deck/trckpt_tr_outside_deck read cx->have_el
@@ -5196,6 +5182,8 @@ if (imx == NULL || omx == NULL) ESL_FAIL(eslEMEM, errbuf, "cm_PinTrPostAlignHB()
   cm_tr_hb_mx_Destroy(imx);
   cm_tr_hb_mx_Destroy(omx);
   if (cx.deck_nc)  free(cx.deck_nc);
+  if (cx.ilsc) free(cx.ilsc);
+  if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jeldmax)  free(cx.Jeldmax);
   if (cx.Leldmax)  free(cx.Leldmax);
@@ -5206,6 +5194,8 @@ if (imx == NULL || omx == NULL) ESL_FAIL(eslEMEM, errbuf, "cm_PinTrPostAlignHB()
   if (imx) cm_tr_hb_mx_Destroy(imx);
   if (omx) cm_tr_hb_mx_Destroy(omx);
   if (cx.deck_nc)  free(cx.deck_nc);
+  if (cx.ilsc) free(cx.ilsc);
+  if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelbeta)  trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelbeta);
   if (cx.Lelbeta)  trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelbeta);
@@ -5301,7 +5291,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_inside_deck/trckpt_tr_outside_deck read cx->have_el
@@ -5647,7 +5637,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   for (v = 0; v < M; v++) { if (JA[v]) trckpt_deck_free(&cx, v, JA[v]); if (LA[v]) trckpt_deck_free(&cx, v, LA[v]); if (RA[v]) trckpt_deck_free(&cx, v, RA[v]); }
   free(JA); free(LA); free(RA); free(TAtmp);
   free(Jba); free(Lba); free(Rba); free(Jbb); free(Lbb); free(Rbb);
-  free(cx.deck_nc); free(cx.deck_njr);
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
   if (cx.Jeldmax) free(cx.Jeldmax);
   if (cx.Leldmax) free(cx.Leldmax);
   if (cx.Reldmax) free(cx.Reldmax);
@@ -5667,6 +5657,8 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   if (Lbb)   { for (v = 0; v < M; v++) if (Lbb[v])   trckpt_deck_free(&cx, v, Lbb[v]);   free(Lbb); }
   if (Rbb)   { for (v = 0; v < M; v++) if (Rbb[v])   trckpt_deck_free(&cx, v, Rbb[v]);   free(Rbb); }
   if (cx.deck_nc)  free(cx.deck_nc);
+  if (cx.ilsc) free(cx.ilsc);
+  if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelbeta)  trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelbeta);
   if (cx.Lelbeta)  trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelbeta);
@@ -5968,7 +5960,7 @@ cm_PinTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_li
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = emit_mx->Jl_pp; cx.Ll_pp = emit_mx->Ll_pp; cx.Jr_pp = emit_mx->Jr_pp; cx.Rr_pp = emit_mx->Rr_pp;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_optacc_deck reads cx->have_el/cx->el_endsc/
@@ -6096,7 +6088,7 @@ cm_PinTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_li
     if (Rsh[v]) trckpt_cdeck_free(&cx, v, Rsh[v]);
   }
   free(Joa); free(Loa); free(Roa); free(Toa); free(Jsh); free(Lsh); free(Rsh);
-  free(cx.deck_nc); free(cx.deck_njr);
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
   if (cx.Jelalpha) trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelalpha);
   if (cx.Lelalpha) trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelalpha);
   if (cx.Relalpha) trckpt_el_deck_free(&cx, cx.Reldmax, cx.Relalpha);
@@ -6121,6 +6113,8 @@ cm_PinTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_li
   if (Lsh) { for (v=0;v<M;v++) if (Lsh[v]) trckpt_cdeck_free(&cx,v,Lsh[v]); free(Lsh); }
   if (Rsh) { for (v=0;v<M;v++) if (Rsh[v]) trckpt_cdeck_free(&cx,v,Rsh[v]); free(Rsh); }
   if (cx.deck_nc)  free(cx.deck_nc);
+  if (cx.ilsc) free(cx.ilsc);
+  if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelalpha) trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelalpha);
   if (cx.Lelalpha) trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelalpha);
@@ -6194,7 +6188,7 @@ cm_CheckptTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float siz
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = emit_mx->Jl_pp; cx.Ll_pp = emit_mx->Ll_pp; cx.Jr_pp = emit_mx->Jr_pp; cx.Rr_pp = emit_mx->Rr_pp;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_optacc_deck reads cx->have_el/cx->el_endsc/
@@ -6353,7 +6347,7 @@ cm_CheckptTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float siz
 
   for (v = 0; v < M; v++) { if (JAoa[v]) trckpt_deck_free(&cx,v,JAoa[v]); if (LAoa[v]) trckpt_deck_free(&cx,v,LAoa[v]); if (RAoa[v]) trckpt_deck_free(&cx,v,RAoa[v]); if (Toa[v]) trckpt_deck_free(&cx,v,Toa[v]); }
   free(JAoa); free(LAoa); free(RAoa); free(Toa); free(tJa); free(tLa); free(tRa); free(tJs); free(tLs); free(tRs);
-  free(cx.deck_nc); free(cx.deck_njr);
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
   if (cx.Jelalpha) trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelalpha);
   if (cx.Lelalpha) trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelalpha);
   if (cx.Relalpha) trckpt_el_deck_free(&cx, cx.Reldmax, cx.Relalpha);
@@ -6381,6 +6375,8 @@ cm_CheckptTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float siz
   if (tLs)  { for (v=0;v<M;v++) if (tLs[v])  trckpt_cdeck_free(&cx,v,tLs[v]); free(tLs); }
   if (tRs)  { for (v=0;v<M;v++) if (tRs[v])  trckpt_cdeck_free(&cx,v,tRs[v]); free(tRs); }
   if (cx.deck_nc)  free(cx.deck_nc);
+  if (cx.ilsc) free(cx.ilsc);
+  if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelalpha) trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelalpha);
   if (cx.Lelalpha) trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelalpha);
@@ -7756,7 +7752,8 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	  /* Handle J and L first */
 	  if(do_J_v || do_L_v) { 
 	    if(have_after) { 
-	      for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) { JilscA[dp_v] = -eslINFINITY; LilscA[dp_v] = -eslINFINITY; }
+	      if(do_J_v) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) JilscA[dp_v] = -eslINFINITY;
+		if(do_L_v) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) LilscA[dp_v] = -eslINFINITY;
 	    }
 	    for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) { /* for each valid child y except v, for v, j */
 	      if(yvalid_idx == yself_idx) continue;
@@ -7771,6 +7768,7 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	      if(dn > dx) continue;
 	      dpn     = dn - vhdn;
 	      dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+	      ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 	      is_after = (yself_idx >= 0 && yvalid_idx > yself_idx) ? TRUE : FALSE;
 	      if(do_J_v && do_J_y) ilir_rowmax_tsc(is_after ? JilscA + dpn : Jalpha[v][jp_v] + dpn, is_after ? JilshA + dpn : Jyshadow[v][jp_v] + dpn, 
 						   Jalpha[y][jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
@@ -7830,6 +7828,7 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	      if(dn > dx) continue;
 	      dpn  = dn - vhdn;
 	      dp_y = dn - yhdnA[yvalid_idx];
+	      ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn >= yhdnA[yvalid_idx] && dx <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 	      if(do_J_y) ilir_rowmax_tsc(Ralpha[v][jp_v] + dpn, Ryshadow[v][jp_v] + dpn, Jalpha[y][jp_y_sdr] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
 	      if(do_R_y) ilir_rowmax_tsc(Ralpha[v][jp_v] + dpn, Ryshadow[v][jp_v] + dpn, Ralpha[y][jp_y_sdr] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_R_OFFSET);
 	    }
@@ -7874,6 +7873,7 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	      if(dn > dx) continue;
 	      dpn     = dn - vhdn;
 	      dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+	      ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 	      if(do_J_v && do_J_y) ilir_rowmax_tsc(Jalpha[v][jp_v] + dpn, Jyshadow[v][jp_v] + dpn, Jalpha[y][jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
 	      if(do_R_v && do_R_y) ilir_rowmax_tsc(Ralpha[v][jp_v] + dpn, Ryshadow[v][jp_v] + dpn, Ralpha[y][jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_R_OFFSET);
 	    }
@@ -7922,6 +7922,7 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	      if(dn > dx) continue;
 	      dpn  = dn - vhdn;
 	      dp_y = dn - yhdnA[yvalid_idx];
+	      ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn >= yhdnA[yvalid_idx] && dx <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 	      if(do_J_y) ilir_rowmax_tsc(Lalpha[v][jp_v] + dpn, Lyshadow[v][jp_v] + dpn, Jalpha[y][jp_y] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_J_OFFSET);
 	      if(do_L_y) ilir_rowmax_tsc(Lalpha[v][jp_v] + dpn, Lyshadow[v][jp_v] + dpn, Lalpha[y][jp_y] + dp_y, dx-dn+1, tsc_v[yoffset], yoffset + TRMODE_L_OFFSET);
 	    }
@@ -10940,7 +10941,7 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   int      vhdn, vhdx;         /* d band limits for state v at the current j (IL/IR blocks) */
   int      yhdnA[MAXCONNECT];  /* [0..yvalid_ct-1] d band limits for valid child yvalidA[] at the current j (IL/IR blocks) */
   int      yhdxA[MAXCONNECT];  /* (brief 26_0821-234: looked up once per j, not once per (d, y)) */
-  int      yself_idx;          /* index of v itself in yvalidA[], -1 if none (IL/IR blocks) */
+  int      yself_idx;          /* index of v itself in yvalidA[], -1 if none (IL block) */
   int      have_after;         /* TRUE if some valid child of IL v is visited after v itself */
   int      is_after;           /* TRUE if the current child y is visited after v itself */
   float   *JilscA = NULL;      /* [0..L] scratch rows: max over the children of IL v visited after v itself, */
@@ -11085,7 +11086,7 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   ESL_ALLOC(yvalidA, sizeof(int) * MAXCONNECT);
   ESL_ALLOC(vhdnA, sizeof(int) * (L+1)); /* jmax[v]-jmin[v]+1 <= L+1 */
   ESL_ALLOC(vhdxA, sizeof(int) * (L+1));
-  ESL_ALLOC(JilscA, sizeof(float) * (L+1)); /* an IL/IR d band has at most L+1 cells */
+  ESL_ALLOC(JilscA, sizeof(float) * (L+1)); /* an IL d band has at most L+1 cells */
   ESL_ALLOC(LilscA, sizeof(float) * (L+1));
   ESL_ALLOC(JilshA, sizeof(char)  * (L+1));
   ESL_ALLOC(LilshA, sizeof(char)  * (L+1));
@@ -11177,7 +11178,8 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 
 	    if(do_J_v || do_L_v) { 
 	      if(have_after) { 
-		for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) { JilscA[dp_v] = -eslINFINITY; LilscA[dp_v] = -eslINFINITY; }
+		if(do_J_v) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) JilscA[dp_v] = -eslINFINITY;
+		if(do_L_v) for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) LilscA[dp_v] = -eslINFINITY;
 	      }
 	      for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) { /* for each valid child y except v, for v, j */
 		if(yvalid_idx == yself_idx) continue;
@@ -11192,6 +11194,7 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		if(dn > dx) continue;
 		dpn     = dn - vhdn;
 		dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+		ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 		is_after = (yself_idx >= 0 && yvalid_idx > yself_idx) ? TRUE : FALSE;
 		if(do_J_v && do_J_y) ilir_rowmax(is_after ? JilscA + dpn : Jalpha[v][jp_v] + dpn, is_after ? JilshA + dpn : Jyshadow[v][jp_v] + dpn, 
 						 Jalpha[y][jp_y] + dp_y_sd, dx-dn+1, yoffset + TRMODE_J_OFFSET);
@@ -11267,6 +11270,7 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		if(dn > dx) continue;
 		dpn  = dn - vhdn;
 		dp_y = dn - yhdnA[yvalid_idx];
+		ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn >= yhdnA[yvalid_idx] && dx <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 		if(do_J_y) ilir_rowmax(Ralpha[v][jp_v] + dpn, Ryshadow[v][jp_v] + dpn, Jalpha[y][jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_J_OFFSET);
 		if(do_R_y) ilir_rowmax(Ralpha[v][jp_v] + dpn, Ryshadow[v][jp_v] + dpn, Ralpha[y][jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_R_OFFSET);
 	      }
@@ -11315,6 +11319,7 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		if(dn > dx) continue;
 		dpn     = dn - vhdn;
 		dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+		ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 		if(do_J_v && do_J_y) ilir_rowmax(Jalpha[v][jp_v] + dpn, Jyshadow[v][jp_v] + dpn, Jalpha[y][jp_y_sdr] + dp_y_sd, dx-dn+1, yoffset + TRMODE_J_OFFSET);
 		if(do_R_v && do_R_y) ilir_rowmax(Ralpha[v][jp_v] + dpn, Ryshadow[v][jp_v] + dpn, Ralpha[y][jp_y_sdr] + dp_y_sd, dx-dn+1, yoffset + TRMODE_R_OFFSET);
 	      }
@@ -11372,6 +11377,7 @@ cm_TrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 		if(dn > dx) continue;
 		dpn  = dn - vhdn;
 		dp_y = dn - yhdnA[yvalid_idx];
+		ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn >= yhdnA[yvalid_idx] && dx <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 		if(do_J_y) ilir_rowmax(Lalpha[v][jp_v] + dpn, Lyshadow[v][jp_v] + dpn, Jalpha[y][jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_J_OFFSET);
 		if(do_L_y) ilir_rowmax(Lalpha[v][jp_v] + dpn, Lyshadow[v][jp_v] + dpn, Lalpha[y][jp_y] + dp_y, dx-dn+1, yoffset + TRMODE_L_OFFSET);
 	      }

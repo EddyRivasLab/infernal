@@ -78,36 +78,6 @@
 static int   cm_alignT   (CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, int do_optacc, CM_MX    *mx, CM_SHADOW_MX    *shmx, CM_EMIT_MX    *emit_mx, Parsetree_t **ret_tr, float *ret_sc_or_pp);
 int          cm_alignT_hb(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, int do_optacc, CM_HB_MX *mx, CM_HB_SHADOW_MX *shmx, CM_HB_EMIT_MX *emit_mx, Parsetree_t **ret_tr, float *ret_sc_or_pp);
 
-/* Function: ilir_rowmax(), ilir_rowmax_tsc()
- * Date:     EPN, Wed Dec 23 2026 (w/Claude)
- *
- * Purpose:  Combine one child y into <n> consecutive d cells of an
- *           IL or IR state's deck row in CYK or optimal accuracy: for
- *           each k, if <cy>[k] (+ <tsc> for CYK) is greater than
- *           <cv>[k], set <cv>[k] to it and <shv>[k] to <code>.
- *           The comparison is a strict >, as in the cell-by-cell
- *           loops, so visiting the children in the same order gives
- *           the same values and lets the same child win ties.
- *           <shv> may be NULL (no shadow matrix). Used by the
- *           IL/IR blocks of the HB and checkpointed CYK and optimal
- *           accuracy kernels (brief 26_0821-240).
- */
-static inline void
-ilir_rowmax(float *cv, char *shv, const float *cy, int n, char code)
-{
-  int k;
-  if (shv) { for (k = 0; k < n; k++) if (cy[k] > cv[k]) { cv[k] = cy[k]; shv[k] = code; } }
-  else     { for (k = 0; k < n; k++) if (cy[k] > cv[k])   cv[k] = cy[k]; }
-}
-static inline void
-ilir_rowmax_tsc(float *cv, char *shv, const float *cy, int n, float tsc, char code)
-{
-  int   k;
-  float sc;
-  if (shv) { for (k = 0; k < n; k++) if ((sc = cy[k] + tsc) > cv[k]) { cv[k] = sc; shv[k] = code; } }
-  else     { for (k = 0; k < n; k++) if ((sc = cy[k] + tsc) > cv[k])   cv[k] = sc; }
-}
-
 
 /* Function: cm_alignT()
  * Date:     EPN, Sun Nov 18 19:21:30 2007
@@ -4509,7 +4479,7 @@ cm_CYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_lim
   int      vhdn, vhdx;         /* d band limits for state v at the current j (IL/IR blocks) */
   int      yhdnA[MAXCONNECT];  /* [0..yvalid_ct-1] d band limits for valid child yvalidA[] at the current j (IL/IR blocks) */
   int      yhdxA[MAXCONNECT];  /* (brief 26_0821-236: looked up once per j, not once per (d, y)) */
-  int      yself_idx;          /* index of IL v itself in yvalidA[], -1 if none (IL/IR blocks) */
+  int      yself_idx;          /* index of IL v itself in yvalidA[], -1 if none (IL block) */
   int      have_after;         /* TRUE if some valid child of IL v is visited after v itself */
   int      is_after;           /* TRUE if the current child y is visited after v itself */
   float   *ilscA = NULL;       /* [0..L] scratch row: max over the children of IL v visited after v itself, at the current j */
@@ -4649,6 +4619,7 @@ cm_CYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_lim
 	  if(dn > dx) continue;
 	  dpn     = dn - vhdn;
 	  dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+	  ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 	  is_after = (yself_idx >= 0 && yvalid_idx > yself_idx) ? TRUE : FALSE;
 	  ilir_rowmax_tsc(is_after ? ilscA + dpn : alpha[v][jp_v] + dpn, is_after ? ilshA + dpn : yshadow[v][jp_v] + dpn, 
 			  alpha[y][jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset);
@@ -4702,6 +4673,7 @@ cm_CYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_lim
 	  if(dn > dx) continue;
 	  dpn     = dn - vhdn;
 	  dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+	  ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 	  ilir_rowmax_tsc(alpha[v][jp_v] + dpn, yshadow[v][jp_v] + dpn, alpha[y][jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset], yoffset);
 	}
 	for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) { /* for each valid d for v, j */
@@ -5953,7 +5925,7 @@ cm_OptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
   int      vhdn, vhdx;         /* d band limits for state v at the current j (IL/IR blocks) */
   int      yhdnA[MAXCONNECT];  /* [0..yvalid_ct-1] d band limits for valid child yvalidA[] at the current j (IL/IR blocks) */
   int      yhdxA[MAXCONNECT];  /* (brief 26_0821-236: looked up once per j, not once per (d, y)) */
-  int      yself_idx;          /* index of IL v itself in yvalidA[], -1 if none (IL/IR blocks) */
+  int      yself_idx;          /* index of IL v itself in yvalidA[], -1 if none (IL block) */
   int      have_after;         /* TRUE if some valid child of IL v is visited after v itself */
   int      is_after;           /* TRUE if the current child y is visited after v itself */
   float   *ilscA = NULL;       /* [0..L] scratch row: max over the children of IL v visited after v itself, at the current j */
@@ -6124,6 +6096,7 @@ cm_OptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
 	  if(dn > dx) continue;
 	  dpn     = dn - vhdn;
 	  dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+	  ESL_DASSERT1((dn >= vhdn && dx <= vhdx && dn - sd >= yhdnA[yvalid_idx] && dx - sd <= yhdxA[yvalid_idx])); /* the row segment lies in both bands */
 	  is_after = (yself_idx >= 0 && yvalid_idx > yself_idx) ? TRUE : FALSE;
 	  ilir_rowmax(is_after ? ilscA + dpn : alpha[v][jp_v] + dpn, is_after ? ilshA + dpn : yshadow[v][jp_v] + dpn, 
 		      alpha[y][jp_y_sdr] + dp_y_sd, dx-dn+1, yoffset);
