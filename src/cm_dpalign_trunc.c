@@ -2697,7 +2697,7 @@ trckpt_tr_optacc_deck(TR_CKPT_CTX *cx, int v,
     if (do_J_v || do_L_v || do_R_v) {
       int    yhdnA[MAXCONNECT], yhdxA[MAXCONNECT], yself_idx, have_after, is_after, vhdn, vhdx, dn, dx, dpn;
       float *JsA, *LsA; char *JshA, *LshA;
-      if (cx->ilsc == NULL) { cx->ilsc = malloc(sizeof(float) * 2 * (cx->L+1)); cx->ilsh = malloc(sizeof(char) * 2 * (cx->L+1)); }
+      if (cx->ilsc == NULL) { cx->ilsc = malloc(sizeof(float) * 2 * (cx->L+1)); cx->ilsh = malloc(sizeof(char) * 2 * (cx->L+1)); cx->cur_bytes += (int64_t) 2 * (cx->L+1) * (sizeof(float) + sizeof(char)); if (cx->cur_bytes > cx->peak_bytes) cx->peak_bytes = cx->cur_bytes; }
       if (cx->ilsc == NULL || cx->ilsh == NULL) cm_Fail("trckpt_tr_optacc_deck OOM v=%d", v);
       JsA = cx->ilsc; LsA = cx->ilsc + (cx->L+1); JshA = cx->ilsh; LshA = cx->ilsh + (cx->L+1);
       for (j = jmin[v]; j <= jmax[v]; j++) {
@@ -4044,7 +4044,7 @@ ckpt_trcyk_deck(TR_CKPT_CTX *cx, int v,
      * cm_TrCYKInsideAlignHB(). */
     int    yhdnA[MAXCONNECT], yhdxA[MAXCONNECT], yself_idx, have_after, is_after, vhdn, vhdx, dn, dx, dpn;
     float *JsA, *LsA; char *JshA, *LshA;
-    if (cx->ilsc == NULL) { cx->ilsc = malloc(sizeof(float) * 2 * (cx->L+1)); cx->ilsh = malloc(sizeof(char) * 2 * (cx->L+1)); }
+    if (cx->ilsc == NULL) { cx->ilsc = malloc(sizeof(float) * 2 * (cx->L+1)); cx->ilsh = malloc(sizeof(char) * 2 * (cx->L+1)); cx->cur_bytes += (int64_t) 2 * (cx->L+1) * (sizeof(float) + sizeof(char)); if (cx->cur_bytes > cx->peak_bytes) cx->peak_bytes = cx->cur_bytes; }
     if (cx->ilsc == NULL || cx->ilsh == NULL) cm_Fail("ckpt_trcyk_deck OOM v=%d", v);
     JsA = cx->ilsc; LsA = cx->ilsc + (cx->L+1); JshA = cx->ilsh; LshA = cx->ilsh + (cx->L+1);
     for (j = jmin[v]; j <= jmax[v]; j++) {
