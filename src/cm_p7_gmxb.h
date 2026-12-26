@@ -2,7 +2,8 @@
  *
  * Copied from HMMER's src/p7_gmxb.h (HMMER develop commit 30ec83d4),
  * with symbols renamed into Infernal's cm_ namespace; HMMER removed the
- * file in d6356313. HMMER's copyright notice:
+ * file in d6356313. Changed since the copy: adds cm_p7_gmxb_CreateN().
+ * HMMER's copyright notice:
  *
  * HMMER - Biological sequence analysis with profile hidden Markov models
  * Copyright (C) 1992-2026 Sean R. Eddy
@@ -30,6 +31,7 @@ typedef struct {
   int           xalloc;
 } CM_P7_GMXB;
 
+extern CM_P7_GMXB *cm_p7_gmxb_CreateN(CM_P7_GBANDS *bnd, int nscells);
 extern CM_P7_GMXB *cm_p7_gmxb_Create(CM_P7_GBANDS *bnd);
 extern void        cm_p7_gmxb_Destroy(CM_P7_GMXB *gxb);
 

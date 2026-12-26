@@ -3,7 +3,9 @@
  * Copied from HMMER's src/p7_gmxb.c (HMMER develop commit 30ec83d4),
  * with symbols renamed into Infernal's cm_ namespace; HMMER removed the
  * file in d6356313. Functions Infernal does not use (Reinit, Reuse,
- * Dump) were not copied. HMMER's copyright notice:
+ * Dump) were not copied. Changed since the copy: Create() is now a
+ * wrapper around the new CreateN(), which takes the dp cell stride.
+ * HMMER's copyright notice:
  *
  * HMMER - Biological sequence analysis with profile hidden Markov models
  * Copyright (C) 1992-2026 Sean R. Eddy
@@ -23,8 +25,21 @@
 #include "cm_p7_gbands.h"
 #include "cm_p7_gmxb.h"
 
+/* Function:  cm_p7_gmxb_CreateN()
+ * Synopsis:  Allocate a banded matrix with <nscells> floats per dp cell.
+ *
+ * Purpose:   Allocate a CM_P7_GMXB for band <bnd>, with <nscells>
+ *            floats per banded cell in <dp> and p7G_NXCELLS specials
+ *            per banded row in <xmx>. <cm_p7_gmxb_Create()> uses
+ *            p7G_NSCELLS (M,I,D); the compact resident posterior of
+ *            cm_p7_band.c uses 2 (M,I). The matrix does not record
+ *            <nscells>; its users must know it. <dalloc> and <xalloc>
+ *            are in cells and rows.
+ *
+ * Returns:   the new matrix, or NULL on allocation failure.
+ */
 CM_P7_GMXB *
-cm_p7_gmxb_Create(CM_P7_GBANDS *bnd)
+cm_p7_gmxb_CreateN(CM_P7_GBANDS *bnd, int nscells)
 {
   CM_P7_GMXB *gxb = NULL;
   int         status;
@@ -36,7 +51,7 @@ cm_p7_gmxb_Create(CM_P7_GBANDS *bnd)
   gxb->dalloc = 0;
   gxb->xalloc = 0;
 
-  ESL_ALLOC(gxb->dp,  sizeof(float) * bnd->ncell * p7G_NSCELLS); /* i.e. *3, for MID (0..2)   */
+  ESL_ALLOC(gxb->dp,  sizeof(float) * bnd->ncell * nscells);
   ESL_ALLOC(gxb->xmx, sizeof(float) * bnd->nrow  * p7G_NXCELLS); /* i.e. *5, for ENJBC (0..4) */
   gxb->dalloc = bnd->ncell;
   gxb->xalloc = bnd->nrow;
@@ -45,6 +60,15 @@ cm_p7_gmxb_Create(CM_P7_GBANDS *bnd)
  ERROR:
   cm_p7_gmxb_Destroy(gxb);
   return NULL;
+}
+
+/* Function:  cm_p7_gmxb_Create()
+ * Synopsis:  Allocate a banded matrix with M,I,D dp cells.
+ */
+CM_P7_GMXB *
+cm_p7_gmxb_Create(CM_P7_GBANDS *bnd)
+{
+  return cm_p7_gmxb_CreateN(bnd, p7G_NSCELLS); /* i.e. *3, for MID (0..2) */
 }
 
 void

@@ -6691,31 +6691,12 @@ cm_p7_GOATraceBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, const CM_P7_GMX
 #define P7B_PP_NSCELLS 2   /* resident pp cell stride: M=0, I=1; D dropped */
 
 /* p7b_pp_Create(): allocate a resident posterior matrix with the compact
- * 2-floats/cell dp (M,I).  Mirrors cm_p7_gmxb_Create() (cm_p7_gmxb.c)
- * but sizes dp at P7B_PP_NSCELLS, not p7G_NSCELLS.  xmx is
- * unchanged (p7G_NXCELLS specials).  Freed with cm_p7_gmxb_Destroy(). */
+ * 2-floats/cell dp (M,I): cm_p7_gmxb_CreateN() with P7B_PP_NSCELLS.
+ * Freed with cm_p7_gmxb_Destroy(). */
 CM_P7_GMXB *
 p7b_pp_Create(CM_P7_GBANDS *bnd)
 {
-  CM_P7_GMXB *pp = NULL;
-  int      status;
-
-  ESL_ALLOC(pp, sizeof(CM_P7_GMXB));
-  pp->dp     = NULL;
-  pp->xmx    = NULL;
-  pp->bnd    = bnd;
-  pp->dalloc = 0;
-  pp->xalloc = 0;
-
-  ESL_ALLOC(pp->dp,  sizeof(float) * bnd->ncell * P7B_PP_NSCELLS); /* M,I only (brief 26_0526-017) */
-  ESL_ALLOC(pp->xmx, sizeof(float) * bnd->nrow  * p7G_NXCELLS);    /* ENJBC (0..4)        */
-  pp->dalloc = bnd->ncell;
-  pp->xalloc = bnd->nrow;
-  return pp;
-
- ERROR:
-  cm_p7_gmxb_Destroy(pp);
-  return NULL;
+  return cm_p7_gmxb_CreateN(bnd, P7B_PP_NSCELLS);
 }
 
 /* Function: cm_p7_ViterbiMxMb()
