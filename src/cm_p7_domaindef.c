@@ -939,7 +939,7 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7
 		free(sub_kmin); free(sub_kmax);
 
 		/* Banded Forward on domain subsequence */
-		if ((sub_fwd_bx = cm_p7_gmxb_Create(sub_bnd)) == NULL) { cm_p7_gbands_Destroy(sub_bnd); goto ERROR; }
+		if ((sub_fwd_bx = cm_p7_gmxb_Create(sub_bnd)) == NULL) { status = eslEMEM; cm_p7_gbands_Destroy(sub_bnd); goto ERROR; }
 		if ((status = my_p7_GForwardBanded(sq->dsq + i - 1, Ld, gm, sub_fwd_bx, &sub_fwdsc)) != eslOK) {
 		  cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		}
@@ -947,6 +947,7 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7
 		if (do_null2 || do_aln) {
 		  /* Banded Backward */
 		  if ((sub_bck_bx = cm_p7_gmxb_Create(sub_bnd)) == NULL) {
+		    status = eslEMEM;
 		    cm_p7_gmxb_Destroy(sub_fwd_bx); cm_p7_gbands_Destroy(sub_bnd); goto ERROR;
 		  }
 		  if ((status = p7_GBackwardBanded(sq->dsq + i - 1, Ld, gm, sub_bck_bx, NULL)) != eslOK) {
