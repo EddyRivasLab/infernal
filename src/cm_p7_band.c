@@ -9450,6 +9450,7 @@ cm_p7_GBands_FromKminKmax(int *kmin, int *kmax, int L, int M, CM_P7_GBANDS *bnd)
   int i;
   int status;
 
+  if (M < 1 || L < 0) ESL_EXCEPTION(eslEINVAL, "cm_p7_GBands_FromKminKmax(): L = %d, M = %d; need L >= 0, M >= 1", L, M);
   if ((status = cm_p7_gbands_Reuse(bnd)) != eslOK) return status;   /* zeroes L, M: set them after */
   bnd->L = L;
   bnd->M = M;
@@ -10163,6 +10164,8 @@ utest_gbands_from_kminkmax(void)
   int           M   = 4;
   int           kmin[7] = { 0, 1, 0, 2, 3, 4, 3 };   /* row 2 clamps up to 1 */
   int           kmax[7] = { 0, 2, 3, 9, 4, 4, 2 };   /* row 3 clamps down to M; row 6 is empty, so 1..M */
+  int           ka[7]   = { 0, 1, 1, 2, 3, 4, 1 };   /* expected rows after clamping */
+  int           kb[7]   = { 0, 2, 3, 4, 4, 4, 4 };
   int64_t       ncell   = 2 + 3 + 3 + 2 + 1 + 4;
   int           i;
 
@@ -10176,6 +10179,15 @@ utest_gbands_from_kminkmax(void)
   if (bnd->nseg  != 1)     esl_fatal("utest_gbands_from_kminkmax: nseg = %d, expected 1", bnd->nseg);
   if (bnd->nrow  != L)     esl_fatal("utest_gbands_from_kminkmax: nrow = %d, expected %d", bnd->nrow, L);
   if (bnd->ncell != ncell) esl_fatal("utest_gbands_from_kminkmax: ncell = %ld, expected %ld", (long) bnd->ncell, (long) ncell);
+  for (i = 1; i <= L; i++)
+    if (bnd->kmem[(i-1)*CM_P7_GBANDS_NK] != ka[i] || bnd->kmem[(i-1)*CM_P7_GBANDS_NK+1] != kb[i])
+      esl_fatal("utest_gbands_from_kminkmax: row %d is %d..%d, expected %d..%d", i,
+                bnd->kmem[(i-1)*CM_P7_GBANDS_NK], bnd->kmem[(i-1)*CM_P7_GBANDS_NK+1], ka[i], kb[i]);
+
+  /* a model with no nodes is rejected, not built into a band of empty rows */
+  esl_exception_SetHandler(&esl_nonfatal_handler);
+  if (cm_p7_GBands_FromKminKmax(kmin, kmax, L, 0, bnd) != eslEINVAL) esl_fatal("utest_gbands_from_kminkmax: M = 0 not rejected");
+  esl_exception_ResetDefaultHandler();
   cm_p7_gbands_Destroy(bnd);
 }
 
@@ -10195,6 +10207,7 @@ utest_gmxb_empty_band(void)
   gxb[0] = cm_p7_gmxb_Create(bnd);
   gxb[1] = cm_p7_gmxb_CreateN(bnd, 1);
   gxb[2] = p7b_pp_Create(bnd);
+  if (cm_p7_gmxb_CreateN(bnd, 0) != NULL) esl_fatal("utest_gmxb_empty_band: nscells = 0 not rejected");
   esl_exception_ResetDefaultHandler();
   for (i = 0; i < 3; i++) {
     if (gxb[i] == NULL)                             esl_fatal("utest_gmxb_empty_band: allocator %d failed on an empty band", i);

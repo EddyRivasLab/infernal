@@ -35,10 +35,14 @@
  *            p7G_NSCELLS (M,I,D); the compact resident posterior of
  *            cm_p7_band.c uses 2 (M,I). The matrix does not record
  *            <nscells>; its users must know it. <dalloc> and <xalloc>
- *            are in cells and rows. An empty band (no rows) is
- *            allowed.
+ *            are in cells and rows. An empty band (no rows) gets one
+ *            spare float in each array, so the allocation succeeds;
+ *            the DP routines that fill or read the matrix do not
+ *            accept an empty band.
  *
  * Returns:   the new matrix, or NULL on allocation failure.
+ *
+ * Throws:    <eslEINVAL> if <nscells> < 1; returns NULL.
  */
 CM_P7_GMXB *
 cm_p7_gmxb_CreateN(CM_P7_GBANDS *bnd, int nscells)
@@ -46,6 +50,7 @@ cm_p7_gmxb_CreateN(CM_P7_GBANDS *bnd, int nscells)
   CM_P7_GMXB *gxb = NULL;
   int         status;
 
+  if (nscells < 1) ESL_XEXCEPTION(eslEINVAL, "cm_p7_gmxb_CreateN(): nscells = %d, must be >= 1", nscells);
   ESL_ALLOC(gxb, sizeof(CM_P7_GMXB));
   gxb->dp     = NULL;
   gxb->xmx    = NULL;
@@ -54,7 +59,8 @@ cm_p7_gmxb_CreateN(CM_P7_GBANDS *bnd, int nscells)
   gxb->xalloc = 0;
 
   /* +1: Easel's ESL_ALLOC() throws on a zero-size request, and an empty
-   * band (nrow == ncell == 0) asks for one. dalloc/xalloc stay logical. */
+   * band (nrow == ncell == 0) asks for one. This only lets the allocation
+   * succeed; the DP routines still need nrow >= 1. dalloc/xalloc stay logical. */
   ESL_ALLOC(gxb->dp,  sizeof(float) * ((int64_t) bnd->ncell * nscells    + 1));
   ESL_ALLOC(gxb->xmx, sizeof(float) * ((int64_t) bnd->nrow  * p7G_NXCELLS + 1)); /* i.e. *5, for ENJBC (0..4) */
   gxb->dalloc = bnd->ncell;
