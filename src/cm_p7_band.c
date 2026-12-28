@@ -3275,9 +3275,6 @@ p7banded_post_to_cp9bands(CM_t *cm, char *errbuf,
   int          first_kac, first_kbc; /* band of first row, for i=0 D_k handling */
   float       *pocc = NULL;          /* [0..M] per-node match-posterior occupancy */
 
-  CM_P7_GMXB_CHECK_NSCELLS(gxfb, p7G_NSCELLS);
-  CM_P7_GMXB_CHECK_NSCELLS(gxbb, p7G_NSCELLS);
-
   /* Contract checks */
   if(cm->cp9map == NULL)
     ESL_FAIL(eslEINCOMPAT, errbuf, "p7banded_post_to_cp9bands: cm->cp9map is NULL.\n");
@@ -5717,11 +5714,11 @@ cm_p7_Seq2BandsVit(char *errbuf, P7_PROFILE *gm, P7_GMX *gx, P7_BG *bg, P7_TRACE
  * Purpose:  Convert k-indexed bands (kmin[i], kmax[i]) to HMMER's 
  *           i-indexed CM_P7_GBANDS structure. 
  *           
- *           Only includes positions where i2k[i] != -1 (MSV-aligned positions).
- *           Positions with i2k=-1 are excluded, creating gaps between segments.
- *           This allows unaligned regions to use N/J/C states freely.
+ *           Every row 1..L is included, as one segment. Each row's
+ *           band is clamped to 1..M; a row with kmin > kmax is collapsed
+ *           to kmax..kmax.
  *           
- * Args:     i2k    - [0..i..L] = k or -1, which HMM node aligns to residue i
+ * Args:     i2k    - unused; may be NULL
  *           kmin   - [0..i..L] = k, min node k for residue i
  *           kmax   - [0..i..L] = k, max node k for residue i
  *           L      - length of sequence
@@ -5730,6 +5727,8 @@ cm_p7_Seq2BandsVit(char *errbuf, P7_PROFILE *gm, P7_GMX *gx, P7_BG *bg, P7_TRACE
  *
  * Returns:  <eslOK> on success, <ret_bnd> points to new CM_P7_GBANDS.
  *           <eslEMEM> on allocation failure.
+ *
+ * Throws:   <eslEINVAL> if <M> < 1 or <L> < 0; <ret_bnd> is NULL.
  *           
  * Note:     Always makes one segment covering rows 1..L. (An older note
  *           here said it made multiple segments for sparse alignments; it
@@ -6237,7 +6236,6 @@ int
 cm_p7_GOptimalAccuracyBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp,
 			  CM_P7_GMXBD *gx, float *ret_e)
 {
-
   /* TSCDELTA: 1.0 if transition is possible, FLT_MIN if not */
 #define TSCDELTA(s,k) ( (tsc[(k) * p7P_NTRANS + (s)] == -eslINFINITY) ? FLT_MIN : 1.0)
 
@@ -6416,7 +6414,6 @@ int
 cm_p7_GOATraceBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, const CM_P7_GMXBD *gx,
 		  P7_TRACE *tr)
 {
-
 #define TSCDELTA(s,k) ( (tsc[(k) * p7P_NTRANS + (s)] == -eslINFINITY) ? FLT_MIN : 1.0)
 
   float const *tsc = gm->tsc;
@@ -6711,7 +6708,7 @@ cm_p7_GOATraceBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, const CM_P7_GMX
  * values written and read are bit-identical to before. The pp cell
  * stride is P7B_PP_NSCELLS; M stays at offset 0 (p7G_M), I at offset 1
  * (p7G_I). The Forward/Backward/OA scratch buffers keep p7G_NSCELLS. */
-#define P7B_PP_NSCELLS 2   /* resident pp cell stride: M=0, I=1; D dropped */
+/* P7B_PP_NSCELLS, the resident pp cell stride (M=0, I=1; D dropped), is in cm_p7_gmxb.h. */
 
 /* p7b_pp_Create(): allocate a resident posterior matrix with the compact
  * 2-floats/cell dp (M,I): cm_p7_gmxb_CreateN() with P7B_PP_NSCELLS.

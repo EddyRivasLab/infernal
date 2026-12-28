@@ -30,8 +30,10 @@ typedef struct {
 
   int64_t       dalloc;
   int           xalloc;
-  int           nscells; /* floats per dp cell: p7G_NSCELLS (M,I,D), or 2 (M,I) for a compact posterior */
+  int           nscells; /* floats per dp cell: p7G_NSCELLS (M,I,D), or P7B_PP_NSCELLS (M,I) */
 } CM_P7_GMXB;
+
+#define P7B_PP_NSCELLS 2   /* cell stride of a compact resident posterior: M=0, I=1; D dropped */
 
 /* Throw eslEINVAL (and return it) from a function whose matrix argument
  * <gxb> does not have <n> floats per dp cell. NULL is not checked. */

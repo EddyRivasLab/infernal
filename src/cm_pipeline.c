@@ -5010,7 +5010,7 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 	  pli->p7pn_ee[pn_e]   = ee[nenv];
 	  pli->p7pn_pass[pn_e] = pli->cur_pass_idx;
 	  if (pli->p7post_tau > 0.0f) {
-	    p7banded_post_to_pn_bands_tau(pli->gxfb, pli->gxbb, pli->p7_fwdsc,
+	    if ((status = p7banded_post_to_pn_bands_tau(pli->gxfb, pli->gxbb, pli->p7_fwdsc,
 					  pli->p7bnd, pli->p7_window_start, pn_M,
 					  (int)es[nenv], (int)ee[nenv], pli->p7post_tau, pn_envL,
 					  &pli->p7pn_min_m[pn_e*(pn_M+1)],
@@ -5019,12 +5019,13 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 					  &pli->p7pn_max_i[pn_e*(pn_M+1)],
 					  &pli->p7pn_min_d[pn_e*(pn_M+1)],
 					  &pli->p7pn_max_d[pn_e*(pn_M+1)],
-					  pli->do_pnmono, pli->do_pnmono_print);
+					  pli->do_pnmono, pli->do_pnmono_print)) != eslOK)
+	      ESL_FAIL(status, pli->errbuf, "p7banded_post_to_pn_bands_tau() failed");
 	    /* Tau variant does not compute pocc; mark this env's pocc as unset
 	     * so dispatch falls back to the extent-based sp/ep collapse. */
 	    { int kp; for(kp = 0; kp <= pn_M; kp++) pli->p7pn_pocc[pn_e*(pn_M+1)+kp] = -1.0f; }
 	  } else {
-	    p7banded_post_to_pn_bands(pli->gxfb, pli->gxbb, pli->p7_fwdsc,
+	    if ((status = p7banded_post_to_pn_bands(pli->gxfb, pli->gxbb, pli->p7_fwdsc,
 				      pli->p7bnd, pli->p7_window_start, pn_M,
 				      (int)es[nenv], (int)ee[nenv], pli->p7post_thresh, pn_envL,
 				      &pli->p7pn_min_m[pn_e*(pn_M+1)],
@@ -5034,7 +5035,8 @@ pli_p7_env_def(CM_PIPELINE *pli, P7_OPROFILE *om, P7_BG *bg, float *p7_evparam, 
 				      &pli->p7pn_min_d[pn_e*(pn_M+1)],
 				      &pli->p7pn_max_d[pn_e*(pn_M+1)],
 				      &pli->p7pn_pocc [pn_e*(pn_M+1)],
-				      pli->do_pnmono, pli->do_pnmono_print);
+				      pli->do_pnmono, pli->do_pnmono_print)) != eslOK)
+	      ESL_FAIL(status, pli->errbuf, "p7banded_post_to_pn_bands() failed");
 	  }
 	  pli->p7pn_nenv++;
 	}
