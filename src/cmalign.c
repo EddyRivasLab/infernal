@@ -2088,7 +2088,8 @@ hmm_align_one(HMM_ALIGNER *ha, const ESL_SQ *sq, P7_TRACE *tr, float *st, char *
        * bxb holds the resident posterior; no full F, B, or OA matrix
        * is ever materialized. brief 26_0526-017: bxb uses
        * the compact 2-cell (M,I) pp allocator, ~1/3 smaller than 3-cell. */
-      bxb = p7b_pp_Create(bnd);
+      if ((bxb = p7b_pp_Create(bnd)) == NULL)
+        { status = hmm_fail(errbuf, eslEMEM, "out of memory in banded HMM posterior matrix of sequence %s (L=%d)", sq->name, L); goto ERROR; }
       if ((status = p7_GCheckptFBDecode_Banded(sq->dsq, L, ha->gm, bxb, &fwdsc, &decst)) != eslOK)
         { status = hmm_fail(errbuf, status, "p7_GCheckptFBDecode_Banded() failed for sequence %s", sq->name); goto ERROR; }
       p7_trace_Reuse(tr);
