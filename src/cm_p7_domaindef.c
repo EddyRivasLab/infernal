@@ -640,6 +640,9 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded(const ESL_SQ *sq, P7_PROFILE 
   float        oasc  = 0.0f;
   int          status;
 
+  CM_P7_GMXB_CHECK_NSCELLS(gxfb, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(gxbb, p7G_NSCELLS);
+
   if (p7_IsMulti(gm->mode)) return eslEINCONCEIVABLE;
 
   if ((status = p7_domaindef_GrowTo(ddef, sq->n)) != eslOK) return status;
@@ -746,6 +749,9 @@ cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit(const ESL_SQ *sq, P7
   float        njcp;
   float        oasc;
   int          status;
+
+  CM_P7_GMXB_CHECK_NSCELLS(gxfb, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(gxbb, p7G_NSCELLS);
 
   /* Banded xmx pointers for domain decoding */
   float       *fwd_xmx = gxfb->xmx;

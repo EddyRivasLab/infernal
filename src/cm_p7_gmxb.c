@@ -33,8 +33,8 @@
  *            floats per banded cell in <dp> and p7G_NXCELLS specials
  *            per banded row in <xmx>. <cm_p7_gmxb_Create()> uses
  *            p7G_NSCELLS (M,I,D); the compact resident posterior of
- *            cm_p7_band.c uses 2 (M,I). The matrix does not record
- *            <nscells>; its users must know it. <dalloc> and <xalloc>
+ *            cm_p7_band.c uses 2 (M,I). The matrix records
+ *            <nscells>, and the DP routines check it. <dalloc> and <xalloc>
  *            are in cells and rows. An empty band (no rows) gets one
  *            spare float in each array, so the allocation succeeds;
  *            the DP routines that fill or read the matrix do not
@@ -57,6 +57,7 @@ cm_p7_gmxb_CreateN(CM_P7_GBANDS *bnd, int nscells)
   gxb->bnd    = bnd;
   gxb->dalloc = 0;
   gxb->xalloc = 0;
+  gxb->nscells = nscells;
 
   /* +1: Easel's ESL_ALLOC() throws on a zero-size request, and an empty
    * band (nrow == ncell == 0) asks for one. This only lets the allocation

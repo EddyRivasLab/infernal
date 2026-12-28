@@ -3275,6 +3275,9 @@ p7banded_post_to_cp9bands(CM_t *cm, char *errbuf,
   int          first_kac, first_kbc; /* band of first row, for i=0 D_k handling */
   float       *pocc = NULL;          /* [0..M] per-node match-posterior occupancy */
 
+  CM_P7_GMXB_CHECK_NSCELLS(gxfb, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(gxbb, p7G_NSCELLS);
+
   /* Contract checks */
   if(cm->cp9map == NULL)
     ESL_FAIL(eslEINCOMPAT, errbuf, "p7banded_post_to_cp9bands: cm->cp9map is NULL.\n");
@@ -3584,6 +3587,9 @@ p7banded_post_to_pn_bands(CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc,
   int          first_kac, first_kbc;
   int          abs_i, ep;
 
+  CM_P7_GMXB_CHECK_NSCELLS(gxfb, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(gxbb, p7G_NSCELLS);
+
   log_thresh = logf(thresh);
 
   for(k = 0; k <= M; k++) {
@@ -3747,6 +3753,9 @@ p7banded_post_to_pn_bands_tau(CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc,
   int          first_kac, first_kbc;
   int          abs_i, ep;
   float        half_tau = tau / 2.0f;
+
+  CM_P7_GMXB_CHECK_NSCELLS(gxfb, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(gxbb, p7G_NSCELLS);
 
   /* per-node totals (log space) */
   float *total_m = NULL;
@@ -5819,6 +5828,8 @@ cm_p7_GForwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMXB
   int        last_ib = 0;
   int        status;
 
+  CM_P7_GMXB_CHECK_NSCELLS(gxb, p7G_NSCELLS);
+
   for (r = 0; r < bnd->nrow; r++) maxnc = ESL_MAX(maxnc, bnd->kmem[2*r+1] - bnd->kmem[2*r] + 1);
   ESL_ALLOC(buf[0], sizeof(double) * maxnc * p7G_NSCELLS);
   ESL_ALLOC(buf[1], sizeof(double) * maxnc * p7G_NSCELLS);
@@ -5924,6 +5935,8 @@ cm_p7_GBackwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMX
   int        maxnc  = 1;
   int        g, i, r, c, ia, ib, kac, kbc, kan, kbn, nc;
   int        status;
+
+  CM_P7_GMXB_CHECK_NSCELLS(gxb, p7G_NSCELLS);
 
   ESL_ALLOC(irow, sizeof(int) * (nrow + 1));
   for (r = 0, g = 0; g < bnd->nseg; g++)
@@ -6036,6 +6049,10 @@ cm_p7_GDecodingBanded(const P7_PROFILE *gm, const CM_P7_GMXB *fwd, CM_P7_GMXB *b
   int          g, i, k, c;
   int          nk, nw, maxnk = 0;
   int          status;
+
+  CM_P7_GMXB_CHECK_NSCELLS(fwd, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(bck, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(pp, p7G_NSCELLS);
 
   /* size the row buffer from the widest band row */
   for (i = 0; i < fwd->bnd->nrow; i++)
@@ -6220,6 +6237,7 @@ int
 cm_p7_GOptimalAccuracyBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp,
 			  CM_P7_GMXBD *gx, float *ret_e)
 {
+
   /* TSCDELTA: 1.0 if transition is possible, FLT_MIN if not */
 #define TSCDELTA(s,k) ( (tsc[(k) * p7P_NTRANS + (s)] == -eslINFINITY) ? FLT_MIN : 1.0)
 
@@ -6247,6 +6265,7 @@ cm_p7_GOptimalAccuracyBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp,
   double       esc = p7_profile_IsLocal(gm) ? 1.0f : 0.0f;
   double       t1, t2;
 
+  CM_P7_GMXB_CHECK_NSCELLS(pp, p7G_NSCELLS);
   if (p7b_oa_band_check(gx->bnd, gx->bnd->L) != eslOK) return eslEINVAL;   /* brief 26_0821-144 */
 
   xN      = 0.0f;
@@ -6397,6 +6416,7 @@ int
 cm_p7_GOATraceBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, const CM_P7_GMXBD *gx,
 		  P7_TRACE *tr)
 {
+
 #define TSCDELTA(s,k) ( (tsc[(k) * p7P_NTRANS + (s)] == -eslINFINITY) ? FLT_MIN : 1.0)
 
   float const *tsc = gm->tsc;
@@ -6418,6 +6438,8 @@ cm_p7_GOATraceBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, const CM_P7_GMX
   float    postprob;
   int      sprv, scur;
   int      status;
+
+  CM_P7_GMXB_CHECK_NSCELLS(pp, p7G_NSCELLS);
 
   /* Allocate lookup tables */
   ESL_ALLOC(dp_off,  sizeof(int64_t) * nrow);
@@ -7966,6 +7988,8 @@ cm_p7_GCheckptFBDecode_Banded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm,
   double     fwdsc = 0.;
   int        b;
 
+  CM_P7_GMXB_CHECK_NSCELLS(pp, P7B_PP_NSCELLS);
+
   g = p7b_geo_Create(pp->bnd, gm->M, L);
   if (g == NULL) { status = eslEMEM; goto ERROR; }
 
@@ -8041,6 +8065,8 @@ cm_p7_GFBDecodeBandedDouble(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm,
   const double *nbr;          /* previous (F) / next (B) row's dp, or NULL */
   int      kn_a, kn_b;        /* that row's band                           */
   int      r;
+
+  CM_P7_GMXB_CHECK_NSCELLS(pp, p7G_NSCELLS);
 
   g = p7b_geo_Create(pp->bnd, M, L);
   if (g == NULL) { status = eslEMEM; goto ERROR; }
@@ -8677,6 +8703,8 @@ cm_p7_GCheckptOA_Banded(const P7_PROFILE *gm, CM_P7_GMXB *pp, P7_TRACE *tr, floa
   P7B_PPVIEW  view;
   float       oasc = 0.;
   int         b;
+
+  CM_P7_GMXB_CHECK_NSCELLS(pp, P7B_PP_NSCELLS);
 
   if (p7b_oa_band_check(pp->bnd, pp->bnd->L) != eslOK) return eslEINVAL;   /* brief 26_0821-144 */
 
@@ -10668,6 +10696,12 @@ utest_gap_band(ESL_RANDOMNESS *r, const ESL_ALPHABET *abc, int M, int LG)
   fx = cm_p7_gmxb_Create(bnd); bx = cm_p7_gmxb_Create(bnd);
   cm_p7_GForwardBanded (dsq, L, gm, fx, &ff);
   cm_p7_GBackwardBanded(dsq, L, gm, bx, &fb);
+
+  /* a matrix with the wrong cell stride is refused, not overrun */
+  esl_exception_SetHandler(&esl_nonfatal_handler);
+  if (cm_p7_GForwardBanded(dsq, L, gm, pp1, NULL)        != eslEINVAL) esl_fatal("utest_gap_band: 2-cell matrix accepted by Forward");
+  if (cm_p7_GCheckptOA_Banded(gm, pp0, tr2, NULL)         != eslEINVAL) esl_fatal("utest_gap_band: 3-cell matrix accepted by checkpointed OA");
+  esl_exception_ResetDefaultHandler();
 
   if (! isfinite(f0))          esl_fatal("utest_gap_band: no parse (Forward %g)", f0);
   if (fabs(f0 - b0) > 1e-3)    esl_fatal("utest_gap_band: double Forward %.4f != Backward %.4f", f0, b0);
