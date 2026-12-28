@@ -3647,7 +3647,6 @@ extern int              cm_tr_penalties_IdxForPass(int pass_idx);
 #define p7_domaindef_GlocalByPosteriorHeuristics_Banded          cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded
 #define p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit cm_p7_domaindef_GlocalByPosteriorHeuristics_Banded_Multihit
 #define p7_GBackwardBanded                                       cm_p7_GBackwardBanded
-#define p7_GBands_FromKminKmax                                   cm_p7_GBands_FromKminKmax
 #define p7_GCheckptFBDecode_Banded                               cm_p7_GCheckptFBDecode_Banded
 #define p7_GCheckptFBDecodeOA_Banded                             cm_p7_GCheckptFBDecodeOA_Banded
 #define p7_GCheckptOA_Banded                                     cm_p7_GCheckptOA_Banded

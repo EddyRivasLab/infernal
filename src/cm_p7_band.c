@@ -3584,6 +3584,9 @@ p7banded_post_to_pn_bands(CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc,
   int          first_kac, first_kbc;
   int          abs_i, ep;
 
+  CM_P7_GMXB_CHECK_NSCELLS(gxfb, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(gxbb, p7G_NSCELLS);
+
   log_thresh = logf(thresh);
 
   for(k = 0; k <= M; k++) {
@@ -3747,6 +3750,9 @@ p7banded_post_to_pn_bands_tau(CM_P7_GMXB *gxfb, CM_P7_GMXB *gxbb, float fwdsc,
   int          first_kac, first_kbc;
   int          abs_i, ep;
   float        half_tau = tau / 2.0f;
+
+  CM_P7_GMXB_CHECK_NSCELLS(gxfb, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(gxbb, p7G_NSCELLS);
 
   /* per-node totals (log space) */
   float *total_m = NULL;
@@ -5708,11 +5714,11 @@ cm_p7_Seq2BandsVit(char *errbuf, P7_PROFILE *gm, P7_GMX *gx, P7_BG *bg, P7_TRACE
  * Purpose:  Convert k-indexed bands (kmin[i], kmax[i]) to HMMER's 
  *           i-indexed CM_P7_GBANDS structure. 
  *           
- *           Only includes positions where i2k[i] != -1 (MSV-aligned positions).
- *           Positions with i2k=-1 are excluded, creating gaps between segments.
- *           This allows unaligned regions to use N/J/C states freely.
+ *           Every row 1..L is included, as one segment. Each row's
+ *           band is clamped to 1..M; a row with kmin > kmax is collapsed
+ *           to kmax..kmax.
  *           
- * Args:     i2k    - [0..i..L] = k or -1, which HMM node aligns to residue i
+ * Args:     i2k    - unused; may be NULL
  *           kmin   - [0..i..L] = k, min node k for residue i
  *           kmax   - [0..i..L] = k, max node k for residue i
  *           L      - length of sequence
@@ -5721,6 +5727,8 @@ cm_p7_Seq2BandsVit(char *errbuf, P7_PROFILE *gm, P7_GMX *gx, P7_BG *bg, P7_TRACE
  *
  * Returns:  <eslOK> on success, <ret_bnd> points to new CM_P7_GBANDS.
  *           <eslEMEM> on allocation failure.
+ *
+ * Throws:   <eslEINVAL> if <M> < 1 or <L> < 0; <ret_bnd> is NULL.
  *           
  * Note:     Always makes one segment covering rows 1..L. (An older note
  *           here said it made multiple segments for sparse alignments; it
@@ -5735,6 +5743,7 @@ cm_p7_kbands2gbands(int *i2k, int *kmin, int *kmax, int L, int M, CM_P7_GBANDS *
   int        i;
   int        ka, kb;
 
+  if (M < 1 || L < 0) ESL_XEXCEPTION(eslEINVAL, "cm_p7_kbands2gbands(): L = %d, M = %d; need L >= 0, M >= 1", L, M);
   if ((bnd = cm_p7_gbands_Create()) == NULL) { status = eslEMEM; goto ERROR; }
   
   /* Include all positions i=1..L, but widen bands for unaligned positions.
@@ -5817,6 +5826,8 @@ cm_p7_GForwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMXB
   int        g, i, r, c, ia, ib, kac, kbc, kap, kbp, nc;
   int        last_ib = 0;
   int        status;
+
+  CM_P7_GMXB_CHECK_NSCELLS(gxb, p7G_NSCELLS);
 
   for (r = 0; r < bnd->nrow; r++) maxnc = ESL_MAX(maxnc, bnd->kmem[2*r+1] - bnd->kmem[2*r] + 1);
   ESL_ALLOC(buf[0], sizeof(double) * maxnc * p7G_NSCELLS);
@@ -5923,6 +5934,8 @@ cm_p7_GBackwardBanded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm, CM_P7_GMX
   int        maxnc  = 1;
   int        g, i, r, c, ia, ib, kac, kbc, kan, kbn, nc;
   int        status;
+
+  CM_P7_GMXB_CHECK_NSCELLS(gxb, p7G_NSCELLS);
 
   ESL_ALLOC(irow, sizeof(int) * (nrow + 1));
   for (r = 0, g = 0; g < bnd->nseg; g++)
@@ -6035,6 +6048,10 @@ cm_p7_GDecodingBanded(const P7_PROFILE *gm, const CM_P7_GMXB *fwd, CM_P7_GMXB *b
   int          g, i, k, c;
   int          nk, nw, maxnk = 0;
   int          status;
+
+  CM_P7_GMXB_CHECK_NSCELLS(fwd, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(bck, p7G_NSCELLS);
+  CM_P7_GMXB_CHECK_NSCELLS(pp, p7G_NSCELLS);
 
   /* size the row buffer from the widest band row */
   for (i = 0; i < fwd->bnd->nrow; i++)
@@ -6246,6 +6263,7 @@ cm_p7_GOptimalAccuracyBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp,
   double       esc = p7_profile_IsLocal(gm) ? 1.0f : 0.0f;
   double       t1, t2;
 
+  CM_P7_GMXB_CHECK_NSCELLS(pp, p7G_NSCELLS);
   if (p7b_oa_band_check(gx->bnd, gx->bnd->L) != eslOK) return eslEINVAL;   /* brief 26_0821-144 */
 
   xN      = 0.0f;
@@ -6417,6 +6435,8 @@ cm_p7_GOATraceBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, const CM_P7_GMX
   float    postprob;
   int      sprv, scur;
   int      status;
+
+  CM_P7_GMXB_CHECK_NSCELLS(pp, p7G_NSCELLS);
 
   /* Allocate lookup tables */
   ESL_ALLOC(dp_off,  sizeof(int64_t) * nrow);
@@ -6688,34 +6708,15 @@ cm_p7_GOATraceBanded(const P7_PROFILE *gm, const CM_P7_GMXB *pp, const CM_P7_GMX
  * values written and read are bit-identical to before. The pp cell
  * stride is P7B_PP_NSCELLS; M stays at offset 0 (p7G_M), I at offset 1
  * (p7G_I). The Forward/Backward/OA scratch buffers keep p7G_NSCELLS. */
-#define P7B_PP_NSCELLS 2   /* resident pp cell stride: M=0, I=1; D dropped */
+/* P7B_PP_NSCELLS, the resident pp cell stride (M=0, I=1; D dropped), is in cm_p7_gmxb.h. */
 
 /* p7b_pp_Create(): allocate a resident posterior matrix with the compact
- * 2-floats/cell dp (M,I).  Mirrors cm_p7_gmxb_Create() (cm_p7_gmxb.c)
- * but sizes dp at P7B_PP_NSCELLS, not p7G_NSCELLS.  xmx is
- * unchanged (p7G_NXCELLS specials).  Freed with cm_p7_gmxb_Destroy(). */
+ * 2-floats/cell dp (M,I): cm_p7_gmxb_CreateN() with P7B_PP_NSCELLS.
+ * Freed with cm_p7_gmxb_Destroy(). */
 CM_P7_GMXB *
 p7b_pp_Create(CM_P7_GBANDS *bnd)
 {
-  CM_P7_GMXB *pp = NULL;
-  int      status;
-
-  ESL_ALLOC(pp, sizeof(CM_P7_GMXB));
-  pp->dp     = NULL;
-  pp->xmx    = NULL;
-  pp->bnd    = bnd;
-  pp->dalloc = 0;
-  pp->xalloc = 0;
-
-  ESL_ALLOC(pp->dp,  sizeof(float) * bnd->ncell * P7B_PP_NSCELLS); /* M,I only (brief 26_0526-017) */
-  ESL_ALLOC(pp->xmx, sizeof(float) * bnd->nrow  * p7G_NXCELLS);    /* ENJBC (0..4)        */
-  pp->dalloc = bnd->ncell;
-  pp->xalloc = bnd->nrow;
-  return pp;
-
- ERROR:
-  cm_p7_gmxb_Destroy(pp);
-  return NULL;
+  return cm_p7_gmxb_CreateN(bnd, P7B_PP_NSCELLS);
 }
 
 /* Function: cm_p7_ViterbiMxMb()
@@ -7984,6 +7985,8 @@ cm_p7_GCheckptFBDecode_Banded(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm,
   double     fwdsc = 0.;
   int        b;
 
+  CM_P7_GMXB_CHECK_NSCELLS(pp, P7B_PP_NSCELLS);
+
   g = p7b_geo_Create(pp->bnd, gm->M, L);
   if (g == NULL) { status = eslEMEM; goto ERROR; }
 
@@ -8059,6 +8062,8 @@ cm_p7_GFBDecodeBandedDouble(const ESL_DSQ *dsq, int L, const P7_PROFILE *gm,
   const double *nbr;          /* previous (F) / next (B) row's dp, or NULL */
   int      kn_a, kn_b;        /* that row's band                           */
   int      r;
+
+  CM_P7_GMXB_CHECK_NSCELLS(pp, p7G_NSCELLS);
 
   g = p7b_geo_Create(pp->bnd, M, L);
   if (g == NULL) { status = eslEMEM; goto ERROR; }
@@ -8695,6 +8700,8 @@ cm_p7_GCheckptOA_Banded(const P7_PROFILE *gm, CM_P7_GMXB *pp, P7_TRACE *tr, floa
   P7B_PPVIEW  view;
   float       oasc = 0.;
   int         b;
+
+  CM_P7_GMXB_CHECK_NSCELLS(pp, P7B_PP_NSCELLS);
 
   if (p7b_oa_band_check(pp->bnd, pp->bnd->L) != eslOK) return eslEINVAL;   /* brief 26_0821-144 */
 
@@ -9455,39 +9462,6 @@ cm_ComputeP7CMNodePad(CM_t *cm, ESL_RANDOMNESS *r, int nsamples, double quantile
 
 
 /*****************************************************************
- * CM_P7_GBANDS from per-row kmin/kmax arrays
- *****************************************************************/
-
-/* p7_GBands_FromKminKmax():
- * Convert per-row kmin[1..L]/kmax[1..L] arrays into a single-segment
- * CM_P7_GBANDS (no holes; rows 1..L are all in band).
- * The bnd struct is reused (caller may pass a freshly-Created or Reuse'd one).
- */
-int
-cm_p7_GBands_FromKminKmax(int *kmin, int *kmax, int L, int M, CM_P7_GBANDS *bnd)
-{
-  int i;
-  int status;
-
-  bnd->L = L;
-  bnd->M = M;
-  if ((status = cm_p7_gbands_Reuse(bnd)) != eslOK) return status;
-
-  /* Append rows 1..L as a single segment: cm_p7_gbands_Append handles
-   * segment opening/closing automatically when consecutive i's are
-   * appended. */
-  for (i = 1; i <= L; i++) {
-    int ka = kmin[i], kb = kmax[i];
-    if (ka < 1)   ka = 1;
-    if (kb > M)   kb = M;
-    if (ka > kb)  { ka = 1; kb = M; }   /* safety */
-    if ((status = cm_p7_gbands_Append(bnd, i, ka, kb)) != eslOK) return status;
-  }
-  return eslOK;
-}
-
-
-/*****************************************************************
  * Unbanded generic Forward/Backward with a double recursion
  * (brief 26_0821-161)
  *
@@ -10170,6 +10144,67 @@ goad_select_b(const P7_PROFILE *gm, const CM_P7_GMXD *gx, int i)
 #include "esl_random.h"
 #include "esl_randomseq.h"
 
+/* utest_kbands2gbands(): cm_p7_kbands2gbands() appends rows 1..L, clamping
+ * each to 1..M and collapsing a row with ka > kb to kb..kb, sets L and M,
+ * and rejects a model with no nodes. */
+static void
+utest_kbands2gbands(void)
+{
+  CM_P7_GBANDS *bnd = NULL;
+  int           L   = 6;
+  int           M   = 4;
+  int           kmin[7] = { 0, 1, 0, 2, 3, 4, 3 };   /* row 2 clamps up to 1 */
+  int           kmax[7] = { 0, 2, 3, 9, 4, 4, 2 };   /* row 3 clamps down to M; row 6 has ka > kb */
+  int           ka[7]   = { 0, 1, 1, 2, 3, 4, 2 };   /* expected rows */
+  int           kb[7]   = { 0, 2, 3, 4, 4, 4, 2 };
+  int64_t       ncell   = 2 + 3 + 3 + 2 + 1 + 1;
+  int           i;
+
+  if (cm_p7_kbands2gbands(NULL, kmin, kmax, L, M, &bnd) != eslOK) esl_fatal("utest_kbands2gbands: call failed");
+  if (bnd->L     != L)     esl_fatal("utest_kbands2gbands: L = %d, expected %d", bnd->L, L);
+  if (bnd->M     != M)     esl_fatal("utest_kbands2gbands: M = %d, expected %d", bnd->M, M);
+  if (bnd->nseg  != 1)     esl_fatal("utest_kbands2gbands: nseg = %d, expected 1", bnd->nseg);
+  if (bnd->nrow  != L)     esl_fatal("utest_kbands2gbands: nrow = %d, expected %d", bnd->nrow, L);
+  if (bnd->ncell != ncell) esl_fatal("utest_kbands2gbands: ncell = %ld, expected %ld", (long) bnd->ncell, (long) ncell);
+  for (i = 1; i <= L; i++)
+    if (bnd->kmem[(i-1)*CM_P7_GBANDS_NK] != ka[i] || bnd->kmem[(i-1)*CM_P7_GBANDS_NK+1] != kb[i])
+      esl_fatal("utest_kbands2gbands: row %d is %d..%d, expected %d..%d", i,
+                bnd->kmem[(i-1)*CM_P7_GBANDS_NK], bnd->kmem[(i-1)*CM_P7_GBANDS_NK+1], ka[i], kb[i]);
+  cm_p7_gbands_Destroy(bnd);
+
+  /* a model with no nodes is rejected, not built into a band of empty rows */
+  esl_exception_SetHandler(&esl_nonfatal_handler);
+  if (cm_p7_kbands2gbands(NULL, kmin, kmax, L, 0, &bnd) != eslEINVAL) esl_fatal("utest_kbands2gbands: M = 0 not rejected");
+  esl_exception_ResetDefaultHandler();
+  if (bnd != NULL) esl_fatal("utest_kbands2gbands: band returned on error");
+}
+
+/* utest_gmxb_empty_band(): cm_p7_gmxb_Create(), cm_p7_gmxb_CreateN()
+ * and p7b_pp_Create() allocate a matrix for an empty band (nrow ==
+ * ncell == 0) instead of raising Easel's "zero malloc disallowed"
+ * exception, and report the band's logical sizes. */
+static void
+utest_gmxb_empty_band(void)
+{
+  CM_P7_GBANDS *bnd = cm_p7_gbands_Create();
+  CM_P7_GMXB   *gxb[3];
+  int           i;
+
+  if (bnd == NULL) esl_fatal("utest_gmxb_empty_band: cm_p7_gbands_Create() failed");
+  esl_exception_SetHandler(&esl_nonfatal_handler);   /* so a throw shows up as NULL, not an abort */
+  gxb[0] = cm_p7_gmxb_Create(bnd);
+  gxb[1] = cm_p7_gmxb_CreateN(bnd, 1);
+  gxb[2] = p7b_pp_Create(bnd);
+  if (cm_p7_gmxb_CreateN(bnd, 0) != NULL) esl_fatal("utest_gmxb_empty_band: nscells = 0 not rejected");
+  esl_exception_ResetDefaultHandler();
+  for (i = 0; i < 3; i++) {
+    if (gxb[i] == NULL)                             esl_fatal("utest_gmxb_empty_band: allocator %d failed on an empty band", i);
+    if (gxb[i]->dalloc != 0 || gxb[i]->xalloc != 0) esl_fatal("utest_gmxb_empty_band: allocator %d dalloc %ld xalloc %d, expected 0 0", i, (long) gxb[i]->dalloc, gxb[i]->xalloc);
+    cm_p7_gmxb_Destroy(gxb[i]);
+  }
+  cm_p7_gbands_Destroy(bnd);
+}
+
 /* utest_dlogsum(): p7b_dlogsum() against exact log(e^a + e^b), over the
  * table's whole range, at the score magnitudes genome-scale F/B reach. */
 static void
@@ -10505,7 +10540,7 @@ utest_genome_scale(ESL_RANDOMNESS *r, const ESL_ALPHABET *abc, int M, int W, dou
   ESL_SQ     *sq   = esl_sq_CreateDigital(abc);
   int        *kmin = NULL;
   int        *kmax = NULL;
-  CM_P7_GBANDS  *bnd  = cm_p7_gbands_Create();
+  CM_P7_GBANDS  *bnd  = NULL;
   CM_P7_GMXB    *pp0  = NULL, *pp1 = NULL;
   CM_P7_GMXBD *gx0 = NULL;
   P7_TRACE   *tr0  = p7_trace_CreateWithPP();
@@ -10544,8 +10579,7 @@ utest_genome_scale(ESL_RANDOMNESS *r, const ESL_ALPHABET *abc, int M, int W, dou
     for (z = 0; z < etr->N; z++)
       if (etr->i[z] > 0) { kmin[etr->i[z]] = ESL_MAX(1, etr->k[z] - W); kmax[etr->i[z]] = ESL_MIN(M, etr->k[z] + W); }
   }
-  if (cm_p7_GBands_FromKminKmax(kmin, kmax, L, M, bnd) != eslOK)   esl_fatal("utest_genome_scale: band setup failed");
-  bnd->L = L; bnd->M = M;   /* cm_p7_GBands_FromKminKmax() sets these before cm_p7_gbands_Reuse() zeroes them */
+  if (cm_p7_kbands2gbands(NULL, kmin, kmax, L, M, &bnd) != eslOK)  esl_fatal("utest_genome_scale: band setup failed");
 
   /* engine 0: non-checkpointed */
   pp0 = cm_p7_gmxb_Create(bnd);
@@ -10660,6 +10694,12 @@ utest_gap_band(ESL_RANDOMNESS *r, const ESL_ALPHABET *abc, int M, int LG)
   cm_p7_GForwardBanded (dsq, L, gm, fx, &ff);
   cm_p7_GBackwardBanded(dsq, L, gm, bx, &fb);
 
+  /* a matrix with the wrong cell stride is refused, not overrun */
+  esl_exception_SetHandler(&esl_nonfatal_handler);
+  if (cm_p7_GForwardBanded(dsq, L, gm, pp1, NULL)        != eslEINVAL) esl_fatal("utest_gap_band: 2-cell matrix accepted by Forward");
+  if (cm_p7_GCheckptOA_Banded(gm, pp0, tr2, NULL)         != eslEINVAL) esl_fatal("utest_gap_band: 3-cell matrix accepted by checkpointed OA");
+  esl_exception_ResetDefaultHandler();
+
   if (! isfinite(f0))          esl_fatal("utest_gap_band: no parse (Forward %g)", f0);
   if (fabs(f0 - b0) > 1e-3)    esl_fatal("utest_gap_band: double Forward %.4f != Backward %.4f", f0, b0);
   if (fabs(ff - fb) > 1e-2)    esl_fatal("utest_gap_band: float Forward %.4f != Backward %.4f", ff, fb);
@@ -10718,6 +10758,8 @@ main(int argc, char **argv)
   ESL_ALPHABET   *abc = esl_alphabet_Create(eslRNA);
 
   p7_FLogsumInit();
+  utest_kbands2gbands();
+  utest_gmxb_empty_band();
   utest_dlogsum();
   utest_generic_dbl(r, abc, esl_opt_GetBoolean(go, "-v"));
   utest_null2_dbl(r, abc, esl_opt_GetBoolean(go, "-v"));
