@@ -1134,6 +1134,32 @@ p7ibv_opt_errmsg(const ESL_GETOPTS *go, const CM_t *cm)
   return msg;
 }
 
+/* emptyseq_errmsg()
+ * Incept: EPN, Mon Dec 28 2026 (w/Claude)
+ *
+ * The error message for the first sequence in <sq_block> with no
+ * residues, or NULL if there is none. cmalign can't align an empty
+ * sequence (some band derivers would throw in p7_GTrace()), so each
+ * master checks every block it reads, before aligning anything in it:
+ * serial_master() (serial and threaded), hmm_master() (HMM-only,
+ * serial, threaded and MPI) and mpi_master(). MPI workers only see
+ * sequences the master sent, so they need no check (brief 26_0821-245).
+ */
+static const char *
+emptyseq_errmsg(const ESL_SQ_BLOCK *sq_block)
+{
+  static char msg[512];
+  int         i;
+
+  for (i = 0; i < sq_block->count; i++) {
+    if (sq_block->list[i].n == 0) {
+      snprintf(msg, sizeof(msg), "sequence %s has length 0; cmalign cannot align an empty sequence", sq_block->list[i].name);
+      return msg;
+    }
+  }
+  return NULL;
+}
+
 /* oneblock_errmsg()
  * Incept: EPN, Wed Nov 11 2026 (w/Claude)
  *
@@ -1180,6 +1206,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* variables related to reading sequence blocks */
   int            sstatus = eslOK;  /* status from esl_sq_ReadBlock() */
+  const char    *emsg    = NULL;   /* error message for an empty sequence */
   ESL_SQ_BLOCK  *sq_block;         /* a sequence block */
   ESL_SQ_BLOCK  *nxt_sq_block;     /* sequence block for next loop iteration */
   int            reached_eof;      /* TRUE if we've reached EOF in target sequence file */
@@ -1344,6 +1371,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 #endif
     sq_block = nxt_sq_block; /* our current sq_block becomes the one we read on the previous iteration */
     sq_block->first_seqidx = nseq_aligned;
+    if ((emsg = emptyseq_errmsg(sq_block)) != NULL) cm_Fail("%s", emsg);
     nseq_cur = sq_block->count;
 
     /* Before we do any aligning, read the next sequence block, so we
@@ -2435,6 +2463,7 @@ hmm_master(ESL_GETOPTS *go, struct cfg_s *cfg, CM_t *cm, int ncpus, int nproc)
   ESL_SQ_BLOCK  *sq_block        = NULL;
   ESL_SQ_BLOCK  *nxt_sq_block    = NULL;
   int            sstatus;
+  const char    *emsg            = NULL;  /* error message for an empty sequence */
   int            reached_eof     = FALSE;
   ESL_SQ       **sqA             = NULL;  /* this block's sequences, --mapali ones first */
   P7_TRACE     **trA             = NULL;  /* their traces */
@@ -2512,6 +2541,7 @@ hmm_master(ESL_GETOPTS *go, struct cfg_s *cfg, CM_t *cm, int ncpus, int nproc)
   while (sstatus == eslOK) {
     sq_block = nxt_sq_block;
     sq_block->first_seqidx = nseq_aligned;
+    if ((emsg = emptyseq_errmsg(sq_block)) != NULL) hmm_fatal("%s", emsg);
     n = sq_block->count;
 
     nxt_sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
@@ -3348,6 +3378,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* variables related to reading sequence blocks */
   int            sstatus = eslOK;  /* status from esl_sq_ReadBlock() */
+  const char    *emsg    = NULL;   /* error message for an empty sequence */
   ESL_SQ_BLOCK  *sq_block;         /* a sequence block */
   ESL_SQ_BLOCK  *nxt_sq_block;     /* sequence block for next loop iteration */
   int            reached_eof;      /* TRUE if we've reached EOF in target sequence file */
@@ -3434,6 +3465,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   while(sstatus == eslOK) { 
     sq_block = nxt_sq_block; /* our current sq_block becomes the one we read on the previous iteration */
     sq_block->first_seqidx = nseq_aligned;
+    if ((emsg = emptyseq_errmsg(sq_block)) != NULL) mpi_failure("%s", emsg);
     nseq_cur = sq_block->count;
 
     /* Before we do any aligning, read the next sequence block, so we
