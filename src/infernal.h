@@ -4035,6 +4035,36 @@ FLogsum(float s1, float s2)
   return  (min == -eslINFINITY || (max-min) >= 23.f) ? max : max + flogsum_lookup[(int)((max-min)*INTSCALE)];
 }
 
+/* Function: ilir_rowmax(), ilir_rowmax_tsc()
+ * Date:     EPN, Wed Dec 23 2026 (w/Claude)
+ *
+ * Purpose:  Combine one child y into <n> consecutive d cells of an
+ *           IL or IR state's deck row in CYK or optimal accuracy: for
+ *           each k, if <cy>[k] (+ <tsc> for CYK) is greater than
+ *           <cv>[k], set <cv>[k] to it and <shv>[k] to <code>.
+ *           The comparison is a strict >, as in the cell-by-cell
+ *           loops, so visiting the children in the same order gives
+ *           the same values and lets the same child win ties.
+ *           <shv> may be NULL (no shadow matrix). Used by the
+ *           IL/IR blocks of the HB and checkpointed CYK and optimal
+ *           accuracy kernels (brief 26_0821-240).
+ */
+static inline void
+ilir_rowmax(float *cv, char *shv, const float *cy, int n, char code)
+{
+  int k;
+  if (shv) { for (k = 0; k < n; k++) if (cy[k] > cv[k]) { cv[k] = cy[k]; shv[k] = code; } }
+  else     { for (k = 0; k < n; k++) if (cy[k] > cv[k])   cv[k] = cy[k]; }
+}
+static inline void
+ilir_rowmax_tsc(float *cv, char *shv, const float *cy, int n, float tsc, char code)
+{
+  int   k;
+  float sc;
+  if (shv) { for (k = 0; k < n; k++) if ((sc = cy[k] + tsc) > cv[k]) { cv[k] = sc; shv[k] = code; } }
+  else     { for (k = 0; k < n; k++) if ((sc = cy[k] + tsc) > cv[k])   cv[k] = sc; }
+}
+
 /* ICP9PostSc()
  *
  * Posterior exponent of one cell of an int (milli-bit) CP9
