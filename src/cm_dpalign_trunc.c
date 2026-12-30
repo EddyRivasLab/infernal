@@ -1121,6 +1121,11 @@ cm_TrAlign(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char p
   if(!do_sample) { /* if do_sample, we already have a parsetree */
     if((status = cm_tr_alignT(cm, errbuf, dsq, L, size_limit, mode, pass_idx, do_optacc, mx, shmx, emit_mx, &tr, &mode, (do_optacc) ? NULL : &sc)) != eslOK) return status;
   }
+  /* --cyk with posteriors: Inside chose the mode with the full-length bonus and CYK
+   * then ran in that mode, so report the CYK parse's score under the bonus too
+   * (cm_tr_FullLengthBonus(); the J entry state itself was chosen without it). */
+  if(do_post && (! do_optacc) && (! do_sample) && mode == TRMODE_J && tr != NULL && tr->n > 1 && cm_tr_IsFullLengthEntry(cm, tr->state[1]))
+    sc += cm_tr_FullLengthBonus(cm, preset_mode);
 
   if(have_ppstr || do_optacc) { /* call cm_PostCode to get average PP and optionally a PP string (if have_ppstr) */
     if((status = cm_TrPostCode(cm, errbuf, L, emit_mx, tr, (have_ppstr) ? &ppstr : NULL, &avgpp)) != eslOK) return status;
@@ -1226,6 +1231,11 @@ cm_TrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char
   if(!do_sample) { /* if do_sample, we already have a parsetree */
     if((status = cm_tr_alignT_hb(cm, errbuf, dsq, L, size_limit, mode, pass_idx, do_optacc, mx, shmx, emit_mx, &tr, &mode, (do_optacc) ? NULL : &sc)) != eslOK) return status;
   }
+  /* --cyk with posteriors: Inside chose the mode with the full-length bonus and CYK
+   * then ran in that mode, so report the CYK parse's score under the bonus too
+   * (cm_tr_FullLengthBonus(); the J entry state itself was chosen without it). */
+  if(do_post && (! do_optacc) && (! do_sample) && mode == TRMODE_J && tr != NULL && tr->n > 1 && cm_tr_IsFullLengthEntry(cm, tr->state[1]))
+    sc += cm_tr_FullLengthBonus(cm, preset_mode);
 
   if(have_ppstr || do_optacc) {
     if((status = cm_TrPostCodeHB(cm, errbuf, L, emit_mx, tr, (have_ppstr) ? &ppstr : NULL, &avgpp)) != eslOK) return status;
