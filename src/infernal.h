@@ -87,6 +87,7 @@
 #define DEFAULT_ETARGET             0.59           /* EPN 07.10.07 (formerly (v0.7->v0.8)= 2.-0.54 = 1.46 */
 #define DEFAULT_NULL2_OMEGA         0.000015258791 /* 1/(2^16), the hard-coded prior probability of the null2 model */
 #define DEFAULT_NULL3_OMEGA         0.000015258791 /* 1/(2^16), the hard-coded prior probability of the null3 model */
+#define DEFAULT_TRBONUS             4.0            /* bits favoring full-length over truncated alignment when cmalign picks the truncation mode (--trbonus) */
 #define V1P0_NULL2_OMEGA            0.03125        /* 1/(2^5),  the prior probability of the null2 model for v0.56->v1.0.2 */
 #define V1P0_NULL3_OMEGA            0.03125        /* 1/(2^5),  the prior probability of the null3 model for v0.56->v1.0.2 */
 #define DEFAULT_EL_SELFPROB         0.94
@@ -1968,6 +1969,7 @@ typedef struct cm_s {
 
   float  null2_omega;   /* prior probability of the null2 model (if it is used) */
   float  null3_omega;   /* prior probability of the null3 model (if it is used) */
+  float  trbonus;       /* bits added to full-length entries when truncated alignment picks its mode (cmalign --trbonus); not saved in CM files */
 
   int    flags;		/* status flags                                    */
 
@@ -3613,6 +3615,8 @@ extern void             cm_tr_penalties_Dump(FILE *fp, const CM_t *cm, const CM_
 extern float            cm_tr_penalties_Sizeof(CM_TR_PENALTIES *trp);
 extern void             cm_tr_penalties_Destroy(CM_TR_PENALTIES *trp);
 extern int              cm_tr_penalties_IdxForPass(int pass_idx);
+extern int              cm_tr_IsFullLengthEntry(CM_t *cm, int v);
+extern float            cm_tr_FullLengthBonus(CM_t *cm, char preset_mode);
 
 /* Compatibility #defines -- TEMPORARY, remove before the 1.2 release.
  * Added by brief 26_0316-038; this comment rewritten by brief 26_0821-193.
