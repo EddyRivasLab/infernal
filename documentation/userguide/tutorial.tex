@@ -1983,6 +1983,11 @@ and \prog{cmalign}. The use of local mode by default in \prog{cmalign}
 is new to version 1.1 - all previous versions used global alignment by
 default. Importantly, using \otext{-g} does not turn off truncated hit
 detection and alignment; to do that use \otext{--notrunc}.
+Since version 1.2, \prog{cmalign}'s truncated alignment gives
+full-length alignments a bonus of 4 bits when it decides whether a
+sequence is full length or truncated, so it calls full-length
+sequences truncated less often; \otext{--trbonus 0} restores
+version 1.1's choice between full-length and truncated alignment.
 
 \subsection{Specifying and annotating match positions with cmbuild --hand}
 

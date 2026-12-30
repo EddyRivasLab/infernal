@@ -187,6 +187,32 @@
    ends, never to a `~` local-end column; the closest CM alignment is
    `-g` (`--nohmm -g` for a model with no basepairs).
 
+ * **`cmalign` calls full-length sequences truncated less often.**
+   Truncated alignment (the default) treated a full-length alignment
+   as just one of all the possible fragments of the model, so it often
+   called full-length sequences truncated. It now gives full-length
+   alignments a 4-bit bonus when it decides whether a sequence is full
+   length or truncated (5', 3' or both). On held-out Rfam seed
+   sequences, the fraction of full-length sequences called truncated
+   falls from about 14% to about 6%; the fraction of sequences missing
+   1-5 nucleotides at an end that are called full length rises from
+   about 6% to about 9%.
+   - What changes in the output: the `trunc` label, the `cm from`/`cm
+     to` span and the alignment of a sequence whose decision flips, and
+     the `bit sc` of every full-length alignment in truncated mode,
+     which now includes the bonus (up to 4 bits higher than in 1.1,
+     usually close to 4, even when the alignment is unchanged).
+     Truncated alignments' scores are unchanged.
+   - The new `--trbonus <x>` option sets the bonus in bits;
+     `--trbonus 0` restores 1.1's choice between full-length and
+     truncated alignment. `--notrunc` is still the
+     best choice for sequences known to be full length.
+   - `cmbuild --refine` uses the same default. `cmsearch` and `cmscan`
+     are unchanged.
+   - This changes the truncated alignment model of Kolbe and Eddy
+     (2009), in which every fragment, including full length, was
+     equally likely a priori.
+
  * **`cmalign` stops with an error when a sequence has no valid
    truncated alignment within the HMM bands.** Earlier versions
    realigned such a sequence in non-truncated mode without saying so.
