@@ -3267,6 +3267,9 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   int      v, k;
   int      pty_idx;
   float    Z_ckpt = 0.;
+  float    sc_ckpt = 0.;          /* reported score: Z_ckpt, or for a chosen J mode the J sum with the full-length bonus */
+  float    fl_bonus = cm_tr_FullLengthBonus(cm, preset_mode); /* full-length bonus in the mode choice (0. if mode is preset) */
+  float    Jfl = IMPOSSIBLE, Jo = IMPOSSIBLE; /* J root sums over full-length entries / all other J entries (only if fl_bonus != 0.) */
   char     mode_ckpt = TRMODE_UNKNOWN;
   Parsetree_t *tr = NULL;
   char    *ppstr = NULL;
@@ -3373,6 +3376,10 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
     if (cx.Rv[v] && cx.fill_R)  RA[v] = trckpt_deck_alloc(&cx, v);
     trckpt_tr_inside_deck(&cx, v, JA, LA, RA, NULL, NULL, NULL);
     trckpt_tr_root_contrib(&cx, v, JA[v], LA[v], RA[v], &J0, &L0, &R0);
+    if (fl_bonus != 0.) { /* split the J root sum for the mode choice below; L/R contributions discarded */
+      float dL = IMPOSSIBLE, dR = IMPOSSIBLE;
+      trckpt_tr_root_contrib(&cx, v, JA[v], LA[v], RA[v], cm_tr_IsFullLengthEntry(cm, v) ? &Jfl : &Jo, &dL, &dR);
+    }
     int y = v + Delta;
     if (y < M) {
       int keep = ((y % B) < Delta);
@@ -3386,13 +3393,16 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   /* resolve winning mode (mirror stock argmax J,L,R) */
   {
     float best = IMPOSSIBLE;
-    if (cx.Jv[0]             && J0 > best) { best = J0; mode_ckpt = TRMODE_J; }
+    /* J's score includes the full-length bonus, see cm_tr_FullLengthBonus() */
+    float Jsc  = (fl_bonus != 0.) ? FLogsum(Jfl + fl_bonus, Jo) : J0;
+    if (cx.Jv[0]             && Jsc > best) { best = Jsc; mode_ckpt = TRMODE_J; }
     if (cx.Lv[0] && cx.fill_L && L0 > best) { best = L0; mode_ckpt = TRMODE_L; }
     if (cx.Rv[0] && cx.fill_R && R0 > best) { best = R0; mode_ckpt = TRMODE_R; }
     /* preset_mode (if given) overrides which mode's score is the result, mirroring
      * stock cm_TrInsideAlignHB: mode==preset_mode unless preset_mode==UNKNOWN. */
     if (preset_mode != TRMODE_UNKNOWN) mode_ckpt = preset_mode;
-    Z_ckpt = (mode_ckpt==TRMODE_J) ? J0 : (mode_ckpt==TRMODE_L) ? L0 : R0;
+    Z_ckpt = (mode_ckpt==TRMODE_J) ? J0 : (mode_ckpt==TRMODE_L) ? L0 : R0; /* posteriors are normalized by the design sum */
+    sc_ckpt = (mode_ckpt==TRMODE_J) ? Jsc : Z_ckpt;
   }
   if (mode_ckpt == TRMODE_UNKNOWN) ESL_XFAIL(eslEAMBIGUOUS, errbuf, "cm_CheckptTrAlignHB() no valid parsetree found");
 
@@ -3781,7 +3791,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   if (ret_tr    != NULL) *ret_tr    = tr;    else FreeParsetree(tr);
   if (ret_mode  != NULL) *ret_mode  = mode_ckpt;
   if (ret_avgpp != NULL) *ret_avgpp = avgpp;
-  if (ret_sc    != NULL) *ret_sc    = Z_ckpt;
+  if (ret_sc    != NULL) *ret_sc    = sc_ckpt;
   return eslOK;
 
  ERROR:
@@ -4767,12 +4777,17 @@ ckpt_trcyk_traceback(CM_t *cm, char *errbuf, int L, char resolved_mode, int b,
  *                     B-state k/child-mode found by re-running
  *                     ckpt_trcyk_bcell against the still-resident stores.
  *
+ *           <fl_bonus> is the full-length bonus for the mode choice
+ *           (cm_tr_FullLengthBonus(); 0. if the caller's mode is preset):
+ *           the best J parse is max(best full-length entry + fl_bonus,
+ *           best other J entry), and a J-mode *ret_sc includes it.
+ *
  * Returns:  <eslOK> on success; *ret_tr = discovered parsetree,
  *           *ret_mode = resolved marginal mode, *ret_sc = CYK score.
  */
 int
 cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit,
-                       int pass_idx, Parsetree_t **ret_tr, char *ret_mode, float *ret_sc)
+                       int pass_idx, float fl_bonus, Parsetree_t **ret_tr, char *ret_mode, float *ret_sc)
 {
   int      status;
   TR_CKPT_CTX cx;
@@ -4843,6 +4858,8 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
   /* ============================================================= */
   float J0 = IMPOSSIBLE, L0 = IMPOSSIBLE, R0 = IMPOSSIBLE, T0 = IMPOSSIBLE;
   int   Jb = -1, Lb = -1, Rb = -1, Tb = -1;
+  float Jfl = IMPOSSIBLE, Jo = IMPOSSIBLE; /* best J root scores over full-length entries / all other J entries (only if fl_bonus != 0.) */
+  int   Jflb = -1, Job = -1;               /* entry states of those */
   for (v = M-1; v >= 1; v--) {
     int do_Jv = cx.Jv[v], do_Lv = (cx.Lv[v] && cx.fill_L), do_Rv = (cx.Rv[v] && cx.fill_R), do_Tv = (cx.Tv[v] && cx.fill_T);
     if (do_Jv) JCY[v] = trckpt_deck_alloc(&cx, v);
@@ -4876,7 +4893,12 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
         float trp = cx.g_pty[v];
         if (NOT_IMPOSSIBLE(trp)) {
           float sc;
-          if (do_Jv && cx.Jv[0]) { sc = JCY[v][jp_v][Lp] + trp; if (sc > J0) { J0 = sc; Jb = v; } }
+          if (do_Jv && cx.Jv[0]) { sc = JCY[v][jp_v][Lp] + trp; if (sc > J0) { J0 = sc; Jb = v; }
+            if (fl_bonus != 0.) { /* best full-length and best other J entry, for the mode choice below */
+              if (cm_tr_IsFullLengthEntry(cm, v)) { if (sc > Jfl) { Jfl = sc; Jflb = v; } }
+              else                                { if (sc > Jo)  { Jo  = sc; Job  = v; } }
+            }
+          }
           if (do_Lv && cx.Lv[0]) { sc = LCY[v][jp_v][Lp] + trp; if (sc > L0) { L0 = sc; Lb = v; } }
           if (do_Rv && cx.Rv[0]) { sc = RCY[v][jp_v][Lp] + trp; if (sc > R0) { R0 = sc; Rb = v; } }
           if (do_Tv && cx.Tv[0]) { sc = TCY[v][jp_v][Lp] + trp; if (sc > T0) { T0 = sc; Tb = v; } }
@@ -4899,6 +4921,10 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
 
   /* resolve marginal mode: argmax over {J,L,R,T}0 (mirrors cm_TrCYKInsideAlignHB ~6689-6712) */
   char mode = TRMODE_UNKNOWN; float sc = IMPOSSIBLE; int b = -1;
+  if (fl_bonus != 0.) { /* J's best parse includes the full-length bonus, see cm_tr_FullLengthBonus() */
+    if (NOT_IMPOSSIBLE(Jfl) && Jfl + fl_bonus >= Jo) { J0 = Jfl + fl_bonus; Jb = Jflb; }
+    else                                             { J0 = Jo;             Jb = Job;  }
+  }
   if (cx.Jv[0] && J0 > sc)               { sc = J0; mode = TRMODE_J; b = Jb; }
   if (cx.fill_L && cx.Lv[0] && L0 > sc)  { sc = L0; mode = TRMODE_L; b = Lb; }
   if (cx.fill_R && cx.Rv[0] && R0 > sc)  { sc = R0; mode = TRMODE_R; b = Rb; }
@@ -5255,6 +5281,11 @@ if (imx == NULL || omx == NULL) ESL_FAIL(eslEMEM, errbuf, "cm_PinTrPostAlignHB()
  *           GLOBAL, no local ends (gates run -g).  cm->cp9b must hold valid
  *           truncated bands.  preset_mode is the D&C parse's resolved mode.
  *
+ *           <fl_bonus> is the full-length bonus the caller used to choose
+ *           <preset_mode> (cm_tr_FullLengthBonus(); 0. if the mode was not
+ *           chosen here): for J mode *ret_sc is then logsum(JFL + fl_bonus,
+ *           JO) over full-length / other entries. Posteriors use Z.
+ *
  * Returns:  <eslOK> on success; fills <emit_mx>, *ret_sc = Inside Z (bits),
  *           *ret_mode = preset_mode.
  */
@@ -5262,7 +5293,7 @@ int
 cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit,
                         char preset_mode, int pass_idx, CM_TR_HB_EMIT_MX *emit_mx,
                         int *bkind, int *kpin, char *bbmode, char *blmode, char *brmode,
-                        float *ret_sc, char *ret_mode)
+                        float fl_bonus, float *ret_sc, char *ret_mode)
 {
   int      status;
   TR_CKPT_CTX cx;
@@ -5273,6 +5304,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   int      fill_L, fill_R, fill_T;
   float    J0 = IMPOSSIBLE, L0 = IMPOSSIBLE, R0 = IMPOSSIBLE, T0 = IMPOSSIBLE;
   float    Z;
+  float    Jfl = IMPOSSIBLE, Jo = IMPOSSIBLE; /* J root sums over full-length entries / all other J entries (only if fl_bonus != 0.) */
   float ***JA = NULL, ***LA = NULL, ***RA = NULL, ***TAtmp = NULL;
   float ***Jba = NULL, ***Lba = NULL, ***Rba = NULL;
   float ***Jbb = NULL, ***Lbb = NULL, ***Rbb = NULL;
@@ -5355,6 +5387,10 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
     }
     /* fold ROOT_S truncated begin: J/L/R for all v; T only for B states */
     trckpt_tr_root_contrib(&cx, v, JA[v], LA[v], RA[v], &J0, &L0, &R0);
+    if (fl_bonus != 0. && preset_mode == TRMODE_J) { /* split the J root sum for the reported score; L/R contributions discarded */
+      float dL = IMPOSSIBLE, dR = IMPOSSIBLE;
+      trckpt_tr_root_contrib(&cx, v, JA[v], LA[v], RA[v], cm_tr_IsFullLengthEntry(cm, v) ? &Jfl : &Jo, &dL, &dR);
+    }
     if (cm->sttype[v] == B_st && fill_T && cx.Tv[v] && cx.Tv[0]) {
       if (L >= cx.jmin[v] && L <= cx.jmax[v]) {
         int jpv = L - cx.jmin[v];
@@ -5647,7 +5683,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   if (cx.Jeldmax) free(cx.Jeldmax);
   if (cx.Leldmax) free(cx.Leldmax);
   if (cx.Reldmax) free(cx.Reldmax);
-  if (ret_sc)   *ret_sc   = Z;
+  if (ret_sc)   *ret_sc   = (fl_bonus != 0. && preset_mode == TRMODE_J) ? FLogsum(Jfl + fl_bonus, Jo) : Z; /* see cm_tr_FullLengthBonus() */
   if (ret_mode) *ret_mode = preset_mode;
   return eslOK;
 
@@ -6871,6 +6907,9 @@ cm_TrCYKInsideAlign(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   int   fill_L, fill_R, fill_T; /* must we fill in the L, R, and T matrices? */
   int   pty_idx;                /* index for truncation penalty, determined by pass_idx */
   float trpenalty;              /* truncation penalty, differs based on pty_idx and if we're local or global */
+  float    fl_bonus = cm_tr_FullLengthBonus(cm, preset_mode); /* full-length bonus in the mode choice (0. if mode is preset) */
+  float    Jfl = IMPOSSIBLE, Jo = IMPOSSIBLE; /* best J root scores over full-length entries / all other J entries (only if fl_bonus != 0.) */
+  int      Jflb = 0, Job = 0;                 /* entry states of those */
 
   /* the DP matrix */
   float ***Jalpha  = mx->Jdp; /* pointer to the Jalpha DP matrix */
@@ -7333,6 +7372,10 @@ cm_TrCYKInsideAlign(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
 	Jalpha[0][L][L] = sc;
 	Jb = v;
       }
+      if(fl_bonus != 0.) { /* best full-length and best other J entry, for the mode choice below */
+	if(cm_tr_IsFullLengthEntry(cm, v)) { if(sc > Jfl) { Jfl = sc; Jflb = v; } }
+	else                               { if(sc > Jo)  { Jo  = sc; Job  = v; } }
+      }
       /* check if we have a new optimally scoring Left alignment in L matrix */
       if(fill_L) {
 	sc = Lalpha[v][L][L] + trpenalty;
@@ -7391,6 +7434,10 @@ cm_TrCYKInsideAlign(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
     sc   = Jalpha[0][L][L];
     mode = TRMODE_J;
     b    = Jb; 
+    if(fl_bonus != 0.) { /* J's best parse includes the full-length bonus, see cm_tr_FullLengthBonus() */
+      if(NOT_IMPOSSIBLE(Jfl) && Jfl + fl_bonus >= Jo) { sc = Jfl + fl_bonus; b = Jflb; }
+      else                                            { sc = Jo;             b = Job;  }
+    }
     if (fill_L && Lalpha[0][L][L] > sc) { 
       sc   = Lalpha[0][L][L];
       mode = TRMODE_L;
@@ -7534,6 +7581,9 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
   int      do_T_v;                 /* must we fill T matrix deck for state v? */
   int      pty_idx;                /* index for truncation penalty, determined by pass_idx */
   float    trpenalty;              /* truncation penalty, differs based on pty_idx and if we're local or global */
+  float    fl_bonus = cm_tr_FullLengthBonus(cm, preset_mode); /* full-length bonus in the mode choice (0. if mode is preset) */
+  float    Jfl = IMPOSSIBLE, Jo = IMPOSSIBLE; /* best J root scores over full-length entries / all other J entries (only if fl_bonus != 0.) */
+  int      Jflb = 0, Job = 0;                 /* entry states of those */
 
   /* variables used for memory efficient bands */
   /* ptrs to cp9b info, for convenience */
@@ -8580,6 +8630,10 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
 	      Jalpha[0][jp_0][Lp_0] = sc;
 	      Jb = v;
 	    }
+	    if(fl_bonus != 0.) { /* best full-length and best other J entry, for the mode choice below */
+	      if(cm_tr_IsFullLengthEntry(cm, v)) { if(sc > Jfl) { Jfl = sc; Jflb = v; } }
+	      else                               { if(sc > Jo)  { Jo  = sc; Job  = v; } }
+	    }
 	  }
 	  /* check if we have a new optimally scoring Left alignment in L matrix */
 	  if(do_L_v && cp9b->Lvalid[0]) { 
@@ -8644,6 +8698,10 @@ cm_TrCYKInsideAlignHB(CM_t *cm, char *errbuf,  ESL_DSQ *dsq, int L, float size_l
       sc   = Jalpha[0][jp_0][Lp_0];
       mode = TRMODE_J;
       b    = Jb; 
+      if(fl_bonus != 0.) { /* J's best parse includes the full-length bonus, see cm_tr_FullLengthBonus() */
+	if(NOT_IMPOSSIBLE(Jfl) && Jfl + fl_bonus >= Jo) { sc = Jfl + fl_bonus; b = Jflb; }
+	else                                            { sc = Jo;             b = Job;  }
+      }
     }
     if (fill_L && cp9b->Lvalid[0] && Lalpha[0][jp_0][Lp_0] > sc) { 
       sc   = Lalpha[0][jp_0][Lp_0];
@@ -8765,6 +8823,8 @@ cm_TrInsideAlign(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
   int      fill_L, fill_R, fill_T; /* must we fill in the L, R, and T matrices? */
   int      pty_idx;                /* index for truncation penalty, determined by pass_idx */
   float    trpenalty;              /* truncation penalty, differs based on pty_idx and if we're local or global */
+  float    fl_bonus = cm_tr_FullLengthBonus(cm, preset_mode); /* full-length bonus in the mode choice (0. if mode is preset) */
+  float    Jfl = IMPOSSIBLE, Jo = IMPOSSIBLE; /* J root sums over full-length entries / all other J entries (only if fl_bonus != 0.) */
 
   /* the DP matrix */
   float ***Jalpha  = mx->Jdp; /* pointer to the Jalpha DP matrix */
@@ -9093,6 +9153,10 @@ cm_TrInsideAlign(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
     if(NOT_IMPOSSIBLE(trpenalty)) { 
       /* include full length hits in J matrix */
       Jalpha[0][L][L] = FLogsum(Jalpha[0][L][L], Jalpha[v][L][L] + trpenalty);
+      if(fl_bonus != 0.) { /* split the J root sum for the mode choice below; the matrix is unchanged */
+	if(cm_tr_IsFullLengthEntry(cm, v)) Jfl = FLogsum(Jfl, Jalpha[v][L][L] + trpenalty);
+	else                               Jo  = FLogsum(Jo,  Jalpha[v][L][L] + trpenalty);
+      }
       /* include full length hits in L matrix */
       if(fill_L) { 
 	Lalpha[0][L][L] = FLogsum(Lalpha[0][L][L], Lalpha[v][L][L] + trpenalty);
@@ -9126,7 +9190,8 @@ cm_TrInsideAlign(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, 
     mode = TRMODE_T;
   }
   else { /* preset_mode was unknown, max score determines mode */
-    sc   = Jalpha[0][L][L];
+    /* J's score includes the full-length bonus, see cm_tr_FullLengthBonus() */
+    sc   = (fl_bonus != 0.) ? FLogsum(Jfl + fl_bonus, Jo) : Jalpha[0][L][L];
     mode = TRMODE_J;
     if (fill_L && Lalpha[0][L][L] > sc) { 
       sc   = Lalpha[0][L][L];
@@ -9266,6 +9331,8 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
   int      do_T_v;                 /* must we fill T matrix deck for state v?       */
   int      pty_idx;                /* index for truncation penalty, determined by pass_idx */
   float    trpenalty;              /* truncation penalty, differs based on pty_idx and if we're local or global */
+  float    fl_bonus = cm_tr_FullLengthBonus(cm, preset_mode); /* full-length bonus in the mode choice (0. if mode is preset) */
+  float    Jfl = IMPOSSIBLE, Jo = IMPOSSIBLE; /* J root sums over full-length entries / all other J entries (only if fl_bonus != 0.) */
 
   /* ptrs to cp9b info, for convenience */
   CP9Bands_t *cp9b = cm->cp9b;
@@ -10133,6 +10200,10 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
 	  /* include full length hits in J matrix */
 	  if(do_J_v && cp9b->Jvalid[0]) { 
 	    Jalpha[0][jp_0][Lp_0] = FLogsum(Jalpha[0][jp_0][Lp_0], Jalpha[v][jp_v][Lp] + trpenalty);
+	    if(fl_bonus != 0.) { /* split the J root sum for the mode choice below; the matrix is unchanged */
+	      if(cm_tr_IsFullLengthEntry(cm, v)) Jfl = FLogsum(Jfl, Jalpha[v][jp_v][Lp] + trpenalty);
+	      else                               Jo  = FLogsum(Jo,  Jalpha[v][jp_v][Lp] + trpenalty);
+	    }
 	  }
 	  /* include full length hits in L matrix */
 	  if(do_L_v && cp9b->Lvalid[0]) { 
@@ -10172,8 +10243,10 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
     sc = IMPOSSIBLE;
     mode = TRMODE_UNKNOWN;
     
-    if (cp9b->Jvalid[0] && Jalpha[0][jp_0][Lp_0] > sc) {
-      sc   = Jalpha[0][jp_0][Lp_0];
+    /* J's score includes the full-length bonus, see cm_tr_FullLengthBonus() */
+    float Jsc = (fl_bonus != 0.) ? FLogsum(Jfl + fl_bonus, Jo) : Jalpha[0][jp_0][Lp_0];
+    if (cp9b->Jvalid[0] && Jsc > sc) {
+      sc   = Jsc;
       mode = TRMODE_J;
     }
     if (fill_L && cp9b->Lvalid[0] && Lalpha[0][jp_0][Lp_0] > sc) { 
