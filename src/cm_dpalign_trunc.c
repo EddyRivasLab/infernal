@@ -10254,7 +10254,7 @@ cm_TrInsideAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit
     mode = TRMODE_UNKNOWN;
     
     /* J's score includes the full-length bonus, see cm_tr_FullLengthBonus() */
-    float Jsc = (fl_bonus != 0.) ? FLogsum(Jfl + fl_bonus, Jo) : Jalpha[0][jp_0][Lp_0];
+    float Jsc = (! cp9b->Jvalid[0]) ? IMPOSSIBLE : ((fl_bonus != 0.) ? FLogsum(Jfl + fl_bonus, Jo) : Jalpha[0][jp_0][Lp_0]); /* J deck may not exist if ! Jvalid[0] */
     if (cp9b->Jvalid[0] && Jsc > sc) {
       sc   = Jsc;
       mode = TRMODE_J;
