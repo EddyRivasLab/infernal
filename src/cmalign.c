@@ -20,6 +20,7 @@
 
 #include "easel.h"		/* general seq analysis library   */
 #include "esl_alphabet.h"
+#include "esl_dsq.h"
 #include "esl_getopts.h"		
 #include "esl_mpi.h"
 #include "esl_msa.h"
@@ -1138,8 +1139,10 @@ p7ibv_opt_errmsg(const ESL_GETOPTS *go, const CM_t *cm)
  * Incept: EPN, Mon Dec 28 2026 (w/Claude)
  *
  * The error message for the first sequence in <sq_block> with no
- * residues, or NULL if there is none. cmalign can't align an empty
- * sequence (some band derivers would throw in p7_GTrace()), so each
+ * residues, or NULL if there is none. A sequence of only gap,
+ * nonresidue or missing-data symbols counts as having none
+ * (esl_dsq_GetRawLen()). cmalign can't align an empty sequence (some
+ * band derivers would throw in p7_GTrace()), so each
  * master checks every block it reads, before aligning anything in it:
  * serial_master() (serial and threaded), hmm_master() (HMM-only,
  * serial, threaded and MPI) and mpi_master(). MPI workers only see
@@ -1152,8 +1155,8 @@ emptyseq_errmsg(const ESL_SQ_BLOCK *sq_block)
   int         i;
 
   for (i = 0; i < sq_block->count; i++) {
-    if (sq_block->list[i].n == 0) {
-      snprintf(msg, sizeof(msg), "sequence %s has length 0; cmalign cannot align an empty sequence", sq_block->list[i].name);
+    if (esl_dsq_GetRawLen(sq_block->list[i].abc, sq_block->list[i].dsq) == 0) {
+      snprintf(msg, sizeof(msg), "sequence %s has no residues; cmalign cannot align an empty sequence", sq_block->list[i].name);
       return msg;
     }
   }

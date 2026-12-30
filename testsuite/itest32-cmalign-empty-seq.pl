@@ -1,15 +1,22 @@
 #! /usr/bin/perl
 
 # Test that cmalign fails a sequence with no residues with one clear
-# error (exit status 1), on every alignment path, instead of aborting
-# in a band deriver. --p7band and --hmm --p7kmerchain-fbvit used to
-# abort (exit 134) with an exception from p7_GTrace().
+# error (exit status 1) instead of aborting in a band deriver.
+# --p7band and --hmm --p7kmerchain-fbvit used to abort (exit 134) with
+# an exception from p7_GTrace().
+#
+# Sequences: an empty record; records of only nonresidue (*), gap (.)
+# or missing-data (~) symbols. An Easel that rejects . and ~ in
+# unaligned formats fails those two records with a parse error
+# instead, which is also accepted.
 #
 #  1. CM alignment: default, --p7band, serial and threaded.
 #  2. HMM-only alignment: --hmm, --hmm --p7kmerchain --p7kmerchain-fbvit,
 #     serial and threaded.
 #  3. An empty sequence among normal ones: the run fails the same way
 #     and writes no alignment.
+#
+# Not covered: MPI, and sequences with residues and gap symbols mixed.
 #
 # Usage:    ./itest32-cmalign-empty-seq.pl <builddir> <srcdir> <tmpfile prefix>
 # Example:  ./itest32-cmalign-empty-seq.pl ..         ..       tmpfoo
@@ -35,6 +42,9 @@ for my $prog ("cmbuild", "cmalign") {
 my $cm    = "$tmppfx.cm";
 my $empty = "$tmppfx.empty.fa";
 my $mixed = "$tmppfx.mixed.fa";
+my $star  = "$tmppfx.star.fa";
+my $gap   = "$tmppfx.gap.fa";
+my $miss  = "$tmppfx.miss.fa";
 `$builddir/src/cmbuild -F $cm $srcdir/testsuite/trna-2.sto > /dev/null 2>&1`;
 if ($? != 0) { die "FAIL: cmbuild failed\n"; }
 
@@ -46,6 +56,11 @@ print $mfh ">tRNA-1\nGGCAGUAUAGGCCAGUGGAGGCCGUCUGUUUGCUAAGCAGAAGGUGGUGAUUCAACUCC
 print $mfh ">empty\n";
 print $mfh ">tRNA-1b\nGGCAGUAUAGGCCAGUGGAGGCCGUCUGUUUGCUAAGCAGAAGGUGGUGAUUCAACUCCACUUACUGCCU\n";
 close $mfh;
+for my $pair ([$star, "***"], [$gap, "..."], [$miss, "~~~"]) {
+    open(my $fh, ">", $pair->[0]) || die "FAIL: couldn't open $pair->[0]\n";
+    print $fh ">empty\n$pair->[1]\n";
+    close $fh;
+}
 
 for my $cpu ("--cpu 0", "--cpu 2") {
     refused("$cpu",                                         $empty);
@@ -54,15 +69,21 @@ for my $cpu ("--cpu 0", "--cpu 2") {
     refused("$cpu --hmm --p7kmerchain --p7kmerchain-fbvit", $empty);
     refused("$cpu",                                         $mixed);
     refused("$cpu --hmm",                                   $mixed);
+    for my $opts ("$cpu", "$cpu --p7band", "$cpu --hmm --p7kmerchain --p7kmerchain-fbvit") {
+        refused($opts, $star);
+        refused($opts, $gap,  1);
+        refused($opts, $miss, 1);
+    }
 }
 
-unlink $cm, $empty, $mixed;
+unlink $cm, $empty, $mixed, $star, $gap, $miss;
 print "ok\n";
 exit 0;
 
-# cmalign <opts> on <seqfile> must exit 1 with the empty-sequence error and print no alignment
+# cmalign <opts> on <seqfile> must exit 1 with the no-residues error (or, if <parse_ok>,
+# a sequence file parse error) and print no alignment
 sub refused {
-    my ($opts, $seqfile) = @_;
+    my ($opts, $seqfile, $parse_ok) = @_;
     my $out = "$tmppfx.out";
     my $err = "$tmppfx.err";
     `$builddir/src/cmalign $opts $cm $seqfile > $out 2> $err`;
@@ -73,6 +94,8 @@ sub refused {
     unlink $out, $err;
     if (($rc & 127) != 0) { die "FAIL: cmalign $opts on $seqfile crashed (signal " . ($rc & 127) . "):\n$msg"; }
     if (($rc >> 8) != 1)  { die "FAIL: cmalign $opts on $seqfile exited " . ($rc >> 8) . ", expected 1:\n$msg"; }
-    if ($msg !~ /sequence empty has length 0; cmalign cannot align an empty sequence/) { die "FAIL: cmalign $opts on $seqfile: unexpected error:\n$msg"; }
+    my $ok = ($msg =~ /sequence empty has no residues; cmalign cannot align an empty sequence/);
+    if ($parse_ok && $msg =~ /Parse failed \(sequence file/) { $ok = 1; }
+    if (! $ok)            { die "FAIL: cmalign $opts on $seqfile: unexpected error:\n$msg"; }
     if ($outsize)         { die "FAIL: cmalign $opts on $seqfile printed an alignment\n"; }
 }
