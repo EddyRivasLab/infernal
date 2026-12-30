@@ -265,8 +265,8 @@ the sequence name; "length": the length of the sequence; "cm from" and
 "no" if the sequence is not truncated, "5'" if the beginning of the
 sequence truncated 5', "3'" if the end of the sequence is truncated,
 and "5'&3'" if both the beginning and the end are truncated; "bit sc":
-the bit score of the alignment (for a full-length alignment in
-truncated mode it includes the full-length bonus, see
+the bit score of the alignment (in truncated mode, for an alignment
+that is not truncated it includes the full-length bonus, see
 .B --trbonus
 ), "avg pp" the average posterior
 probability of all aligned nucleotides in the alignment; "band calc",
@@ -400,9 +400,18 @@ All sequences in the input file will be assumed to be full length.
 In truncated alignment (the default), add
 .I <x>
 bits to full-length alignments when deciding whether each sequence is
-full length or truncated, and to the reported score of a full-length
-alignment, so that a full-length alignment is treated as 2^x times as
-likely as any single truncated alignment. The default is 4.
+full length or truncated, so that a full-length alignment is treated as
+2^x times as likely as any single truncated alignment. The reported
+score of an alignment that is not truncated (trunc "no") includes the
+bonus on its full-length part, so it is up to
+.I <x>
+bits higher than with
+.B --trbonus 0;
+the parse scores written by
+.B --tfile
+do not include it. The default is 4. No effect on HMM-only alignment
+.RB ( --hmm ,
+or the default for a model with no base pairs).
 .B --trbonus 0
 gives Infernal 1.1's choice, in which full-length and every
 truncated alignment are equally likely before the sequence is seen.

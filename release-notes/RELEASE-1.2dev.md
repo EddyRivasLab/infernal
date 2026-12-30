@@ -199,16 +199,21 @@
    about 6% to about 9%.
    - What changes in the output: the `trunc` label, the `cm from`/`cm
      to` span and the alignment of a sequence whose decision flips, and
-     the `bit sc` of every full-length alignment in truncated mode,
-     which now includes the bonus (up to 4 bits higher than in 1.1,
-     usually close to 4, even when the alignment is unchanged).
-     Truncated alignments' scores are unchanged.
+     the `bit sc` of every alignment labeled `no` (not truncated) in
+     truncated mode, which now includes the bonus on its full-length
+     part (up to 4 bits higher than in 1.1, usually close to 4, even
+     when the alignment is unchanged). Scores of alignments labeled
+     5', 3' or 5'&3' are unchanged, and `--tfile` parse scores do not
+     include the bonus.
    - The new `--trbonus <x>` option sets the bonus in bits;
      `--trbonus 0` restores 1.1's choice between full-length and
      truncated alignment. `--notrunc` is still the
      best choice for sequences known to be full length.
-   - `cmbuild --refine` uses the same default. `cmsearch` and `cmscan`
-     are unchanged.
+   - `cmbuild --refine` uses the same default bonus and has no option
+     to change it (`cmbuild --notrunc` turns truncated alignment off).
+     `cmsearch` and `cmscan` are unchanged, and so is HMM-only
+     alignment (`cmalign --hmm`, the default for models with no base
+     pairs).
    - This changes the truncated alignment model of Kolbe and Eddy
      (2009), in which every fragment, including full length, was
      equally likely a priori.
