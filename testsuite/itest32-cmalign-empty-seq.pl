@@ -85,9 +85,9 @@ for my $cpu ("--cpu 0", "--cpu 2") {
 }
 
 for my $opts ("--cpu 0", "--cpu 0 --hmm") {
-    my $ntmp0 = () = glob("esltmp*");
+    my $ntmp0 = ntmpfiles();
     refused("$opts -o $tmppfx.sto", $twoblk);
-    my $ntmp1 = () = glob("esltmp*");
+    my $ntmp1 = ntmpfiles();
     if ($ntmp1 != $ntmp0) { die "FAIL: cmalign $opts -o on $twoblk left a tmpfile behind\n"; }
     unlink "$tmppfx.sto";
 }
@@ -95,6 +95,15 @@ for my $opts ("--cpu 0", "--cpu 0 --hmm") {
 unlink $cm, $empty, $mixed, $star, $gap, $miss, $twoblk;
 print "ok\n";
 exit 0;
+
+# number of cmalign tmpfiles (esl_tmpfile_named(): "esltmp" + 6 characters) in the cwd;
+# the test harness's own files (<tmpfile prefix>.*) can also start with "esltmp"
+sub ntmpfiles {
+    opendir(my $dh, ".") || die "FAIL: couldn't open cwd\n";
+    my $n = grep { /^esltmp\w{6}$/ } readdir($dh);
+    closedir $dh;
+    return $n;
+}
 
 # cmalign <opts> on <seqfile> must exit 1 with the no-residues error (or, if <parse_ok>,
 # a sequence file parse error) and print nothing but '#' header lines (no alignment, no scores)
