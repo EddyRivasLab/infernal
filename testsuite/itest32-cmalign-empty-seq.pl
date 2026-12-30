@@ -15,6 +15,9 @@
 #     serial and threaded.
 #  3. An empty sequence among normal ones: the run fails the same way
 #     and writes no alignment.
+#  4. An empty sequence in the second block (after 10,000 sequences),
+#     with -o: the run fails before aligning the first block, so no
+#     per-sequence scores are printed and no tmpfile is left behind.
 #
 # Not covered: MPI, and sequences with residues and gap symbols mixed.
 #
@@ -45,6 +48,7 @@ my $mixed = "$tmppfx.mixed.fa";
 my $star  = "$tmppfx.star.fa";
 my $gap   = "$tmppfx.gap.fa";
 my $miss  = "$tmppfx.miss.fa";
+my $twoblk = "$tmppfx.twoblk.fa";
 `$builddir/src/cmbuild -F $cm $srcdir/testsuite/trna-2.sto > /dev/null 2>&1`;
 if ($? != 0) { die "FAIL: cmbuild failed\n"; }
 
@@ -56,6 +60,10 @@ print $mfh ">tRNA-1\nGGCAGUAUAGGCCAGUGGAGGCCGUCUGUUUGCUAAGCAGAAGGUGGUGAUUCAACUCC
 print $mfh ">empty\n";
 print $mfh ">tRNA-1b\nGGCAGUAUAGGCCAGUGGAGGCCGUCUGUUUGCUAAGCAGAAGGUGGUGAUUCAACUCCACUUACUGCCU\n";
 close $mfh;
+open(my $tfh, ">", $twoblk) || die "FAIL: couldn't open $twoblk\n";
+for my $i (1..10000) { print $tfh ">tRNA-$i\nGGCAGUAUAGGCCAGUGGAGGCCGUCUGUUUGCUAAGCAGAAGGUGGUGAUUCAACUCCACUUACUGCCU\n"; }
+print $tfh ">empty\n";
+close $tfh;
 for my $pair ([$star, "***"], [$gap, "..."], [$miss, "~~~"]) {
     open(my $fh, ">", $pair->[0]) || die "FAIL: couldn't open $pair->[0]\n";
     print $fh ">empty\n$pair->[1]\n";
@@ -76,12 +84,20 @@ for my $cpu ("--cpu 0", "--cpu 2") {
     }
 }
 
-unlink $cm, $empty, $mixed, $star, $gap, $miss;
+for my $opts ("--cpu 0", "--cpu 0 --hmm") {
+    my $ntmp0 = () = glob("esltmp*");
+    refused("$opts -o $tmppfx.sto", $twoblk);
+    my $ntmp1 = () = glob("esltmp*");
+    if ($ntmp1 != $ntmp0) { die "FAIL: cmalign $opts -o on $twoblk left a tmpfile behind\n"; }
+    unlink "$tmppfx.sto";
+}
+
+unlink $cm, $empty, $mixed, $star, $gap, $miss, $twoblk;
 print "ok\n";
 exit 0;
 
 # cmalign <opts> on <seqfile> must exit 1 with the no-residues error (or, if <parse_ok>,
-# a sequence file parse error) and print no alignment
+# a sequence file parse error) and print nothing but '#' header lines (no alignment, no scores)
 sub refused {
     my ($opts, $seqfile, $parse_ok) = @_;
     my $out = "$tmppfx.out";
@@ -90,12 +106,13 @@ sub refused {
     my $rc = $?;
     open(my $fh, "<", $err) || die "FAIL: couldn't open $err\n";
     my $msg = join("", <$fh>); close $fh;
-    my $outsize = -s $out;
+    open(my $ofh, "<", $out) || die "FAIL: couldn't open $out\n";
+    my $nbody = grep { ! /^#/ } <$ofh>; close $ofh;
     unlink $out, $err;
     if (($rc & 127) != 0) { die "FAIL: cmalign $opts on $seqfile crashed (signal " . ($rc & 127) . "):\n$msg"; }
     if (($rc >> 8) != 1)  { die "FAIL: cmalign $opts on $seqfile exited " . ($rc >> 8) . ", expected 1:\n$msg"; }
     my $ok = ($msg =~ /sequence empty has no residues; cmalign cannot align an empty sequence/);
     if ($parse_ok && $msg =~ /Parse failed \(sequence file/) { $ok = 1; }
     if (! $ok)            { die "FAIL: cmalign $opts on $seqfile: unexpected error:\n$msg"; }
-    if ($outsize)         { die "FAIL: cmalign $opts on $seqfile printed an alignment\n"; }
+    if ($nbody)           { die "FAIL: cmalign $opts on $seqfile printed $nbody lines of alignment or scores\n"; }
 }
