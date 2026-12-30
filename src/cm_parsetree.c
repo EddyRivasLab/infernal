@@ -4199,7 +4199,7 @@ cm_TrStochasticParsetree(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char prese
 	trpenalty = (cm->flags & CMH_LOCAL_BEGIN) ? cm->trp->l_ptyAA[pty_idx][y] : cm->trp->g_ptyAA[pty_idx][y];
 	if(NOT_IMPOSSIBLE(trpenalty)) Jfl = FLogsum(Jfl, trpenalty + Jalpha[y][L][L]);
       }
-      pA[0] = FLogsum(pA[0], Jfl + sreLOG2(pow(2., fl_bonus) - 1.));
+      pA[0] = FLogsum(pA[0], Jfl + fl_bonus + (float) (log1p(-pow(2., -fl_bonus)) / log(2.))); /* log2(2^b - 1), stable for large b */
     }
     pA[1] = Lalpha[0][L][L]; validA[1] = TRUE; 
     pA[2] = Ralpha[0][L][L]; validA[2] = TRUE; 
@@ -4757,7 +4757,7 @@ cm_TrStochasticParsetreeHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char pre
 	trpenalty = (cm->flags & CMH_LOCAL_BEGIN) ? cm->trp->l_ptyAA[pty_idx][y] : cm->trp->g_ptyAA[pty_idx][y];
 	if(NOT_IMPOSSIBLE(trpenalty)) Jfl = FLogsum(Jfl, trpenalty + Jalpha[y][jp_y][dp_y]);
       }
-      pA[0] = FLogsum(pA[0], Jfl + sreLOG2(pow(2., fl_bonus) - 1.));
+      pA[0] = FLogsum(pA[0], Jfl + fl_bonus + (float) (log1p(-pow(2., -fl_bonus)) / log(2.))); /* log2(2^b - 1), stable for large b */
     }
     if(cp9b->Lvalid[0]) pA[1] = Lalpha[0][jp_0][Lp_0];
     if(cp9b->Rvalid[0]) pA[2] = Ralpha[0][jp_0][Lp_0];

@@ -1720,7 +1720,7 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	      Parsetree_t *tr_m = NULL; char rm = TRMODE_UNKNOWN;
 	      float sc_m = TrCYKDivideAndConquerHB(cm, sq->dsq, sq->L, 0, 1, sq->L, pass_idx, cand[_m273], &rm, &tr_m, cm->cp9b);
 	      /* full-length bonus (cm_tr_FullLengthBonus()); this sees only the best J parse */
-	      if(cand[_m273] == TRMODE_J && tr_m != NULL && tr_m->n > 1 && cm_tr_IsFullLengthEntry(cm, tr_m->state[1])) sc_m += cm_tr_FullLengthBonus(cm, mode);
+	      if(cand[_m273] == TRMODE_J && tr_m != NULL && tr_m->n > 1 && cm_tr_IsFullLengthEntry(cm, tr_m->state[1])) sc_m += cm_tr_FullLengthBonus(cm, TRMODE_UNKNOWN); /* as the full-matrix tier below, which always chooses the mode */
 	      if(sc_m > c_cyk) { c_cyk = sc_m; if(tr_best) FreeParsetree(tr_best); tr_best = tr_m; }
 	      else if(tr_m) FreeParsetree(tr_m);
 	    }
@@ -2672,17 +2672,32 @@ elr_tail_edit(CM_t *cm, CMEmitMap_t *emap, const int *raw, const int *kmin, cons
   return n;
 }
 
+/* elr_parsetree_score(): the parse's own score (ParsetreeScore()) plus, for a
+ * J-mode parse that begins at a full-length entry, the full-length bonus the
+ * mode choice used (cm_tr_FullLengthBonus(cm, <mode>), 0 if <mode> was preset),
+ * so a retry is compared on the same footing as the mode choice. */
+static float
+elr_parsetree_score(CM_t *cm, Parsetree_t *tr, ESL_DSQ *dsq, char mode)
+{
+  char  errbuf2[eslERRBUFSIZE];
+  float psc;
+  if(ParsetreeScore(cm, NULL, errbuf2, tr, dsq, FALSE, &psc, NULL, NULL, NULL, NULL) != eslOK) return -eslINFINITY;
+  if((! tr->is_std) && tr->n > 1 && tr->mode[0] == TRMODE_J && cm_tr_IsFullLengthEntry(cm, tr->state[1]))
+    psc += cm_tr_FullLengthBonus(cm, mode);
+  return psc;
+}
+
 /* elr_consider(): a retry has run with status <status2> and result <*data2>.
  * Keep it iff its parse scores higher than the best so far. The comparison
- * is on the reported parse's own score (ParsetreeScore()), never on
+ * is on the reported parse's own score (elr_parsetree_score(): ParsetreeScore()
+ * plus the full-length bonus where the mode choice used it), never on
  * data->sc: under optimal accuracy data->sc is the Inside score summed over
  * the band, which a different band changes even when the parse is the same.
  * The retry's time is added to <sum> (bands, alignment, total) either way.
  * Returns TRUE if kept. */
 static int
-elr_consider(CM_t *cm, ESL_SQ *sq, int status2, CM_ALNDATA **data2, CM_ALNDATA **best, float *best_psc, double *sum, float *ret_psc)
+elr_consider(CM_t *cm, ESL_SQ *sq, char mode, int status2, CM_ALNDATA **data2, CM_ALNDATA **best, float *best_psc, double *sum, float *ret_psc)
 {
-  char  errbuf2[eslERRBUFSIZE];
   float psc2 = -eslINFINITY;
   int   kept = FALSE;
 
@@ -2690,7 +2705,7 @@ elr_consider(CM_t *cm, ESL_SQ *sq, int status2, CM_ALNDATA **data2, CM_ALNDATA *
     sum[0] += (*data2)->secs_bands;
     sum[1] += (*data2)->secs_aln;
     sum[2] += (*data2)->secs_tot;
-    if(ParsetreeScore(cm, NULL, errbuf2, (*data2)->tr, sq->dsq, FALSE, &psc2, NULL, NULL, NULL, NULL) != eslOK) psc2 = -eslINFINITY;
+    psc2 = elr_parsetree_score(cm, (*data2)->tr, sq->dsq, mode);
     if(psc2 > *best_psc) kept = TRUE;
   }
   if(kept) { cm_alndata_Destroy(*best, FALSE); *best = *data2; *best_psc = psc2; }
@@ -2796,7 +2811,7 @@ DispatchSqAlignment(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, float mxsiz
   if((ntrig = elr_detect(cm, best->tr, eb.raw, L, &el, &nel)) < 0) { status = eslEMEM; goto ERROR; }
   if(ntrig == 0) goto DONE;
 
-  if(ParsetreeScore(cm, NULL, errbuf2, best->tr, sq->dsq, FALSE, &best_psc, NULL, NULL, NULL, NULL) != eslOK) best_psc = -eslINFINITY;
+  best_psc = elr_parsetree_score(cm, best->tr, sq->dsq, mode);
   if((emap = CreateEmitMap(cm)) == NULL) { status = eslEMEM; goto ERROR; }
   ESL_ALLOC(klo, sizeof(int) * (L+1));
   esl_vec_ISet(klo, L+1, 0);
@@ -2828,7 +2843,7 @@ DispatchSqAlignment(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, float mxsiz
     nretry++;
     peak_mb = ESL_MAX(peak_mb, cm->dp_peak_Mb);
     if(data2 != NULL) bandretry |= data2->bandretry;
-    if(elr_consider(cm, sq, status2, &data2, &best, &best_psc, sum, &psc2)) nkept++;
+    if(elr_consider(cm, sq, mode, status2, &data2, &best, &best_psc, sum, &psc2)) nkept++;
   }
   /* R2: native CP9 bands, if R1 was not kept. Skipped when the estimate
    * applies, the topology offered an alternative EL and every estimate
@@ -2839,7 +2854,7 @@ DispatchSqAlignment(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, float mxsiz
     nretry++;
     peak_mb = ESL_MAX(peak_mb, cm->dp_peak_Mb);
     if(data2 != NULL) bandretry |= data2->bandretry;
-    if(elr_consider(cm, sq, status2, &data2, &best, &best_psc, sum, &psc2)) nkept++;
+    if(elr_consider(cm, sq, mode, status2, &data2, &best, &best_psc, sum, &psc2)) nkept++;
   }
 
  DONE:

@@ -3982,7 +3982,8 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *sqfile, CM_t
     else                                       fprintf(ofp, "# random number seed set to:                   %d\n", esl_opt_GetInteger(go, "--seed"));
   }
   if (esl_opt_IsUsed(go, "--notrunc"))   {  fprintf(ofp, "# truncated sequence alignment mode:           off\n"); }
-  if (esl_opt_IsUsed(go, "--trbonus"))   {  fprintf(ofp, "# full-length bonus in truncated alignment:    %g bits\n", esl_opt_GetReal(go, "--trbonus")); }
+  if (esl_opt_IsUsed(go, "--trbonus"))   {  fprintf(ofp, "# full-length bonus in truncated alignment:    %g bits%s\n", esl_opt_GetReal(go, "--trbonus"),
+                                                    esl_opt_GetBoolean(go, "--hmm") ? " [no effect: HMM-only alignment]" : ""); }
   if (esl_opt_IsUsed(go, "--hmm"))       {  fprintf(ofp, "# alignment method:                            p7 HMM only (no CM)%s\n",
                                                     hmm_autoswitched ? " [auto-selected for a 0-basepair CM; --nohmm to use the CM]" : ""); }
   if (hmm_kept_cm_opt != NULL)           {  fprintf(ofp, "# alignment method:                            CM [%s given; the default for a 0-basepair CM is its HMM]\n", hmm_kept_cm_opt); }
