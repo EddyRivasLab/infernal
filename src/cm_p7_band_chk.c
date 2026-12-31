@@ -1594,8 +1594,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
 {
   int   k;
   double pocc;
-  double thresh1 = cp9_AlignThresh1(cp9b->thresh1); /* this path is alignment only */
-  double thresh2 = cp9_AlignThresh2(cp9b->thresh2);
+  double thresh1 = cp9b->thresh1;
+  double thresh2 = cp9b->thresh2;
 
   /* Part 1: sp1/sp2 — leftmost nodes with significant occupancy. */
   k = 1;
