@@ -20,6 +20,7 @@
 
 #include "easel.h"		/* general seq analysis library   */
 #include "esl_alphabet.h"
+#include "esl_dsq.h"
 #include "esl_getopts.h"		
 #include "esl_mpi.h"
 #include "esl_msa.h"
@@ -1134,6 +1135,42 @@ p7ibv_opt_errmsg(const ESL_GETOPTS *go, const CM_t *cm)
   return msg;
 }
 
+/* read_sq_block()
+ * Incept: EPN, Mon Dec 28 2026 (w/Claude)
+ *
+ * Read the next block of complete sequences from <sqfp> into
+ * <sq_block>; return esl_sqfile_ReadBlock()'s status. Fail if any
+ * sequence in the block has no residues (a sequence of only gap,
+ * nonresidue or missing-data symbols counts as having none,
+ * esl_dsq_GetRawLen()): cmalign can't align one, and some band
+ * derivers would throw in p7_GTrace(). Every master reads every block
+ * through here, and a block is read before the previous one is
+ * aligned, so the run fails before anything in that block or the
+ * previous one is aligned. MPI workers only see sequences the master
+ * sent, so they need no check. <in_mpi> is TRUE in an MPI master,
+ * which must fail through mpi_failure() to stop the workers
+ * (brief 26_0821-245).
+ */
+static int
+read_sq_block(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sq_block, int in_mpi)
+{
+  int status;
+  int i;
+
+  status = esl_sqfile_ReadBlock(sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+  if (status != eslOK) return status;
+
+  for (i = 0; i < sq_block->count; i++) {
+    if (esl_dsq_GetRawLen(sq_block->list[i].abc, sq_block->list[i].dsq) == 0) {
+#ifdef HAVE_MPI
+      if (in_mpi) mpi_failure("sequence %s has no residues; cmalign cannot align an empty sequence", sq_block->list[i].name);
+#endif
+      cm_Fail("sequence %s has no residues; cmalign cannot align an empty sequence", sq_block->list[i].name);
+    }
+  }
+  return status;
+}
+
 /* oneblock_errmsg()
  * Incept: EPN, Wed Nov 11 2026 (w/Claude)
  *
@@ -1333,15 +1370,10 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* Read the first block */
   sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-  sstatus = esl_sqfile_ReadBlock(cfg->sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+  sstatus = read_sq_block(cfg->sqfp, sq_block, FALSE);
   nxt_sq_block = sq_block; /* special case of first block read */
 
   while(sstatus == eslOK) { 
-#ifdef HMMER_THREADS
-    if (ncpus > 0) { 
-      for (k = 0; k < infocnt; ++k) esl_threads_AddThread(threadObj, &info[k]);
-    }
-#endif
     sq_block = nxt_sq_block; /* our current sq_block becomes the one we read on the previous iteration */
     sq_block->first_seqidx = nseq_aligned;
     nseq_cur = sq_block->count;
@@ -1363,17 +1395,22 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
      * fine for a while.
      */
     nxt_sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-    sstatus = esl_sqfile_ReadBlock(cfg->sqfp, nxt_sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+    sstatus = read_sq_block(cfg->sqfp, nxt_sq_block, FALSE);
     if(sstatus == eslEOF) { 
       reached_eof = TRUE; /* nxt_sq_block will not have been filled */
       esl_sq_DestroyBlock(nxt_sq_block); 
     }
     if((! reached_eof) && cfg->do_oneblock) cm_Fail("%s", oneblock_errmsg(go));
 
-    /* align the sequences in the block */
+    /* align the sequences in the block; start the worker threads only
+     * now, so a failure above (an empty sequence in the next block,
+     * do_oneblock) exits with no threads running */
 #ifdef HMMER_THREADS
-    if (ncpus > 0)  status = thread_loop(info, errbuf, threadObj, queue, sq_block);
-    else            status = serial_loop(info, errbuf, sq_block, r);
+    if (ncpus > 0) {
+      for (k = 0; k < infocnt; ++k) esl_threads_AddThread(threadObj, &info[k]);
+      status = thread_loop(info, errbuf, threadObj, queue, sq_block);
+    }
+    else status = serial_loop(info, errbuf, sq_block, r);
 #else
     status = serial_loop(info, errbuf, sq_block, r);
 #endif
@@ -2506,7 +2543,7 @@ hmm_master(ESL_GETOPTS *go, struct cfg_s *cfg, CM_t *cm, int ncpus, int nproc)
 
   /* Read the first block; see serial_master() for the block loop's logic */
   sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-  sstatus  = esl_sqfile_ReadBlock(cfg->sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+  sstatus  = read_sq_block(cfg->sqfp, sq_block, hmm_in_mpi);
   if (sstatus == eslEOF) hmm_fatal("No sequences found in %s", cfg->sqfile);
   nxt_sq_block = sq_block;
 
@@ -2516,7 +2553,7 @@ hmm_master(ESL_GETOPTS *go, struct cfg_s *cfg, CM_t *cm, int ncpus, int nproc)
     n = sq_block->count;
 
     nxt_sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-    sstatus = esl_sqfile_ReadBlock(cfg->sqfp, nxt_sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE);
+    sstatus = read_sq_block(cfg->sqfp, nxt_sq_block, hmm_in_mpi);
     if (sstatus == eslEOF) {
       reached_eof = TRUE;
       esl_sq_DestroyBlock(nxt_sq_block);
@@ -3425,7 +3462,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* Read the first block */
   sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-  sstatus = esl_sqfile_ReadBlock(cfg->sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+  sstatus = read_sq_block(cfg->sqfp, sq_block, TRUE);
   nxt_sq_block = sq_block; /* special case of first block read */
 
 #if DEBUGMPI
@@ -3454,7 +3491,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
      * fine for a while.
      */
     nxt_sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-    sstatus = esl_sqfile_ReadBlock(cfg->sqfp, nxt_sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+    sstatus = read_sq_block(cfg->sqfp, nxt_sq_block, TRUE);
     if(sstatus == eslEOF) { 
       reached_eof = TRUE; /* nxt_sq_block will not have been filled */
       esl_sq_DestroyBlock(nxt_sq_block); 
