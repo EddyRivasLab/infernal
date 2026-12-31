@@ -3943,6 +3943,8 @@ extern float FastPairScoreLeftOnlyDegenerate(int K, float *esc, float *left, ESL
 extern int  iFastPairScoreLeftOnlyDegenerate(int K, int *iesc, float *left, ESL_DSQ symr);
 extern float FastPairScoreRightOnlyDegenerate(int K, float *esc, float *right, ESL_DSQ syml);
 extern float iFastPairScoreRightOnlyDegenerate(int K, int *iesc, float *right, ESL_DSQ syml);
+extern int   cm_sq_CheckNonresidue(const ESL_SQ *sq, char *errbuf);
+extern int   cm_msa_CheckNonresidue(const ESL_MSA *msa, char *errbuf);
 extern float  FastPairScoreBothDegenerate(int K, float *esc, float *left, float *right);
 extern int  iFastPairScoreBothDegenerate(int K, int *esc, float *left, float *right);
 extern float FastPairScoreLeftOnlyDegenerate(int K, float *esc, float *left, ESL_DSQ symr);

@@ -651,3 +651,79 @@ revcomp(const ESL_ALPHABET *abc, ESL_SQ *comp, ESL_SQ *sq)
   return status; /* NOTREACHED */
 }
     
+
+/* Function:  cm_sq_CheckNonresidue()
+ * Incept:    EPN, Thu Dec 31 2026 (w/Claude)
+ *
+ * Purpose:   Check that sequence <sq> (digital or text) contains no
+ *            nonresidue '*' symbol, which is not a valid RNA or DNA
+ *            character. Infernal refuses it rather than dropping or
+ *            scoring it: the CM and its filter and band HMMs treat it
+ *            inconsistently (brief 26_0821-248). <sq> may be a window
+ *            of a longer sequence (sq->start > 0); the position
+ *            reported is then in the full sequence's coordinates.
+ *
+ * Returns:   <eslOK> if <sq> has no '*'.
+ *            <eslEFORMAT> if it does, with an error message naming
+ *            the sequence and the position of the first '*' in
+ *            <errbuf>.
+ */
+int
+cm_sq_CheckNonresidue(const ESL_SQ *sq, char *errbuf)
+{
+  int64_t i;
+  int64_t offset = (sq->start > 0) ? sq->start - 1 : 0;
+
+  if (sq->dsq != NULL) {
+    for (i = 1; i <= sq->n; i++)
+      if (esl_abc_XIsNonresidue(sq->abc, sq->dsq[i]))
+        ESL_FAIL(eslEFORMAT, errbuf, "sequence %s has a '*' at position %" PRId64 "; '*' is not a valid RNA or DNA character", sq->name, offset + i);
+  }
+  else if (sq->seq != NULL) {
+    for (i = 0; i < sq->n; i++)
+      if (sq->seq[i] == '*')
+        ESL_FAIL(eslEFORMAT, errbuf, "sequence %s has a '*' at position %" PRId64 "; '*' is not a valid RNA or DNA character", sq->name, offset + i + 1);
+  }
+  return eslOK;
+}
+
+/* Function:  cm_msa_CheckNonresidue()
+ * Incept:    EPN, Thu Dec 31 2026 (w/Claude)
+ *
+ * Purpose:   Check that no row of alignment <msa> (digital or text)
+ *            contains the nonresidue '*' symbol; see
+ *            cm_sq_CheckNonresidue().
+ *
+ * Returns:   <eslOK> if no row has a '*'.
+ *            <eslEFORMAT> if one does, with an error message naming
+ *            the first such row, the alignment column of its first
+ *            '*' and the residue position in the unaligned sequence,
+ *            in <errbuf>.
+ */
+int
+cm_msa_CheckNonresidue(const ESL_MSA *msa, char *errbuf)
+{
+  int     i;
+  int64_t apos;
+  int64_t rpos;
+  int     is_star;
+
+  for (i = 0; i < msa->nseq; i++) {
+    rpos = 0;
+    for (apos = 1; apos <= msa->alen; apos++) {
+      if (msa->flags & eslMSA_DIGITAL) {
+        is_star = esl_abc_XIsNonresidue(msa->abc, msa->ax[i][apos]);
+        if (! esl_abc_XIsGap(msa->abc, msa->ax[i][apos]) && ! esl_abc_XIsMissing(msa->abc, msa->ax[i][apos])) rpos++;
+      }
+      else {
+        is_star = (msa->aseq[i][apos-1] == '*');
+        if (isalpha((int) msa->aseq[i][apos-1]) || is_star) rpos++;
+      }
+      if (is_star)
+        ESL_FAIL(eslEFORMAT, errbuf, "%s%s%salignment row %s has a '*' at column %" PRId64 " (position %" PRId64 " of the sequence); '*' is not a valid RNA or DNA character",
+                 (msa->name != NULL) ? "in " : "", (msa->name != NULL) ? msa->name : "", (msa->name != NULL) ? ", " : "",
+                 msa->sqname[i], apos, rpos);
+    }
+  }
+  return eslOK;
+}
