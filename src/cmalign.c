@@ -983,10 +983,11 @@ maybe_kmerchain_default(ESL_GETOPTS *go, CM_t *cm)
  * the command line, in CM mode only, when the user chose no band, engine
  * or algorithm mode: the same list maybe_kmerchain_default() leaves alone,
  * so --hbanded (typed) is the opt-out. 0-basepair CMs (HMM alignment, or
- * --nohmm) keep CP9 HMM bands, and so does --notrunc: the 20-bit envelope
- * was tuned on truncated alignment, and in local non-truncated alignment
- * it lost up to 14 bits on 6 of 10 SSU rRNA fragments that the full CP9
- * bands align (-g --notrunc did not lose; not measured further).
+ * --nohmm) keep CP9 HMM bands. --notrunc uses the envelope too (brief
+ * 26_0821-246): on full-length sequences it gave the CP9 bands' scores,
+ * 2.3-3.1x faster (brief 26_0821-232); --notrunc is for sequences known
+ * to be full length, and fragments aligned with it lose under either
+ * band method.
  */
 /* TRUE once maybe_cp9env_default() has chosen the CP9 envelope; output_header() reads it */
 static int cp9env_autoselected = FALSE;
@@ -996,7 +997,6 @@ maybe_cp9env_default(ESL_GETOPTS *go, CM_t *cm)
   if (cm->clen < CM_CP9ENV_DEFAULT_MINM || cm->clen > CM_KMERCHAIN_DEFAULT_MINM) return;
   if (CMCountNodetype(cm, MATP_nd) == 0) return;
   if (esl_opt_GetBoolean(go, "--hmm")) return;
-  if (esl_opt_GetBoolean(go, "--notrunc")) return;
   /* as in maybe_kmerchain_default(): the setter tells a typed --hbanded from its default */
   if ((esl_opt_GetSetter(go, "--hbanded") != eslARG_SETBY_DEFAULT && esl_opt_GetBoolean(go, "--hbanded")) ||
       esl_opt_GetBoolean(go, "--nonbanded") ||
