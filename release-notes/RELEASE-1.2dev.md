@@ -287,12 +287,18 @@
      lookup down, which biased its probabilities slightly low and could
      widen the bands. Lookups are now rounded to nearest.
    - Alignment with `--notrunc` uses the envelope too. On full-length
-     rRNA sequences it gave the same alignments as the previous bands
-     (within 0.3 bit), 1.6 to 3.1 times faster. Fragments aligned with
-     `--notrunc` can align differently with the two methods, better or
-     worse; the default truncated alignment is meant for fragments.
-   - `--hbanded` selects the previous bands. Models below CLEN 1000
-     and with no base pairs are unchanged; above CLEN 4000 only the
+     rRNA test sequences it gave the same alignments as the previous
+     bands (within 0.3 bit), 1.6 to 3.1 times faster. In local
+     `--notrunc` alignment of fragments, or of rRNA genes inside long
+     genomic sequence, the two methods can differ, in either direction,
+     and sometimes by a lot: of 100 rRNA genes in 2 to 5 kb of flank on
+     each side, two aligned 53 and 96 bits lower with the envelope,
+     ending 225 and 330 model positions early. `--hbanded` selects the
+     previous bands; the default truncated alignment is meant for
+     fragments.
+   - `--hbanded` selects the previous bands. Bands for models below
+     CLEN 1000 and with no base pairs are not affected by this change;
+     above CLEN 4000 only the
      rounding change above applies. The output header names the band
      method.
 

@@ -114,13 +114,6 @@
 #define DELTA_CP9BANDS_THRESH1      0.02           /* value to increment cp9b->thresh1 by during HMM band tightening */
 #define DELTA_CP9BANDS_THRESH2      0.01           /* value to decrement cp9b->thresh2 by during HMM band tightening */
 
-/* Alignment and search compare node occupancies with the same thresh1
- * and thresh2. Alignment used thresh2 0.999 (and a rescaled tightening
- * range, with a second grid) for part of 1.2's development; brief
- * 26_0821-246 restored DEFAULT_CP9BANDS_THRESH2: on a truncation truth
- * set (full-length sequences cut by known amounts, brief 26_0821-243)
- * 0.98 was as accurate or more, and about 20% faster below CLEN 1000.
- */
 
 /* number of possible integer GC contents, example 40 = 0.40 GC */
 #define GC_SEGMENTS 101

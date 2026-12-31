@@ -159,7 +159,7 @@ cp9_chk_dlogsum(double a, double b)
   /* Rounded table index (brief 26_0821-219). Truncating it, as before, read
    * the table at or below (max - min), so every sum came out low, by up to
    * ~0.5e-3 bit; summed over a sequence this biased the posteriors low, and
-   * at the alignment start/end threshold 0.999 (brief 26_0821-218) the end
+   * at the alignment start/end threshold 0.999 then in use (brief 26_0821-218; 0.98 since brief 26_0821-246) the end
    * nodes' occupancy fell under it, widening the CM bands up to 45x on some
    * CP9-envelope alignments. Rounded, the error is unbiased and half as large. */
   return ((max - min) >= CP9_DLOGSUM_CUTOFF) ? max
