@@ -613,6 +613,8 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   while ((sstatus = esl_sqfile_Read(sqfp, qsq)) == eslOK)
     {
       seq_idx++;
+      /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
+      if (cm_sq_CheckNonresidue(qsq, errbuf) != eslOK) cm_Fail("%s", errbuf);
       esl_stopwatch_Start(w);	                          
 
       fprintf(ofp, "Query:       %s  [L=%ld]\n", qsq->name, (long) qsq->n);
@@ -1442,6 +1444,8 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
       CM_TOPHITS      *th      = NULL;        	/* top-scoring sequence hits                */
 
       seq_idx++;
+      /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
+      if (cm_sq_CheckNonresidue(qsq, errbuf) != eslOK) mpi_failure("%s", errbuf);
       esl_stopwatch_Start(w);	                          
 
       fprintf(ofp, "Query:       %s  [L=%ld]\n", qsq->name, (long) qsq->n);
@@ -1830,6 +1834,8 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
       MSV_BLOCK        block;
 
       seq_idx++;
+      /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
+      if (cm_sq_CheckNonresidue(qsq, errbuf) != eslOK) mpi_failure("%s", errbuf);
       esl_stopwatch_Start(w);
       save_dsq = qsq->dsq;
 
