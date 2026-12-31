@@ -147,6 +147,18 @@ truncated alignment replaces it (add
 for glocal alignment).
 
 .PP
+Truncated alignment treats every sequence as a possible fragment:
+before the sequence is seen, the full-length alignment is just one of
+all the fragments of the model, from any start position to any end
+position, and all of them are equally likely. So
+.B cmalign
+can call a full-length sequence truncated (5', 3' or both), and then
+some of its first or last nucleotides may not be aligned to their
+consensus columns. For sequences known to be full length,
+.B --notrunc
+aligns them as full length.
+
+.PP
 The 
 .BI --mapali " <s>"
 option allows inclusion of the fixed training alignment used to build

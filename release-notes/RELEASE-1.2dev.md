@@ -142,6 +142,22 @@
    purpose, such as rerunning `cmcalibrate` on a calibrated model,
    must add the option.**
 
+ * **`cmalign` is faster with default settings, and its alignments
+   stay close to 1.1.5's.** With default options, `cmalign` used
+   1.9 to 2.8 times less CPU time than 1.1.5 on test sequences of
+   657 Rfam families with CLEN below 1000, and 3.9 times less on
+   held-out and seed SSU and LSU rRNA (CLEN 1000 to 4000). On held-out
+   Rfam seed sequences, aligned whole and with known amounts cut from
+   their ends, 0.2% to 0.6% of alignments differ from 1.1.5's (2% to
+   5% for four rRNA models), and the fraction of residues aligned to
+   their curated column is the same.
+   Besides the changes below, the default tail loss probability for
+   the HMM bands (`--tau`) is now 1e-6 (it was 1e-7). On that
+   benchmark this cut CPU time by 20% to 23% below CLEN 1000, left
+   rRNA alignment time about the same, and did not change accuracy.
+   `cmsearch`, `cmscan` and `cmbuild --refine` keep their own `--tau`
+   defaults.
+
  * **`cmalign` can align whole viral genomes with default settings.**
    In 1.1.5, aligning a SARS-CoV-2 genome (about 30 kb) to a model
    built from one needed about 28 Gb for the HMM band calculation
@@ -235,37 +251,20 @@
    - In truncated alignment (the default), these probabilities decide
      which consensus positions are "likely used" by the alignment, and
      so which truncated alignment modes each part of the model may
-     use. A position now counts as likely used if its probability
-     exceeds 0.999 (it was 0.98), a value tuned on held-out rRNA
-     sequences with the more accurate probabilities.
-   - On a benchmark of 718 Rfam families (6,642 sequence and mode
-     combinations, local and glocal), the fraction of sequences aligned
-     at the score of the unbanded optimal alignment rose from 86.2% to
-     92.5%; 37 scores rose by more than 1 bit and none fell by more
-     than 0.01 bit. On 2,190 held-out rRNA and other sequences of CLEN
-     1000 to 4000, 600 scores changed, 42 rose by more than 1 bit and
-     one fell by 1.07 bits. For models with CLEN above 4000, whose bands
-     come from k-mer matches, only the 0.999 threshold applies, and few
-     alignments change, by small amounts.
+     use. A position counts as likely used if its probability exceeds
+     0.98, as in 1.1.
    - `cmsearch` and `cmscan` keep their thresholds. On a benchmark of
      723 families searched against about 100 Mb, they found the same
      true and false hits; some hit scores changed, almost all by less
      than 1 bit.
    - `cmalign --verbose` reports the `thresh1` and `thresh2` values
      that alignment used, with three decimals.
-   - When the alignment matrices do not fit `--mxsize`, the bands are
-     tightened step by step, and in truncated alignment the "likely
-     used" threshold is lowered with them, now only to 0.9875. On long
-     targets this could leave the bands far too wide: of 100 rRNA genes
-     embedded in 2 to 5 kb of genomic sequence on each side (5.6 to
-     12.7 kb), 43 were refused at the default `--mxsize` and one ran
-     for over 30 minutes (48 refused with `--hbanded`). If the
-     tightest bands still do not fit, `cmalign` now tightens them once
-     more, lowering the threshold from 0.98 to 0.75 as before, and if
-     the matrices still do not fit, uses the checkpointed alignment
-     engine when it fits instead of stopping with an error. 92 of the
-     100 targets now align, each newly aligned one in under a minute;
-     other alignments are unchanged.
+   - When the alignment matrices do not fit `--mxsize` even with the
+     tightest bands, `cmalign` now uses the checkpointed alignment
+     engine if it fits, instead of stopping with an error. Of 100 rRNA
+     genes embedded in 2 to 5 kb of genomic sequence on each side (5.6
+     to 12.7 kb), 92 align at the default `--mxsize`, each in at most
+     about 2 minutes of CPU time.
 
  * **`cmalign` is about twice as fast for SSU and LSU rRNA and other
    models with base pairs and consensus length (CLEN) 1000 to 4000.**
@@ -285,15 +284,17 @@
      alignment engine fits at that tau; that engine is then used.
    - The p7-banded plan 9 HMM Forward/Backward used by this method and
      by the k-mer chain bands (CLEN > 4000) rounded each log-sum table
-     lookup down, which biased its probabilities slightly low; at the
-     new 0.999 threshold this widened the bands of about 1 sequence in
-     150 up to 45-fold. Lookups are now rounded to nearest. Above CLEN
-     4000, 22 of 420 genome alignments changed, by at most 0.33 bit.
+     lookup down, which biased its probabilities slightly low and could
+     widen the bands. Lookups are now rounded to nearest.
+   - Alignment with `--notrunc` uses the envelope too. On full-length
+     rRNA sequences it gave the same alignments as the previous bands
+     (within 0.3 bit), 1.6 to 3.1 times faster. Fragments aligned with
+     `--notrunc` can align differently with the two methods, better or
+     worse; the default truncated alignment is meant for fragments.
    - `--hbanded` selects the previous bands. Models below CLEN 1000
-     and with no base pairs are unchanged, and so is alignment with
-     `--notrunc`; above CLEN 4000 only the rounding change above
-     applies. The output
-     header names the band method.
+     and with no base pairs are unchanged; above CLEN 4000 only the
+     rounding change above applies. The output header names the band
+     method.
 
  * **New `cmalign` band options.** `--p7band` derives the bands for CM
    alignment from the model's profile HMM instead of its plan 9 HMM;
