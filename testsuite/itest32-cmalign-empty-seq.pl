@@ -8,7 +8,8 @@
 # Sequences: an empty record; records of only nonresidue (*), gap (.)
 # or missing-data (~) symbols. An Easel that rejects . and ~ in
 # unaligned formats fails those two records with a parse error
-# instead, which is also accepted.
+# instead, which is also accepted. A '*' record fails with the error
+# for a '*' (itest35 tests that error in full).
 #
 #  1. CM alignment: default, --p7band, serial and threaded.
 #  2. HMM-only alignment: --hmm, --hmm --p7kmerchain --p7kmerchain-fbvit,
@@ -78,7 +79,7 @@ for my $cpu ("--cpu 0", "--cpu 2") {
     refused("$cpu",                                         $mixed);
     refused("$cpu --hmm",                                   $mixed);
     for my $opts ("$cpu", "$cpu --p7band", "$cpu --hmm --p7kmerchain --p7kmerchain-fbvit") {
-        refused($opts, $star);
+        refused($opts, $star, 0, 1);
         refused($opts, $gap,  1);
         refused($opts, $miss, 1);
     }
@@ -106,9 +107,10 @@ sub ntmpfiles {
 }
 
 # cmalign <opts> on <seqfile> must exit 1 with the no-residues error (or, if <parse_ok>,
-# a sequence file parse error) and print nothing but '#' header lines (no alignment, no scores)
+# a sequence file parse error; if <star_ok>, the '*' error) and print nothing but '#'
+# header lines (no alignment, no scores)
 sub refused {
-    my ($opts, $seqfile, $parse_ok) = @_;
+    my ($opts, $seqfile, $parse_ok, $star_ok) = @_;
     my $out = "$tmppfx.out";
     my $err = "$tmppfx.err";
     `$builddir/src/cmalign $opts $cm $seqfile > $out 2> $err`;
@@ -122,6 +124,7 @@ sub refused {
     if (($rc >> 8) != 1)  { die "FAIL: cmalign $opts on $seqfile exited " . ($rc >> 8) . ", expected 1:\n$msg"; }
     my $ok = ($msg =~ /sequence empty has no residues; cmalign cannot align an empty sequence/);
     if ($parse_ok && $msg =~ /Parse failed \(sequence file/) { $ok = 1; }
+    if ($star_ok  && $msg =~ /sequence empty has a '\*' at position 1;/) { $ok = 1; }
     if (! $ok)            { die "FAIL: cmalign $opts on $seqfile: unexpected error:\n$msg"; }
     if ($nbody)           { die "FAIL: cmalign $opts on $seqfile printed $nbody lines of alignment or scores\n"; }
 }
