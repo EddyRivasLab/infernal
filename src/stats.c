@@ -236,6 +236,8 @@ int GetDBInfo (const ESL_ALPHABET *abc, ESL_SQFILE *sqfp, char *errbuf, long *re
   esl_sqfile_SetDigital(sqfp, abc);
   
   while ((status = esl_sqfile_Read(sqfp, sq)) == eslOK) { 
+    /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
+    if (cm_sq_CheckNonresidue(sq, errbuf) != eslOK) { esl_sq_Destroy(sq); free(gc_ct); return eslEFORMAT; }
     nseq++;
     N += sq->n;
     /*printf("new N: %d\n", N);*/
