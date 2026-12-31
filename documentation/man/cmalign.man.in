@@ -506,15 +506,15 @@ only cells within the bands need be allocated.
 Importantly, HMM banding sacrifices the guarantee of determining the
 optimally accurarte or optimal alignment, which will be missed if it
 lies outside the bands. The tau parameter is the amount of probability
-mass considered negligible during HMM band calculation; lower values
+mass considered negligible during HMM band calculation; higher values
 of tau yield greater speedups but also a greater chance of missing the
-optimal alignment. The default tau is 1E-7, determined empirically as
+optimal alignment. The default tau is 1E-6, determined empirically as
 a good tradeoff between sensitivity and speed, though this value can
 be changed with the
 .B --tau " <x>" 
 option. The level of acceleration increases with both the length and
 primary sequence conservation level of the family. For example, with
-the default tau of 1E-7, tRNA models (low primary sequence
+a tau of 1E-7, tRNA models (low primary sequence
 conservation with length of about 75 nucleotides) show about 10X
 acceleration, and SSU bacterial rRNA models (high primary sequence
 conservation with length of about 1500 nucleotides) show about 700X.
@@ -527,7 +527,8 @@ option.
 Set the tail loss probability used during HMM band calculation to
 .I <x>. 
 This is the amount of probability mass within the HMM posterior
-probabilities that is considered negligible. The default value is 1E-7.
+probabilities that is considered negligible. The default value is 1E-6
+(it was 1E-7 in Infernal 1.1).
 In general, higher values will result in greater acceleration, but
 increase the chance of missing the optimal alignment due to the HMM
 bands.
