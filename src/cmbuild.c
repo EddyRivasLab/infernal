@@ -531,6 +531,8 @@ master(const ESL_GETOPTS *go, struct cfg_s *cfg)
 
       if(set_msa_name(go, cfg, errbuf, msa) != eslOK) cm_Fail(errbuf);
       if(msa->name == NULL)                           cm_Fail("Error naming MSA");
+      /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
+      if(cm_msa_CheckNonresidue(msa, errbuf) != eslOK)  cm_Fail("%s", errbuf);
       ncm = 1;     /* default: only build 1 CM for each MSA in alignment file */
 
       if(do_cluster) /* divide input MSA into clusters, and build CM from each cluster */
