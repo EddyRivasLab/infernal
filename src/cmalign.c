@@ -1140,10 +1140,12 @@ p7ibv_opt_errmsg(const ESL_GETOPTS *go, const CM_t *cm)
  *
  * Read the next block of complete sequences from <sqfp> into
  * <sq_block>; return esl_sqfile_ReadBlock()'s status. Fail if any
- * sequence in the block has no residues (a sequence of only gap,
- * nonresidue or missing-data symbols counts as having none,
- * esl_dsq_GetRawLen()): cmalign can't align one, and some band
- * derivers would throw in p7_GTrace(). Every master reads every block
+ * sequence in the block contains the nonresidue '*', which is not a
+ * valid RNA or DNA character (cm_sq_CheckNonresidue(); brief
+ * 26_0821-248), or has no residues (a sequence of only gap or
+ * missing-data symbols counts as having none, esl_dsq_GetRawLen()):
+ * cmalign can't align one, and some band derivers would throw in
+ * p7_GTrace(). Every master reads every block
  * through here, and a block is read before the previous one is
  * aligned, so the run fails before anything in that block or the
  * previous one is aligned. MPI workers only see sequences the master
@@ -1154,13 +1156,20 @@ p7ibv_opt_errmsg(const ESL_GETOPTS *go, const CM_t *cm)
 static int
 read_sq_block(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sq_block, int in_mpi)
 {
-  int status;
-  int i;
+  int  status;
+  int  i;
+  char errbuf[eslERRBUFSIZE];
 
   status = esl_sqfile_ReadBlock(sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
   if (status != eslOK) return status;
 
   for (i = 0; i < sq_block->count; i++) {
+    if (cm_sq_CheckNonresidue(sq_block->list + i, errbuf) != eslOK) {
+#ifdef HAVE_MPI
+      if (in_mpi) mpi_failure("%s", errbuf);
+#endif
+      cm_Fail("%s", errbuf);
+    }
     if (esl_dsq_GetRawLen(sq_block->list[i].abc, sq_block->list[i].dsq) == 0) {
 #ifdef HAVE_MPI
       if (in_mpi) mpi_failure("sequence %s has no residues; cmalign cannot align an empty sequence", sq_block->list[i].name);
@@ -4413,6 +4422,7 @@ map_alignment(const char *msafile, CM_t *cm, int noss_used, char *errbuf, CM_ALN
 
   status = esl_msafile_Read(afp, &msa);
   if (status != eslOK) esl_msafile_ReadFailure(afp, status);
+  if (cm_msa_CheckNonresidue(msa, errbuf) != eslOK) cm_Fail("--mapali alignment %s: %s", msafile, errbuf);
 
   if (! (cm->flags & CMH_CHKSUM))  cm_Fail("CM has no checksum. --mapali unreliable without it.");
   if (! (cm->flags & CMH_MAP))     cm_Fail("CM has no map. --mapali can't work without it.");
