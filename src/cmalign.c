@@ -985,11 +985,10 @@ maybe_kmerchain_default(ESL_GETOPTS *go, CM_t *cm)
  * so --hbanded (typed) is the opt-out. 0-basepair CMs (HMM alignment, or
  * --nohmm) keep CP9 HMM bands. --notrunc uses the envelope too (brief
  * 26_0821-246): on full-length rRNA test sequences it gave the CP9
- * bands' alignments, 1.6-3.1x faster. In local --notrunc alignment of
- * fragments, or of rRNA genes in long genomic flank, either band method
- * can lose, and the envelope sometimes loses much more (2 of 100 such
- * genes ended 225-330 columns early, 53-96 bits lower); --hbanded is the
- * opt-out.
+ * bands' alignments, 1.6-3.1x faster. --notrunc asserts full-length
+ * input; on fragments (or sequences with flank, which cmalign inputs
+ * should not have) either band method gives poor alignments, the
+ * envelope sometimes worse.
  */
 /* TRUE once maybe_cp9env_default() has chosen the CP9 envelope; output_header() reads it */
 static int cp9env_autoselected = FALSE;

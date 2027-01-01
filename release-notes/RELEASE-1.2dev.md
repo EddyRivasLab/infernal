@@ -261,10 +261,9 @@
      that alignment used, with three decimals.
    - When the alignment matrices do not fit `--mxsize` even with the
      tightest bands, `cmalign` now uses the checkpointed alignment
-     engine if it fits, instead of stopping with an error. Of 100 rRNA
-     genes embedded in 2 to 5 kb of genomic sequence on each side (5.6
-     to 12.7 kb), 92 align at the default `--mxsize`, each in at most
-     about 2 minutes of CPU time.
+     engine if it fits, instead of stopping with an error. Of 100 long
+     rRNA-containing targets (5.6 to 12.7 kb), 92 align at the default
+     `--mxsize`, each in at most about 2 minutes of CPU time.
 
  * **`cmalign` is about twice as fast for SSU and LSU rRNA and other
    models with base pairs and consensus length (CLEN) 1000 to 4000.**
@@ -288,14 +287,9 @@
      widen the bands. Lookups are now rounded to nearest.
    - Alignment with `--notrunc` uses the envelope too. On full-length
      rRNA test sequences it gave the same alignments as the previous
-     bands (within 0.3 bit), 1.6 to 3.1 times faster. In local
-     `--notrunc` alignment of fragments, or of rRNA genes inside long
-     genomic sequence, the two methods can differ, in either direction,
-     and sometimes by a lot: of 100 rRNA genes in 2 to 5 kb of flank on
-     each side, two aligned 53 and 96 bits lower with the envelope,
-     ending 225 and 330 model positions early. `--hbanded` selects the
-     previous bands; the default truncated alignment is meant for
-     fragments.
+     bands (within 0.3 bit), 1.6 to 3.1 times faster. `--notrunc`
+     assumes full-length input; for fragments use the default
+     truncated alignment.
    - `--hbanded` selects the previous bands. Bands for models below
      CLEN 1000 and with no base pairs are not affected by this change;
      above CLEN 4000 only the

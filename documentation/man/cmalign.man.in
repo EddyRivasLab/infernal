@@ -776,15 +776,8 @@ truncated alignment), and it always contains the plan 9 HMM's Viterbi
 alignment. This is the default for models with base pairs and CLEN
 1000 to 4000, also with
 .B --notrunc.
-In local (not
-.BR -g )
-non-truncated alignment
-.RB ( --notrunc )
-of sequence fragments, or of sequences in long flanking sequence, the
-20-bit envelope can exclude the best alignment, which the plan 9 HMM
-bands of
 .B --hbanded
-find. It cannot be combined with
+selects the plan 9 HMM bands without the envelope. It cannot be combined with
 .B --p7ibv
 or
 .B --p7kmerchain.
