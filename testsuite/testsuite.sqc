@@ -70,6 +70,7 @@
 1 exercise  itest/evalue-source-modes !testsuite/itest29-evalue-source-modes.pl! @@ !! %OUTFILES%
 1 exercise  itest/cyk-score         !testsuite/itest-cmalign-cyk-score.pl!   @@ !! %OUTFILES%
 1 exercise  itest/empty-seq         !testsuite/itest32-cmalign-empty-seq.pl!   @@ !! %OUTFILES%
+1 exercise  itest/refuse-star       !testsuite/itest35-refuse-star.pl!   @@ !! %OUTFILES%
 1 exercise  itest/brute             @src/itest_brute@
 
 ################################################################

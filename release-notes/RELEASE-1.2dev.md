@@ -382,6 +382,16 @@
    `cmscan` already did (github issue #100). Both programs now read
    sequence files in digital mode, which newer Easel versions require.
 
+ * sequences and alignments containing `*` (the nonresidue symbol,
+   which is not a valid RNA or DNA character) are now refused, with an
+   error naming the sequence or alignment row and the position of the
+   first `*`, by `cmalign` (including `--mapali`), `cmbuild`,
+   `cmsearch`, `cmscan` and `cmcalibrate --gc`. 1.1.5 aligned some
+   such sequences, crashed (segmentation fault) or returned
+   suboptimal alignments on others, built models from such
+   alignments, and `cmsearch` and `cmscan` silently missed hits that
+   contained a `*` (github issue #111).
+
  * consensus structure lines now annotate single-stranded positions
    between top-level stems as `:` (full WUSS notation) instead of `-`
    or `,` (github issue #69).
