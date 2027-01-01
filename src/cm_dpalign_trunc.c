@@ -1322,21 +1322,27 @@ typedef struct tr_ckpt_ctx_s {
   char    *ilsh;               /* [0..2*(L+1)-1] their shadow codes */
   float   *ioterm;             /* [0..ILIR_NROWS*io_tpr-1][0..io_maxdw-1] IL/IR term rows for the Inside/Outside deck helpers, allocated on first use (brief 26_0821-249) */
   float  **ioptr;              /* [0..(2*ILIR_NROWS+1)*io_tpr-1] Outside: each row's J, then L term rows, then the current row's R term rows */
-  int     *ioint;              /* [0..(4*ILIR_NROWS+2)*io_tpr-1] their dp_v ranges, then [0..2*(L+1)-1] v's d band limits at each j */
+  int     *ioint;              /* [0..(4*ILIR_NROWS+2)*io_tpr-1] their dp_v ranges */
   int      io_tpr;             /* max number of term rows per row j: max(3 * max pnum, 2 * MAXCONNECT) */
   int      io_maxdw;           /* largest d band width of any state at any j, the length of a term row */
+  int64_t  io_bytes;           /* bytes of ioterm/ioptr/ioint, counted in cur_bytes while allocated */
+  int     *io_vhdn, *io_vhdx;  /* [0..L] Outside deck: v's d band limits at each j, allocated on first use */
 } TR_CKPT_CTX;
 
-/* Function: trckpt_io_scratch(), trckpt_io_free()
+/* Function: trckpt_io_scratch(), trckpt_io_bands(), trckpt_io_free()
  * Date:     EPN, Thu Dec 31 2026 (w/Claude)
  *
- * Purpose:  Allocate (on first use) and free the term rows and their
- *           index arrays used by the IL/IR blocks of
- *           trckpt_tr_inside_deck() and trckpt_tr_outside_deck(), and
- *           Outside's per-j band arrays, sized from the bands of this
- *           call (brief 26_0821-249). Counted in cur_bytes/peak_bytes
- *           like the other checkpoint scratch; like the HB kernels'
- *           IL/IR scratch, not counted against --mxsize.
+ * Purpose:  trckpt_io_scratch() allocates, on first use, the term rows
+ *           and their index arrays used by the IL/IR blocks of
+ *           trckpt_tr_inside_deck() and trckpt_tr_outside_deck(), sized
+ *           from the bands of this call; trckpt_io_bands() allocates
+ *           Outside's per-j d band arrays (io_vhdn, io_vhdx). Both are
+ *           counted in cur_bytes/peak_bytes like the other checkpoint
+ *           scratch and, like the HB kernels' IL/IR scratch, not
+ *           against --mxsize. trckpt_io_free() frees both; callers free
+ *           them after their last Inside/Outside deck (a later deck call
+ *           would allocate them again) and at cleanup (brief
+ *           26_0821-249).
  */
 static void
 trckpt_io_scratch(TR_CKPT_CTX *cx)
@@ -1350,19 +1356,32 @@ trckpt_io_scratch(TR_CKPT_CTX *cx)
   cx->io_maxdw = ilir_max_dband(cx->cm->cp9b, cx->cm->M);
   nterm = (int64_t) ILIR_NROWS * cx->io_tpr * cx->io_maxdw;
   nptr  = (int64_t) (2 * ILIR_NROWS + 1) * cx->io_tpr;
-  nint  = (int64_t) (4 * ILIR_NROWS + 2) * cx->io_tpr + 2 * (cx->L+1);
+  nint  = (int64_t) (4 * ILIR_NROWS + 2) * cx->io_tpr;
   cx->ioterm = malloc(sizeof(float)   * nterm);
   cx->ioptr  = malloc(sizeof(float *) * nptr);
   cx->ioint  = malloc(sizeof(int)     * nint);
   if (cx->ioterm == NULL || cx->ioptr == NULL || cx->ioint == NULL) cm_Fail("trckpt_io_scratch(): out of memory");
-  cx->cur_bytes += (int64_t) sizeof(float) * nterm + (int64_t) sizeof(float *) * nptr + (int64_t) sizeof(int) * nint;
+  cx->io_bytes   = (int64_t) sizeof(float) * nterm + (int64_t) sizeof(float *) * nptr + (int64_t) sizeof(int) * nint;
+  cx->cur_bytes += cx->io_bytes;
+  if (cx->cur_bytes > cx->peak_bytes) cx->peak_bytes = cx->cur_bytes;
+}
+static void
+trckpt_io_bands(TR_CKPT_CTX *cx)
+{
+  if (cx->io_vhdn != NULL) return;
+  cx->io_vhdn = malloc(sizeof(int) * 2 * (cx->L+1));
+  if (cx->io_vhdn == NULL) cm_Fail("trckpt_io_bands(): out of memory");
+  cx->io_vhdx    = cx->io_vhdn + (cx->L+1);
+  cx->cur_bytes += (int64_t) sizeof(int) * 2 * (cx->L+1);
   if (cx->cur_bytes > cx->peak_bytes) cx->peak_bytes = cx->cur_bytes;
 }
 static void
 trckpt_io_free(TR_CKPT_CTX *cx)
 {
-  free(cx->ioterm); free(cx->ioptr); free(cx->ioint);
-  cx->ioterm = NULL; cx->ioptr = NULL; cx->ioint = NULL;
+  if (cx->ioterm  != NULL) cx->cur_bytes -= cx->io_bytes;
+  if (cx->io_vhdn != NULL) cx->cur_bytes -= (int64_t) sizeof(int) * 2 * (cx->L+1);
+  free(cx->ioterm); free(cx->ioptr); free(cx->ioint); free(cx->io_vhdn);
+  cx->ioterm = NULL; cx->ioptr = NULL; cx->ioint = NULL; cx->io_vhdn = NULL; cx->io_vhdx = NULL; cx->io_bytes = 0;
 }
 
 /* deck = float** of j-rows; row[0] is the start of the contiguous cell block. */
@@ -2236,9 +2255,9 @@ trckpt_tr_outside_deck(TR_CKPT_CTX *cx, int v, float ***Jbb, float ***Lbb, float
      */
     int   *vhdnA, *vhdxA, hdn_v, hdx_v, hdn_y, hdx_y, jn, jx, dn, dx, jsh, dsh;
     float  tsc_yv;
-    trckpt_io_scratch(cx);
-    vhdnA = cx->ioint + (int64_t) (4 * ILIR_NROWS + 2) * cx->io_tpr;
-    vhdxA = vhdnA + (L+1);
+    trckpt_io_bands(cx);
+    vhdnA = cx->io_vhdn;
+    vhdxA = cx->io_vhdx;
     for (jp_v = 0; jp_v <= jmax[v] - jmin[v]; jp_v++) { vhdnA[jp_v] = hd_min(cp9b, v, jp_v); vhdxA[jp_v] = hd_max(cp9b, v, jp_v); }
 
     for (y = cm->plast[v]; y > cm->plast[v] - cm->pnum[v]; y--) {
@@ -3698,7 +3717,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   cx.fill_L = TRUE; cx.fill_R = TRUE;   /* Inside fills all valid modes */
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   /* R-L.3 EL: have_el/el_selfsc are cheap scalars; the data-dependent EL
    * decks/dmax arrays are allocated lazily in Step B/OA below (need L, M). */
   cx.have_el   = (cm->flags & CMH_LOCAL_END) ? TRUE : FALSE;
@@ -3891,6 +3910,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
       }
     }
   }
+  trckpt_io_free(&cx); /* the IL/IR scratch is not used after the last Inside/Outside deck */
   for (v = 0; v < M; v++) {
     if (Jbb[v]) { trckpt_deck_free(&cx, v, Jbb[v]); Jbb[v]=NULL; }
     if (Lbb[v]) { trckpt_deck_free(&cx, v, Lbb[v]); Lbb[v]=NULL; }
@@ -5189,7 +5209,7 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
   cx.bkind = NULL; cx.kpin = NULL; cx.bbmode = cx.blmode = cx.brmode = NULL;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   /* brief 26_0610-079 (R2-L): was hardcoded FALSE (R2 was GLOBAL-only); now
    * live-wired like every other rung-4 checkpointed engine (mirror
    * cm_CheckptTrPostAlignHB/cm_CheckptTrOptAccAlignHB's R-L.5a setup). */
@@ -5416,7 +5436,7 @@ cm_PinTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_inside_deck/trckpt_tr_outside_deck read cx->have_el
@@ -5532,6 +5552,7 @@ if (imx == NULL || omx == NULL) ESL_FAIL(eslEMEM, errbuf, "cm_PinTrPostAlignHB()
     else
       trckpt_tr_outside_deck(&cx, v, omx->Jdp, omx->Ldp, omx->Rdp);
   }
+  trckpt_io_free(&cx); /* the IL/IR scratch is not used after the last Inside/Outside deck */
   /* R-L.5a: EL self-transition, then materialize the real Outside EL deck
    * omx->{J,L,R}dp[cm->M] from the accumulated elbeta (mirror cm_PinPostAlignHB:
    * 2313-2325, 3x per mode).  omx->{J,L,R}dp_mem was already IMPOSSIBLE-filled
@@ -5688,7 +5709,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_inside_deck/trckpt_tr_outside_deck read cx->have_el
@@ -5903,6 +5924,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
       }
     }
   }
+  trckpt_io_free(&cx); /* the IL/IR scratch is not used after the last Inside/Outside deck */
   for (v = 0; v < M; v++) {
     if (Jbb[v]) { trckpt_deck_free(&cx, v, Jbb[v]); Jbb[v]=NULL; }
     if (Lbb[v]) { trckpt_deck_free(&cx, v, Lbb[v]); Lbb[v]=NULL; }
@@ -6358,7 +6380,7 @@ cm_PinTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_li
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = emit_mx->Jl_pp; cx.Ll_pp = emit_mx->Ll_pp; cx.Jr_pp = emit_mx->Jr_pp; cx.Rr_pp = emit_mx->Rr_pp;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_optacc_deck reads cx->have_el/cx->el_endsc/
@@ -6587,7 +6609,7 @@ cm_CheckptTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float siz
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = emit_mx->Jl_pp; cx.Ll_pp = emit_mx->Ll_pp; cx.Jr_pp = emit_mx->Jr_pp; cx.Rr_pp = emit_mx->Rr_pp;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_optacc_deck reads cx->have_el/cx->el_endsc/
