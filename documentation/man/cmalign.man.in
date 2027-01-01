@@ -52,9 +52,7 @@ option.
 .PP
 For models with base pairs and a consensus length (CLEN) of 1000 to
 4000, such as those of SSU and LSU rRNA, the plan 9 HMM band
-calculation is restricted to an envelope, except with
-.B --notrunc
-(see
+calculation is restricted to an envelope (see
 .BR --p7cp9env ):
 for each sequence position, the model positions through which the plan
 9 HMM's best alignment passing there scores within 20 bits of the best
@@ -145,6 +143,18 @@ option for truncated sequences was removed in Infernal 1.2; the default
 truncated alignment replaces it (add
 .B -g
 for glocal alignment).
+
+.PP
+Truncated alignment treats every sequence as a possible fragment:
+before the sequence is seen, the full-length alignment is just one of
+all the fragments of the model, from any start position to any end
+position, and all of them are equally likely. So
+.B cmalign
+can call a full-length sequence truncated (5', 3' or both), and then
+some of its first or last nucleotides may not be aligned to their
+consensus columns. For sequences known to be full length,
+.B --notrunc
+aligns them as full length.
 
 .PP
 The 
@@ -483,10 +493,8 @@ with such a model.
 .TP
 .B --hbanded
 This option is turned on by default for models with a consensus length
-(CLEN) below 1000, for models with zero basepairs aligned with the CM,
-and with
-.B --notrunc
-for CLEN up to 4000. For models with base pairs and CLEN 1000 to 4000 the default bands
+(CLEN) below 1000 and for models with zero basepairs aligned with the CM.
+For models with base pairs and CLEN 1000 to 4000 the default bands
 are calculated in an envelope (see
 .B --p7cp9env),
 and for longer models they are k-mer chain bands (see DESCRIPTION);
@@ -506,15 +514,15 @@ only cells within the bands need be allocated.
 Importantly, HMM banding sacrifices the guarantee of determining the
 optimally accurarte or optimal alignment, which will be missed if it
 lies outside the bands. The tau parameter is the amount of probability
-mass considered negligible during HMM band calculation; lower values
+mass considered negligible during HMM band calculation; higher values
 of tau yield greater speedups but also a greater chance of missing the
-optimal alignment. The default tau is 1E-7, determined empirically as
+optimal alignment. The default tau is 1E-6, determined empirically as
 a good tradeoff between sensitivity and speed, though this value can
 be changed with the
 .B --tau " <x>" 
 option. The level of acceleration increases with both the length and
 primary sequence conservation level of the family. For example, with
-the default tau of 1E-7, tRNA models (low primary sequence
+a tau of 1E-7, tRNA models (low primary sequence
 conservation with length of about 75 nucleotides) show about 10X
 acceleration, and SSU bacterial rRNA models (high primary sequence
 conservation with length of about 1500 nucleotides) show about 700X.
@@ -527,7 +535,8 @@ option.
 Set the tail loss probability used during HMM band calculation to
 .I <x>. 
 This is the amount of probability mass within the HMM posterior
-probabilities that is considered negligible. The default value is 1E-7.
+probabilities that is considered negligible. The default value is 1E-6
+(it was 1E-7 in Infernal 1.1).
 In general, higher values will result in greater acceleration, but
 increase the chance of missing the optimal alignment due to the HMM
 bands.
@@ -765,18 +774,10 @@ comes from a Viterbi (best-path) Forward and Backward calculation over
 the plan 9 HMM, configured as for the band calculation (local ends,
 truncated alignment), and it always contains the plan 9 HMM's Viterbi
 alignment. This is the default for models with base pairs and CLEN
-1000 to 4000, except with
+1000 to 4000, also with
 .B --notrunc.
-With
-.B --notrunc
-it can still be selected with
-.B --p7band --p7cp9env,
-but in local (not
-.BR -g )
-non-truncated alignment of sequence fragments the 20-bit envelope can
-exclude the best alignment, which the plan 9 HMM bands of
 .B --hbanded
-find. It cannot be combined with
+selects the plan 9 HMM bands without the envelope. It cannot be combined with
 .B --p7ibv
 or
 .B --p7kmerchain.

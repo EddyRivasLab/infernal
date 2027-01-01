@@ -179,7 +179,7 @@ static ESL_OPTIONS options[] = {
   { "--nohmm",       eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,        "--hmm", "align 0-basepair CMs with the CM, not the HMM (for CM-only opts)",  2 },
   /* options affecting speed and memory */
   { "--hbanded",     eslARG_NONE, "default: CLEN<1000", NULL, NULL, ACCOPTS,        NULL,                     NULL, "accelerate using CM plan 9 HMM derived bands", 3 },
-  { "--tau",         eslARG_REAL,      "1e-7", NULL, "1e-18<x<1",       NULL,        NULL,            "--nonbanded", "set tail loss prob for HMM bands to <x>",                    3 },
+  { "--tau",         eslARG_REAL,      "1e-6", NULL, "1e-18<x<1",       NULL,        NULL,            "--nonbanded", "set tail loss prob for HMM bands to <x>",                    3 },
   { "--mxsize",      eslARG_REAL,    "1024.0", NULL,      "x>0.",       NULL,        NULL,                     NULL, "set maximum allowable DP matrix size to <x> Mb",             3 },
   { "--fixedtau",    eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,            "--nonbanded", "do not adjust tau (tighten bands) until mx < limit", 3 },
   { "--maxtau",      eslARG_REAL,      "0.05", NULL,   "0<x<0.5",       NULL,        NULL, "--fixedtau,--nonbanded", "set max tau <x> when tightening HMM bands",                  3 },
@@ -984,10 +984,12 @@ maybe_kmerchain_default(ESL_GETOPTS *go, CM_t *cm)
  * the command line, in CM mode only, when the user chose no band, engine
  * or algorithm mode: the same list maybe_kmerchain_default() leaves alone,
  * so --hbanded (typed) is the opt-out. 0-basepair CMs (HMM alignment, or
- * --nohmm) keep CP9 HMM bands, and so does --notrunc: the 20-bit envelope
- * was tuned on truncated alignment, and in local non-truncated alignment
- * it lost up to 14 bits on 6 of 10 SSU rRNA fragments that the full CP9
- * bands align (-g --notrunc did not lose; not measured further).
+ * --nohmm) keep CP9 HMM bands. --notrunc uses the envelope too (brief
+ * 26_0821-246): on full-length rRNA test sequences it gave the CP9
+ * bands' alignments, 1.6-3.1x faster. --notrunc asserts full-length
+ * input; on fragments (or sequences with flank, which cmalign inputs
+ * should not have) either band method gives poor alignments, the
+ * envelope sometimes worse.
  */
 /* TRUE once maybe_cp9env_default() has chosen the CP9 envelope; output_header() reads it */
 static int cp9env_autoselected = FALSE;
@@ -997,7 +999,6 @@ maybe_cp9env_default(ESL_GETOPTS *go, CM_t *cm)
   if (cm->clen < CM_CP9ENV_DEFAULT_MINM || cm->clen > CM_KMERCHAIN_DEFAULT_MINM) return;
   if (CMCountNodetype(cm, MATP_nd) == 0) return;
   if (esl_opt_GetBoolean(go, "--hmm")) return;
-  if (esl_opt_GetBoolean(go, "--notrunc")) return;
   /* as in maybe_kmerchain_default(): the setter tells a typed --hbanded from its default */
   if ((esl_opt_GetSetter(go, "--hbanded") != eslARG_SETBY_DEFAULT && esl_opt_GetBoolean(go, "--hbanded")) ||
       esl_opt_GetBoolean(go, "--nonbanded") ||

@@ -445,7 +445,7 @@ plain_cp9_engine(CM_t *cm, char *errbuf, ESL_SQ *sq, float mxsize, int nmx, int 
  * The default (not p7-banded) path's HMM band calculation with tau
  * tightening, from cm->tau and cm->cp9b's thresholds as they are: the
  * full-matrix or checkpointed CP9 F/B (plain_cp9_engine()), then the
- * ratchet sized with the banded EL estimate, including its second grid
+ * ratchet sized with the banded EL estimate
  * (cp9_[Checkpt]IterateSeq2BandsELBanded()). If the matrix is still too
  * big at the tightest bands and <do_mxesc> is TRUE, keep those bands if
  * the checkpointed engine fits them (the tier selector's tier (b) test,
@@ -1556,8 +1556,8 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	            cm->cp9b->thresh2 = save_thresh2;
 	            status = ratchet_cp9_bands(cm, errbuf, sq, pass_idx, mxsize, doing_search, do_sample, do_post,
 	                                       do_trunc, ckpt_will_run, ckpt_est_mode, do_mxesc);
-	            if(cm_StageVerbose()) fprintf(stderr, "#CP9ENV_EXHAUSTED seq=%s L=%d from=p7keep status=%d tau=%g th2used=%g\n",
-	                                          sq->name, (int) sq->L, status, cm->tau, cp9_AlignThresh2Used(cm->cp9b));
+	            if(cm_StageVerbose()) fprintf(stderr, "#CP9ENV_EXHAUSTED seq=%s L=%d from=p7keep status=%d tau=%g th2=%g\n",
+	                                          sq->name, (int) sq->L, status, cm->tau, cm->cp9b->thresh2);
 	            if(status == eslOK) FreeCP9Bands(p7_cp9b);
 	            else {
 	              FreeCP9Bands(cm->cp9b);
@@ -1598,8 +1598,8 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	          cm->cp9b->thresh2 = save_thresh2;
 	          status = ratchet_cp9_bands(cm, errbuf, sq, pass_idx, mxsize, doing_search, do_sample, do_post,
 					     do_trunc, ckpt_will_run, ckpt_est_mode, do_mxesc);
-	          if(cm_StageVerbose()) fprintf(stderr, "#CP9ENV_EXHAUSTED seq=%s L=%d from=handoff status=%d tau=%g th2used=%g\n",
-	                                        sq->name, (int) sq->L, status, cm->tau, cp9_AlignThresh2Used(cm->cp9b));
+	          if(cm_StageVerbose()) fprintf(stderr, "#CP9ENV_EXHAUSTED seq=%s L=%d from=handoff status=%d tau=%g th2=%g\n",
+	                                        sq->name, (int) sq->L, status, cm->tau, cm->cp9b->thresh2);
 	        }
 	        if(status != eslOK) goto ERROR;
 	      }
@@ -1617,7 +1617,7 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	   * matrices (forward, backward; the posteriors overwrite backward, once
 	   * per sequence, brief 26_0821-218); over --mxsize, calculate the same
 	   * bands checkpointed. */
-	  /* brief 26_0821-220: plus a second grid and, at --mxsize escalation, tier (b) on exhausted bands */
+	  /* brief 26_0821-220: plus, at --mxsize escalation, tier (b) on exhausted bands */
 	  if((status = ratchet_cp9_bands(cm, errbuf, sq, pass_idx, mxsize, doing_search, do_sample, do_post,
 					 do_trunc, ckpt_will_run, ckpt_est_mode, do_mxesc)) != eslOK) goto ERROR;
 	}
@@ -1636,8 +1636,8 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
 	if(w != NULL) esl_stopwatch_Stop(w);
 	secs_bands = (w == NULL) ? 0. : w->elapsed;
 	tau     = cm->tau;
-	thresh1 = cp9_AlignThresh1(cm->cp9b->thresh1); /* the values the start/end predictor used (brief 26_0821-218) */
-	thresh2 = cp9_AlignThresh2Used(cm->cp9b); /* brief 26_0821-220 */
+	thresh1 = cm->cp9b->thresh1;
+	thresh2 = cm->cp9b->thresh2;
 	/* note: we don't set these three if cp9b_valid is TRUE */
 
 	/* brief 26_0821-116: band calculation is done; free its CP9 matrices before
@@ -2246,7 +2246,6 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
   if(cm->cp9b != NULL) { 
     cm->cp9b->thresh1 = save_thresh1;
     cm->cp9b->thresh2 = save_thresh2;
-    cm->cp9b->aln_unscaled = FALSE;
   }
   return eslOK;
 
@@ -2256,7 +2255,6 @@ dispatch_sq_alignment_core(CM_t *cm, char *errbuf, ESL_SQ *sq, int64_t idx, floa
   if(cm->cp9b != NULL) { 
     cm->cp9b->thresh1 = save_thresh1;
     cm->cp9b->thresh2 = save_thresh2;
-    cm->cp9b->aln_unscaled = FALSE;
   }
   if(data != NULL) cm_alndata_Destroy(data, FALSE);
   *ret_data = NULL;

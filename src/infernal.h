@@ -114,24 +114,6 @@
 #define DELTA_CP9BANDS_THRESH1      0.02           /* value to increment cp9b->thresh1 by during HMM band tightening */
 #define DELTA_CP9BANDS_THRESH2      0.01           /* value to decrement cp9b->thresh2 by during HMM band tightening */
 
-/* For alignment (not search), the start/end predictors compare node
- * occupancies with thresh1 and thresh2 rescaled so that they start at
- * these values instead of DEFAULT_CP9BANDS_THRESH{1,2}: thresh2's margin
- * below 1, 1 - thresh2, and thresh1 are multiplied by the same factor at
- * every band tightening step, so with 0.999 thresh2 goes 0.999, 0.9985,
- * ... down to 0.9875. Brief 26_0821-209 chose 0.998 on alignments with
- * row-normalized posteriors; brief 26_0821-218 re-tuned it on the float
- * calculation (0.995 to 0.999; 0.999 best on held-out RNAcentral rRNA and
- * confirmed on rmark4e, seed and non-rRNA panels) and kept thresh1. See
- * cp9_AlignThresh1(), cp9_AlignThresh2(). Search uses cp9b->thresh{1,2}
- * unchanged.
- */
-#ifndef CP9BANDS_ALN_THRESH1
-#define CP9BANDS_ALN_THRESH1        0.01
-#endif
-#ifndef CP9BANDS_ALN_THRESH2
-#define CP9BANDS_ALN_THRESH2        0.999
-#endif
 
 /* number of possible integer GC contents, example 40 = 0.40 GC */
 #define GC_SEGMENTS 101
@@ -861,8 +843,6 @@ typedef struct cp9bands_s {
 
   float thresh1;              /* probability threshold for sp1, ep1 (typically 0.01), 'maybe used' */
   float thresh2;              /* probability threshold for sp2, ep2 (typically 0.98), 'likely used' */
-  int   aln_unscaled;         /* TRUE: alignment compares with thresh1, thresh2 as they are, not rescaled
-                               * (cp9_AlignThresh2()); set by the band tightening's second grid */
 
   int Rmarg_imin;             /* for Right marginal alignments, minimum target sequence position that can align to CM as i */
   int Rmarg_imax;             /* for Right marginal alignments, maximum target sequence position that can align to CM as i */ 
@@ -4009,10 +3989,7 @@ extern int          cp9_GrowHDBands(CP9Bands_t *cp9b, char *errbuf);
 extern int          cp9_ValidateBands(CM_t *cm, char *errbuf, CP9Bands_t *cp9b, int i0, int j0, int do_trunc);
 extern void         cp9_ShiftCMBands(CM_t *cm, int i, int j, int do_trunc);
 extern CP9Bands_t  *cp9_CloneBands(CP9Bands_t *src_cp9b, char *errbuf);
-extern void         cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0, int doing_search);
-extern double       cp9_AlignThresh1(double t1);
-extern double       cp9_AlignThresh2(double t2);
-extern double       cp9_AlignThresh2Used(const CP9Bands_t *cp9b);
+extern void         cp9_PredictStartAndEndPositions(CP9Bands_t *cp9b, int i0, int j0);
 extern void         cp9_PredictStartAndEndPositionsP7B(CP9_MX *pmx, CP9Bands_t *cp9b, int *kmin, int *kmax, int i0, int j0);
 extern int          cp9_MarginalCandidatesFromStartEndPositions(CM_t *cm, CP9Bands_t *cp9b, int pass_idx, char *errbuf);
 extern void         ij2d_bands(CM_t *cm, CP9Bands_t *cp9b, int do_trunc, int debug_level);
