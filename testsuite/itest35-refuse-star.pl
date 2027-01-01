@@ -12,8 +12,8 @@
 #     sequence among normal ones, which writes no alignment.
 #  2. cmalign --mapali: an alignment row with a '*'.
 #  3. cmbuild: a training alignment row with a '*'.
-#  4. cmsearch: a '*' in a target, serial and threaded; the position
-#     is in the full target's coordinates.
+#  4. cmsearch: a '*' in a target past its first 100 kb window, serial
+#     and threaded; the position is in the full target's coordinates.
 #  5. cmscan: a '*' in a query.
 #  6. cmcalibrate --gc: a '*' in the GC-content sequence file.
 #
@@ -57,9 +57,12 @@ if ($? != 0) { die "FAIL: cmbuild failed\n"; }
 writefile($star,  ">t1\n$strna\n");
 writefile($mixed, ">t0\n$trna\n>t1\n$strna\n>t2\n$trna\n");
 
-# target: 3000 nt, then the tRNA with its '*' at 3020, then 3000 nt
-my $flank = "ACGU" x 750;
-writefile($tgt, ">tgt\n$flank$strna$flank\n");
+# target: 150,000 nt, then the tRNA with its '*' at 150,020, then 3000 nt;
+# cmsearch reads windows of at most 100,000 nt, so the '*' is past the
+# first window and its position must be reported in the target's coordinates
+my $flank5 = "ACGU" x 37500;
+my $flank3 = "ACGU" x 750;
+writefile($tgt, ">tgt\n$flank5$strna$flank3\n");
 
 # training alignment: '*' at column 11 of row DE6280 (position 11 of its sequence)
 open(my $ifh, "<", $sto) || die "FAIL: couldn't open $sto\n";
@@ -88,7 +91,7 @@ refused("cmalign --cpu 0 --mapali $ssto $cm $mixed", qr/$msg column 11 \(sequenc
 refused("cmbuild -F $tmppfx.star.cm $ssto", qr/$msg column 11 \(sequence position 11\) of row DE6280 of alignment trna/, 0);
 # 4. cmsearch
 for my $opts ("--cpu 0", "--cpu 2") {
-    refused("cmsearch $opts $ccm $tgt", qr/$msg position 3020 of sequence tgt/, 0);
+    refused("cmsearch $opts $ccm $tgt", qr/$msg position 150020 of sequence tgt/, 0);
 }
 # 5. cmscan
 `cp $ccm $tmppfx.scan.cm; $builddir/src/cmpress -F $tmppfx.scan.cm > /dev/null 2>&1`;
