@@ -844,7 +844,7 @@ serial_loop(WORKER_INFO *info, ESL_SQFILE *dbfp, int64_t *srcL)
   int       prv_pli_ntophits;    /* number of top hits before each cm_Pipeline() */
   int64_t   seq_idx = 0;
   ESL_SQ   *dbsq    = esl_sq_CreateDigital(info->cm->abc);
-  char      errbuf[eslERRBUFSIZE];
+  char     *nrmsg   = NULL;   /* cm_sq_CheckNonresidue()'s message */
 
   wstatus = esl_sqfile_ReadWindow(dbfp, info->pli->maxW, CM_MAX_RESIDUE_COUNT, dbsq);
   seq_idx++;
@@ -859,7 +859,7 @@ serial_loop(WORKER_INFO *info, ESL_SQFILE *dbfp, int64_t *srcL)
   /*printf("SER just read seq %ld (%40s) %10ld..%10ld\n", seq_idx, dbsq->name, dbsq->start, dbsq->end);*/
   while (wstatus == eslOK ) {
     /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
-    if (cm_sq_CheckNonresidue(dbsq, errbuf) != eslOK) cm_Fail("%s", errbuf);
+    if (cm_sq_CheckNonresidue(dbsq, &nrmsg) != eslOK) cm_Fail("%s", nrmsg);
     /* if this is the first window for this sequence, set dbsq->L */
     if(dbsq->start == 1) dbsq->L = srcL[seq_idx-1];
     
@@ -931,7 +931,7 @@ thread_loop(WORKER_INFO *info, ESL_THREADS *obj, ESL_WORK_QUEUE *queue, ESL_SQFI
   ESL_SQ_BLOCK *block;
   void         *newBlock;
   int           prv_block_complete = TRUE; /* in previous block, was the final sequence completed (TRUE), or probably truncated (FALSE)? */
-  char          errbuf[eslERRBUFSIZE];
+  char         *nrmsg = NULL;  /* cm_sq_CheckNonresidue()'s message */
 
   esl_workqueue_Reset(queue);
   esl_threads_WaitForStart(obj);
@@ -971,7 +971,7 @@ thread_loop(WORKER_INFO *info, ESL_THREADS *obj, ESL_WORK_QUEUE *queue, ESL_SQFI
        * which is not a valid RNA/DNA character (brief 26_0821-248) */
       for(i = 0; i < block->count; i++) { 
 	block->list[i].L = srcL[block->first_seqidx + i];
-	if (cm_sq_CheckNonresidue(block->list + i, errbuf) != eslOK) cm_Fail("%s", errbuf);
+	if (cm_sq_CheckNonresidue(block->list + i, &nrmsg) != eslOK) cm_Fail("%s", nrmsg);
       }
     } 
 
@@ -1594,6 +1594,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
   int              mpi_size = 0;                 /* size of the allocated buffer                    */
 
   char             errbuf[eslERRBUFSIZE];        /* for reporting errors */
+  char            *nrmsg = NULL;                 /* cm_sq_CheckNonresidue()'s message */
   int64_t          pkey_idx;                     /* sequence index in SSI */
   int64_t          L;                            /* length of a complete sequence, read from SSI */
   int64_t          seq_from, seq_to;             /* start/end positions of a sequence */
@@ -1690,7 +1691,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
 	  }
 	  free(pkey);
 	  /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
-	  if (cm_sq_CheckNonresidue(dbsq, errbuf) != eslOK) mpi_failure("%s", errbuf); 
+	  if (cm_sq_CheckNonresidue(dbsq, &nrmsg) != eslOK) mpi_failure("%s", nrmsg); 
 
 	  /* tell pipeline we've got a new sequence (this updates info->pli->nres) */
 	  cm_pli_NewSeq(info->pli, dbsq, pkey_idx);

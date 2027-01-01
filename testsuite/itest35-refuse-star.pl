@@ -49,7 +49,7 @@ my $tgt   = "$tmppfx.tgt.fa";
 my $ssto  = "$tmppfx.star.sto";
 my $trna  = "GGCAGUAUAGGCCAGUGGAGGCCGUCUGUUUGCUAAGCAGAAGGUGGUGAUUCAACUCCACUUACUGCCU";
 my $strna = substr($trna, 0, 19) . "*" . substr($trna, 20);   # '*' at position 20
-my $msg   = "'\\*' is not a valid RNA or DNA character";
+my $msg   = "'\\*' is not a valid RNA or DNA character; found at";
 
 `$builddir/src/cmbuild -F $cm $sto > /dev/null 2>&1`;
 if ($? != 0) { die "FAIL: cmbuild failed\n"; }
@@ -79,24 +79,24 @@ writefile($ssto, $alnstr);
 
 # 1. cmalign
 for my $opts ("--cpu 0", "--cpu 2", "--cpu 0 --hmm", "--cpu 0 --p7band") {
-    refused("cmalign $opts $cm $star",  qr/sequence t1 has a '\*' at position 20; $msg/, 1);
-    refused("cmalign $opts $cm $mixed", qr/sequence t1 has a '\*' at position 20; $msg/, 1);
+    refused("cmalign $opts $cm $star",  qr/$msg position 20 of sequence t1/, 1);
+    refused("cmalign $opts $cm $mixed", qr/$msg position 20 of sequence t1/, 1);
 }
 # 2. cmalign --mapali
-refused("cmalign --cpu 0 --mapali $ssto $cm $mixed", qr/alignment row DE6280 has a '\*' at column 11 \(position 11 of the sequence\); $msg/, 1);
+refused("cmalign --cpu 0 --mapali $ssto $cm $mixed", qr/$msg column 11 \(sequence position 11\) of row DE6280 of alignment trna/, 1);
 # 3. cmbuild
-refused("cmbuild -F $tmppfx.star.cm $ssto", qr/alignment row DE6280 has a '\*' at column 11 \(position 11 of the sequence\); $msg/, 0);
+refused("cmbuild -F $tmppfx.star.cm $ssto", qr/$msg column 11 \(sequence position 11\) of row DE6280 of alignment trna/, 0);
 # 4. cmsearch
 for my $opts ("--cpu 0", "--cpu 2") {
-    refused("cmsearch $opts $ccm $tgt", qr/sequence tgt has a '\*' at position 3020; $msg/, 0);
+    refused("cmsearch $opts $ccm $tgt", qr/$msg position 3020 of sequence tgt/, 0);
 }
 # 5. cmscan
 `cp $ccm $tmppfx.scan.cm; $builddir/src/cmpress -F $tmppfx.scan.cm > /dev/null 2>&1`;
 if ($? != 0) { die "FAIL: cmpress failed\n"; }
-refused("cmscan --cpu 0 $tmppfx.scan.cm $star", qr/sequence t1 has a '\*' at position 20; $msg/, 0);
+refused("cmscan --cpu 0 $tmppfx.scan.cm $star", qr/$msg position 20 of sequence t1/, 0);
 # 6. cmcalibrate --gc
 `cp $cm $tmppfx.cal.cm`;
-refused("cmcalibrate --cpu 0 -L 0.01 --gc $star $tmppfx.cal.cm", qr/sequence t1 has a '\*' at position 20; $msg/, 0);
+refused("cmcalibrate --cpu 0 -L 0.01 --gc $star $tmppfx.cal.cm", qr/$msg position 20 of sequence t1/, 0);
 
 unlink $cm, $star, $mixed, $tgt, $ssto, "$tmppfx.star.cm", "$tmppfx.cal.cm";
 unlink glob("$tmppfx.scan.cm*");

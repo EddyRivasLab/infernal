@@ -124,7 +124,7 @@ sub refused {
     if (($rc >> 8) != 1)  { die "FAIL: cmalign $opts on $seqfile exited " . ($rc >> 8) . ", expected 1:\n$msg"; }
     my $ok = ($msg =~ /sequence empty has no residues; cmalign cannot align an empty sequence/);
     if ($parse_ok && $msg =~ /Parse failed \(sequence file/) { $ok = 1; }
-    if ($star_ok  && $msg =~ /sequence empty has a '\*' at position 1;/) { $ok = 1; }
+    if ($star_ok  && $msg =~ /found at position 1 of sequence empty/) { $ok = 1; }
     if (! $ok)            { die "FAIL: cmalign $opts on $seqfile: unexpected error:\n$msg"; }
     if ($nbody)           { die "FAIL: cmalign $opts on $seqfile printed $nbody lines of alignment or scores\n"; }
 }

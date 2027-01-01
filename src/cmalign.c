@@ -1156,19 +1156,19 @@ p7ibv_opt_errmsg(const ESL_GETOPTS *go, const CM_t *cm)
 static int
 read_sq_block(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sq_block, int in_mpi)
 {
-  int  status;
-  int  i;
-  char errbuf[eslERRBUFSIZE];
+  int   status;
+  int   i;
+  char *nrmsg = NULL;   /* cm_sq_CheckNonresidue()'s message */
 
   status = esl_sqfile_ReadBlock(sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
   if (status != eslOK) return status;
 
   for (i = 0; i < sq_block->count; i++) {
-    if (cm_sq_CheckNonresidue(sq_block->list + i, errbuf) != eslOK) {
+    if (cm_sq_CheckNonresidue(sq_block->list + i, &nrmsg) != eslOK) {
 #ifdef HAVE_MPI
-      if (in_mpi) mpi_failure("%s", errbuf);
+      if (in_mpi) mpi_failure("%s", nrmsg);
 #endif
-      cm_Fail("%s", errbuf);
+      cm_Fail("%s", nrmsg);
     }
     if (esl_dsq_GetRawLen(sq_block->list[i].abc, sq_block->list[i].dsq) == 0) {
 #ifdef HAVE_MPI
@@ -1366,7 +1366,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* include the mapali, if nec */
   if((map_file = esl_opt_GetString(go, "--mapali")) != NULL) { 
-    if((status = map_alignment(map_file, cm, esl_opt_GetBoolean(go, "--noss"), errbuf, &map_dataA, &nmap_data, &map_sscons)) != eslOK) cm_Fail(errbuf);
+    if((status = map_alignment(map_file, cm, esl_opt_GetBoolean(go, "--noss"), errbuf, &map_dataA, &nmap_data, &map_sscons)) != eslOK) cm_Fail("%s", errbuf);
     if(esl_opt_GetBoolean(go, "--mapstr") && map_sscons == NULL) cm_Fail("Failed to read SS_cons for --mapstr from %s", map_file);
   }
 
@@ -3456,7 +3456,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* include the mapali, if nec */
   if((map_file = esl_opt_GetString(go, "--mapali")) != NULL) { 
-    if((status = map_alignment(map_file, cm, esl_opt_GetBoolean(go, "--noss"), errbuf, &map_dataA, &nmap_data, &map_sscons)) != eslOK) mpi_failure(errbuf);
+    if((status = map_alignment(map_file, cm, esl_opt_GetBoolean(go, "--noss"), errbuf, &map_dataA, &nmap_data, &map_sscons)) != eslOK) mpi_failure("%s", errbuf);
     if(esl_opt_GetBoolean(go, "--mapstr") && map_sscons == NULL) mpi_failure("Failed to read SS_cons for --mapstr from %s", map_file);
   }
 
@@ -4399,6 +4399,7 @@ static int
 map_alignment(const char *msafile, CM_t *cm, int noss_used, char *errbuf, CM_ALNDATA ***ret_dataA, int *ret_ndata, char **ret_ss)
 {
   int            status;
+  char          *nrmsg     = NULL;  /* cm_msa_CheckNonresidue()'s message */
   ESL_MSAFILE   *afp       = NULL;
   ESL_MSA       *msa       = NULL;
   ESL_ALPHABET  *abc       = (ESL_ALPHABET *) cm->abc; /* removing const'ness to make compiler happy. Safe. */
@@ -4422,7 +4423,14 @@ map_alignment(const char *msafile, CM_t *cm, int noss_used, char *errbuf, CM_ALN
 
   status = esl_msafile_Read(afp, &msa);
   if (status != eslOK) esl_msafile_ReadFailure(afp, status);
-  if (cm_msa_CheckNonresidue(msa, errbuf) != eslOK) cm_Fail("--mapali alignment %s: %s", msafile, errbuf);
+  /* fail through errbuf, so that each caller fails its own way (MPI, HMM-only) */
+  if (cm_msa_CheckNonresidue(msa, &nrmsg) != eslOK) {
+    esl_msa_Destroy(msa);
+    esl_msafile_Close(afp);
+    snprintf(errbuf, eslERRBUFSIZE, "--mapali: %s", nrmsg);  /* may cut off the end of the row name, see cm_sq_CheckNonresidue() */
+    free(nrmsg);
+    return eslEFORMAT;
+  }
 
   if (! (cm->flags & CMH_CHKSUM))  cm_Fail("CM has no checksum. --mapali unreliable without it.");
   if (! (cm->flags & CMH_MAP))     cm_Fail("CM has no map. --mapali can't work without it.");

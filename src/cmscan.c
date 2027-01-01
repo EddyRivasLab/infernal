@@ -492,6 +492,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   ESL_WORK_QUEUE  *queue    = NULL;
 #endif
   char             errbuf[eslERRBUFSIZE];
+  char            *nrmsg = NULL;          /* cm_sq_CheckNonresidue()'s message */
 
   w = esl_stopwatch_Create();
   mw = esl_stopwatch_Create();
@@ -614,7 +615,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
     {
       seq_idx++;
       /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
-      if (cm_sq_CheckNonresidue(qsq, errbuf) != eslOK) cm_Fail("%s", errbuf);
+      if (cm_sq_CheckNonresidue(qsq, &nrmsg) != eslOK) cm_Fail("%s", nrmsg);
       esl_stopwatch_Start(w);	                          
 
       fprintf(ofp, "Query:       %s  [L=%ld]\n", qsq->name, (long) qsq->n);
@@ -1356,6 +1357,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   int              size;
   MPI_Status       mpistatus;
   char             errbuf[eslERRBUFSIZE];
+  char            *nrmsg = NULL;          /* cm_sq_CheckNonresidue()'s message */
   int              in_rc; 
 
   w = esl_stopwatch_Create();
@@ -1445,7 +1447,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
       seq_idx++;
       /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
-      if (cm_sq_CheckNonresidue(qsq, errbuf) != eslOK) mpi_failure("%s", errbuf);
+      if (cm_sq_CheckNonresidue(qsq, &nrmsg) != eslOK) mpi_failure("%s", nrmsg);
       esl_stopwatch_Start(w);	                          
 
       fprintf(ofp, "Query:       %s  [L=%ld]\n", qsq->name, (long) qsq->n);
@@ -1764,6 +1766,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   MPI_Status       mpistatus;
   char             errbuf[eslERRBUFSIZE];
+  char            *nrmsg = NULL;          /* cm_sq_CheckNonresidue()'s message */
 
   READER_INFO     *rinfo = NULL;                 /* arrays of stored MSV info, we don't have to reread for each sequence */
   int64_t          nmodels;                      /* number of models in CM file            */
@@ -1835,7 +1838,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
 
       seq_idx++;
       /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
-      if (cm_sq_CheckNonresidue(qsq, errbuf) != eslOK) mpi_failure("%s", errbuf);
+      if (cm_sq_CheckNonresidue(qsq, &nrmsg) != eslOK) mpi_failure("%s", nrmsg);
       esl_stopwatch_Start(w);
       save_dsq = qsq->dsq;
 
