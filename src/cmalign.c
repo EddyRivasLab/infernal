@@ -20,6 +20,7 @@
 
 #include "easel.h"		/* general seq analysis library   */
 #include "esl_alphabet.h"
+#include "esl_dsq.h"
 #include "esl_getopts.h"		
 #include "esl_mpi.h"
 #include "esl_msa.h"
@@ -179,7 +180,7 @@ static ESL_OPTIONS options[] = {
   { "--nohmm",       eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,        "--hmm", "align 0-basepair CMs with the CM, not the HMM (for CM-only opts)",  2 },
   /* options affecting speed and memory */
   { "--hbanded",     eslARG_NONE, "default: CLEN<1000", NULL, NULL, ACCOPTS,        NULL,                     NULL, "accelerate using CM plan 9 HMM derived bands", 3 },
-  { "--tau",         eslARG_REAL,      "1e-7", NULL, "1e-18<x<1",       NULL,        NULL,            "--nonbanded", "set tail loss prob for HMM bands to <x>",                    3 },
+  { "--tau",         eslARG_REAL,      "1e-6", NULL, "1e-18<x<1",       NULL,        NULL,            "--nonbanded", "set tail loss prob for HMM bands to <x>",                    3 },
   { "--mxsize",      eslARG_REAL,    "1024.0", NULL,      "x>0.",       NULL,        NULL,                     NULL, "set maximum allowable DP matrix size to <x> Mb",             3 },
   { "--fixedtau",    eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,            "--nonbanded", "do not adjust tau (tighten bands) until mx < limit", 3 },
   { "--maxtau",      eslARG_REAL,      "0.05", NULL,   "0<x<0.5",       NULL,        NULL, "--fixedtau,--nonbanded", "set max tau <x> when tightening HMM bands",                  3 },
@@ -984,10 +985,12 @@ maybe_kmerchain_default(ESL_GETOPTS *go, CM_t *cm)
  * the command line, in CM mode only, when the user chose no band, engine
  * or algorithm mode: the same list maybe_kmerchain_default() leaves alone,
  * so --hbanded (typed) is the opt-out. 0-basepair CMs (HMM alignment, or
- * --nohmm) keep CP9 HMM bands, and so does --notrunc: the 20-bit envelope
- * was tuned on truncated alignment, and in local non-truncated alignment
- * it lost up to 14 bits on 6 of 10 SSU rRNA fragments that the full CP9
- * bands align (-g --notrunc did not lose; not measured further).
+ * --nohmm) keep CP9 HMM bands. --notrunc uses the envelope too (brief
+ * 26_0821-246): on full-length rRNA test sequences it gave the CP9
+ * bands' alignments, 1.6-3.1x faster. --notrunc asserts full-length
+ * input; on fragments (or sequences with flank, which cmalign inputs
+ * should not have) either band method gives poor alignments, the
+ * envelope sometimes worse.
  */
 /* TRUE once maybe_cp9env_default() has chosen the CP9 envelope; output_header() reads it */
 static int cp9env_autoselected = FALSE;
@@ -997,7 +1000,6 @@ maybe_cp9env_default(ESL_GETOPTS *go, CM_t *cm)
   if (cm->clen < CM_CP9ENV_DEFAULT_MINM || cm->clen > CM_KMERCHAIN_DEFAULT_MINM) return;
   if (CMCountNodetype(cm, MATP_nd) == 0) return;
   if (esl_opt_GetBoolean(go, "--hmm")) return;
-  if (esl_opt_GetBoolean(go, "--notrunc")) return;
   /* as in maybe_kmerchain_default(): the setter tells a typed --hbanded from its default */
   if ((esl_opt_GetSetter(go, "--hbanded") != eslARG_SETBY_DEFAULT && esl_opt_GetBoolean(go, "--hbanded")) ||
       esl_opt_GetBoolean(go, "--nonbanded") ||
@@ -1133,6 +1135,51 @@ p7ibv_opt_errmsg(const ESL_GETOPTS *go, const CM_t *cm)
   snprintf(msg, sizeof(msg), "%s applies only to --p7ibv bands (--p7band --p7ibv, or --hmm on a model of up to %d consensus columns); remove %s.",
            opt, CM_KMERCHAIN_DEFAULT_MINM, opt);
   return msg;
+}
+
+/* read_sq_block()
+ * Incept: EPN, Mon Dec 28 2026 (w/Claude)
+ *
+ * Read the next block of complete sequences from <sqfp> into
+ * <sq_block>; return esl_sqfile_ReadBlock()'s status. Fail if any
+ * sequence in the block contains the nonresidue '*', which is not a
+ * valid RNA or DNA character (cm_sq_CheckNonresidue(); brief
+ * 26_0821-248), or has no residues (a sequence of only gap or
+ * missing-data symbols counts as having none, esl_dsq_GetRawLen()):
+ * cmalign can't align one, and some band derivers would throw in
+ * p7_GTrace(). Every master reads every block
+ * through here, and a block is read before the previous one is
+ * aligned, so the run fails before anything in that block or the
+ * previous one is aligned. MPI workers only see sequences the master
+ * sent, so they need no check. <in_mpi> is TRUE in an MPI master,
+ * which must fail through mpi_failure() to stop the workers
+ * (brief 26_0821-245).
+ */
+static int
+read_sq_block(ESL_SQFILE *sqfp, ESL_SQ_BLOCK *sq_block, int in_mpi)
+{
+  int   status;
+  int   i;
+  char *nrmsg = NULL;   /* cm_sq_CheckNonresidue()'s message */
+
+  status = esl_sqfile_ReadBlock(sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+  if (status != eslOK) return status;
+
+  for (i = 0; i < sq_block->count; i++) {
+    if (cm_sq_CheckNonresidue(sq_block->list + i, &nrmsg) != eslOK) {
+#ifdef HAVE_MPI
+      if (in_mpi) mpi_failure("%s", nrmsg);
+#endif
+      cm_Fail("%s", nrmsg);
+    }
+    if (esl_dsq_GetRawLen(sq_block->list[i].abc, sq_block->list[i].dsq) == 0) {
+#ifdef HAVE_MPI
+      if (in_mpi) mpi_failure("sequence %s has no residues; cmalign cannot align an empty sequence", sq_block->list[i].name);
+#endif
+      cm_Fail("sequence %s has no residues; cmalign cannot align an empty sequence", sq_block->list[i].name);
+    }
+  }
+  return status;
 }
 
 /* oneblock_errmsg()
@@ -1321,7 +1368,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* include the mapali, if nec */
   if((map_file = esl_opt_GetString(go, "--mapali")) != NULL) { 
-    if((status = map_alignment(map_file, cm, esl_opt_GetBoolean(go, "--noss"), errbuf, &map_dataA, &nmap_data, &map_sscons)) != eslOK) cm_Fail(errbuf);
+    if((status = map_alignment(map_file, cm, esl_opt_GetBoolean(go, "--noss"), errbuf, &map_dataA, &nmap_data, &map_sscons)) != eslOK) cm_Fail("%s", errbuf);
     if(esl_opt_GetBoolean(go, "--mapstr") && map_sscons == NULL) cm_Fail("Failed to read SS_cons for --mapstr from %s", map_file);
   }
 
@@ -1334,15 +1381,10 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* Read the first block */
   sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-  sstatus = esl_sqfile_ReadBlock(cfg->sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+  sstatus = read_sq_block(cfg->sqfp, sq_block, FALSE);
   nxt_sq_block = sq_block; /* special case of first block read */
 
   while(sstatus == eslOK) { 
-#ifdef HMMER_THREADS
-    if (ncpus > 0) { 
-      for (k = 0; k < infocnt; ++k) esl_threads_AddThread(threadObj, &info[k]);
-    }
-#endif
     sq_block = nxt_sq_block; /* our current sq_block becomes the one we read on the previous iteration */
     sq_block->first_seqidx = nseq_aligned;
     nseq_cur = sq_block->count;
@@ -1364,17 +1406,22 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
      * fine for a while.
      */
     nxt_sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-    sstatus = esl_sqfile_ReadBlock(cfg->sqfp, nxt_sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+    sstatus = read_sq_block(cfg->sqfp, nxt_sq_block, FALSE);
     if(sstatus == eslEOF) { 
       reached_eof = TRUE; /* nxt_sq_block will not have been filled */
       esl_sq_DestroyBlock(nxt_sq_block); 
     }
     if((! reached_eof) && cfg->do_oneblock) cm_Fail("%s", oneblock_errmsg(go));
 
-    /* align the sequences in the block */
+    /* align the sequences in the block; start the worker threads only
+     * now, so a failure above (an empty sequence in the next block,
+     * do_oneblock) exits with no threads running */
 #ifdef HMMER_THREADS
-    if (ncpus > 0)  status = thread_loop(info, errbuf, threadObj, queue, sq_block);
-    else            status = serial_loop(info, errbuf, sq_block, r);
+    if (ncpus > 0) {
+      for (k = 0; k < infocnt; ++k) esl_threads_AddThread(threadObj, &info[k]);
+      status = thread_loop(info, errbuf, threadObj, queue, sq_block);
+    }
+    else status = serial_loop(info, errbuf, sq_block, r);
 #else
     status = serial_loop(info, errbuf, sq_block, r);
 #endif
@@ -2507,7 +2554,7 @@ hmm_master(ESL_GETOPTS *go, struct cfg_s *cfg, CM_t *cm, int ncpus, int nproc)
 
   /* Read the first block; see serial_master() for the block loop's logic */
   sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-  sstatus  = esl_sqfile_ReadBlock(cfg->sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+  sstatus  = read_sq_block(cfg->sqfp, sq_block, hmm_in_mpi);
   if (sstatus == eslEOF) hmm_fatal("No sequences found in %s", cfg->sqfile);
   nxt_sq_block = sq_block;
 
@@ -2517,7 +2564,7 @@ hmm_master(ESL_GETOPTS *go, struct cfg_s *cfg, CM_t *cm, int ncpus, int nproc)
     n = sq_block->count;
 
     nxt_sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-    sstatus = esl_sqfile_ReadBlock(cfg->sqfp, nxt_sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE);
+    sstatus = read_sq_block(cfg->sqfp, nxt_sq_block, hmm_in_mpi);
     if (sstatus == eslEOF) {
       reached_eof = TRUE;
       esl_sq_DestroyBlock(nxt_sq_block);
@@ -3411,7 +3458,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* include the mapali, if nec */
   if((map_file = esl_opt_GetString(go, "--mapali")) != NULL) { 
-    if((status = map_alignment(map_file, cm, esl_opt_GetBoolean(go, "--noss"), errbuf, &map_dataA, &nmap_data, &map_sscons)) != eslOK) mpi_failure(errbuf);
+    if((status = map_alignment(map_file, cm, esl_opt_GetBoolean(go, "--noss"), errbuf, &map_dataA, &nmap_data, &map_sscons)) != eslOK) mpi_failure("%s", errbuf);
     if(esl_opt_GetBoolean(go, "--mapstr") && map_sscons == NULL) mpi_failure("Failed to read SS_cons for --mapstr from %s", map_file);
   }
 
@@ -3426,7 +3473,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
 
   /* Read the first block */
   sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-  sstatus = esl_sqfile_ReadBlock(cfg->sqfp, sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+  sstatus = read_sq_block(cfg->sqfp, sq_block, TRUE);
   nxt_sq_block = sq_block; /* special case of first block read */
 
 #if DEBUGMPI
@@ -3455,7 +3502,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
      * fine for a while.
      */
     nxt_sq_block = esl_sq_CreateDigitalBlock(CMALIGN_MAX_NSEQ, cfg->abc);
-    sstatus = esl_sqfile_ReadBlock(cfg->sqfp, nxt_sq_block, -1, -1, /*max_init_window=*/FALSE, FALSE); /* FALSE says: read complete sequences */
+    sstatus = read_sq_block(cfg->sqfp, nxt_sq_block, TRUE);
     if(sstatus == eslEOF) { 
       reached_eof = TRUE; /* nxt_sq_block will not have been filled */
       esl_sq_DestroyBlock(nxt_sq_block); 
@@ -4357,6 +4404,7 @@ static int
 map_alignment(const char *msafile, CM_t *cm, int noss_used, char *errbuf, CM_ALNDATA ***ret_dataA, int *ret_ndata, char **ret_ss)
 {
   int            status;
+  char          *nrmsg     = NULL;  /* cm_msa_CheckNonresidue()'s message */
   ESL_MSAFILE   *afp       = NULL;
   ESL_MSA       *msa       = NULL;
   ESL_ALPHABET  *abc       = (ESL_ALPHABET *) cm->abc; /* removing const'ness to make compiler happy. Safe. */
@@ -4380,6 +4428,14 @@ map_alignment(const char *msafile, CM_t *cm, int noss_used, char *errbuf, CM_ALN
 
   status = esl_msafile_Read(afp, &msa);
   if (status != eslOK) esl_msafile_ReadFailure(afp, status);
+  /* fail through errbuf, so that each caller fails its own way (MPI, HMM-only) */
+  if (cm_msa_CheckNonresidue(msa, &nrmsg) != eslOK) {
+    esl_msa_Destroy(msa);
+    esl_msafile_Close(afp);
+    snprintf(errbuf, eslERRBUFSIZE, "--mapali: %s", nrmsg);  /* may cut off the end of the row name, see cm_sq_CheckNonresidue() */
+    free(nrmsg);
+    return eslEFORMAT;
+  }
 
   if (! (cm->flags & CMH_CHKSUM))  cm_Fail("CM has no checksum. --mapali unreliable without it.");
   if (! (cm->flags & CMH_MAP))     cm_Fail("CM has no map. --mapali can't work without it.");

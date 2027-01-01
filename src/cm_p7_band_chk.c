@@ -159,7 +159,7 @@ cp9_chk_dlogsum(double a, double b)
   /* Rounded table index (brief 26_0821-219). Truncating it, as before, read
    * the table at or below (max - min), so every sum came out low, by up to
    * ~0.5e-3 bit; summed over a sequence this biased the posteriors low, and
-   * at the alignment start/end threshold 0.999 (brief 26_0821-218) the end
+   * at the alignment start/end threshold 0.999 then in use (brief 26_0821-218; 0.98 since brief 26_0821-246) the end
    * nodes' occupancy fell under it, widening the CM bands up to 45x on some
    * CP9-envelope alignments. Rounded, the error is unbiased and half as large. */
   return ((max - min) >= CP9_DLOGSUM_CUTOFF) ? max
@@ -1594,8 +1594,8 @@ cp9_PredictStartAndEndFromPoccF(double *pocc_arr, CP9Bands_t *cp9b, int i0, int 
 {
   int   k;
   double pocc;
-  double thresh1 = cp9_AlignThresh1(cp9b->thresh1); /* this path is alignment only */
-  double thresh2 = cp9_AlignThresh2(cp9b->thresh2);
+  double thresh1 = cp9b->thresh1;
+  double thresh2 = cp9b->thresh2;
 
   /* Part 1: sp1/sp2 — leftmost nodes with significant occupancy. */
   k = 1;

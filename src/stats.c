@@ -224,6 +224,7 @@ int GetDBInfo (const ESL_ALPHABET *abc, ESL_SQFILE *sqfp, char *errbuf, long *re
   double           *gc_ct;
   int               gc;
   int               nseq = 0;
+  char             *nrmsg = NULL;  /* cm_sq_CheckNonresidue()'s message */
   int               all_ambig_flag; /* used to check if curr DB chunk is all ambiguous characters 
 				     * usually Ns, if it is, we don't count it towards the GC content info */
   if (abc       == NULL) ESL_FAIL(eslEINCOMPAT, errbuf, "GetDBInfo(), abc is NULL\n");
@@ -236,6 +237,12 @@ int GetDBInfo (const ESL_ALPHABET *abc, ESL_SQFILE *sqfp, char *errbuf, long *re
   esl_sqfile_SetDigital(sqfp, abc);
   
   while ((status = esl_sqfile_Read(sqfp, sq)) == eslOK) { 
+    /* a '*' is not a valid RNA/DNA character: fail (brief 26_0821-248) */
+    if (cm_sq_CheckNonresidue(sq, &nrmsg) != eslOK) {
+      snprintf(errbuf, eslERRBUFSIZE, "%s", nrmsg);  /* may cut off the end of the sequence name, see cm_sq_CheckNonresidue() */
+      free(nrmsg); esl_sq_Destroy(sq); free(gc_ct);
+      return eslEFORMAT;
+    }
     nseq++;
     N += sq->n;
     /*printf("new N: %d\n", N);*/
