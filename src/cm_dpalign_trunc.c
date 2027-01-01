@@ -1320,7 +1320,69 @@ typedef struct tr_ckpt_ctx_s {
   float  **Jelalpha, **Lelalpha, **Relalpha; /* [0..L][0..eldmax[r]] OptAcc EL prefix-sums (Step OA/TB) */
   float   *ilsc;               /* [0..2*(L+1)-1] IL scratch rows (J, L) for the OptAcc/CYK deck helpers, allocated on first use (brief 26_0821-240) */
   char    *ilsh;               /* [0..2*(L+1)-1] their shadow codes */
+  float   *ioterm;             /* [0..ILIR_NROWS*io_tpr-1][0..io_maxdw-1] IL/IR term rows for the Inside/Outside deck helpers, allocated on first use (brief 26_0821-249) */
+  float  **ioptr;              /* [0..(2*ILIR_NROWS+1)*io_tpr-1] Outside: each row's J, then L term rows, then the current row's R term rows */
+  int     *ioint;              /* [0..(4*ILIR_NROWS+2)*io_tpr-1] their dp_v ranges */
+  int      io_tpr;             /* max number of term rows per row j: max(3 * max pnum, 2 * MAXCONNECT) */
+  int      io_maxdw;           /* largest d band width of any state at any j, the length of a term row */
+  int64_t  io_bytes;           /* bytes of ioterm/ioptr/ioint, counted in cur_bytes while allocated */
+  int     *io_vhdn, *io_vhdx;  /* [0..L] Outside deck: v's d band limits at each j, allocated on first use */
 } TR_CKPT_CTX;
+
+/* Function: trckpt_io_scratch(), trckpt_io_bands(), trckpt_io_free()
+ * Date:     EPN, Thu Dec 31 2026 (w/Claude)
+ *
+ * Purpose:  trckpt_io_scratch() allocates, on first use, the term rows
+ *           and their index arrays used by the IL/IR blocks of
+ *           trckpt_tr_inside_deck() and trckpt_tr_outside_deck(), sized
+ *           from the bands of this call; trckpt_io_bands() allocates
+ *           Outside's per-j d band arrays (io_vhdn, io_vhdx). Both are
+ *           counted in cur_bytes/peak_bytes like the other checkpoint
+ *           scratch and, like the HB kernels' IL/IR scratch, not
+ *           against --mxsize. trckpt_io_free() frees both; callers free
+ *           them after their last Inside/Outside deck (a later deck call
+ *           would allocate them again) and at cleanup (brief
+ *           26_0821-249).
+ */
+static void
+trckpt_io_scratch(TR_CKPT_CTX *cx)
+{
+  int     v, maxpnum = 1;
+  int64_t nterm, nptr, nint;
+
+  if (cx->ioterm != NULL) return;
+  for (v = 0; v < cx->cm->M; v++) maxpnum = ESL_MAX(maxpnum, cx->cm->pnum[v]);
+  cx->io_tpr   = ESL_MAX(3 * maxpnum, 2 * MAXCONNECT);
+  cx->io_maxdw = ilir_max_dband(cx->cm->cp9b, cx->cm->M);
+  nterm = (int64_t) ILIR_NROWS * cx->io_tpr * cx->io_maxdw;
+  nptr  = (int64_t) (2 * ILIR_NROWS + 1) * cx->io_tpr;
+  nint  = (int64_t) (4 * ILIR_NROWS + 2) * cx->io_tpr;
+  cx->ioterm = malloc(sizeof(float)   * nterm);
+  cx->ioptr  = malloc(sizeof(float *) * nptr);
+  cx->ioint  = malloc(sizeof(int)     * nint);
+  if (cx->ioterm == NULL || cx->ioptr == NULL || cx->ioint == NULL) cm_Fail("trckpt_io_scratch(): out of memory");
+  cx->io_bytes   = (int64_t) sizeof(float) * nterm + (int64_t) sizeof(float *) * nptr + (int64_t) sizeof(int) * nint;
+  cx->cur_bytes += cx->io_bytes;
+  if (cx->cur_bytes > cx->peak_bytes) cx->peak_bytes = cx->cur_bytes;
+}
+static void
+trckpt_io_bands(TR_CKPT_CTX *cx)
+{
+  if (cx->io_vhdn != NULL) return;
+  cx->io_vhdn = malloc(sizeof(int) * 2 * (cx->L+1));
+  if (cx->io_vhdn == NULL) cm_Fail("trckpt_io_bands(): out of memory");
+  cx->io_vhdx    = cx->io_vhdn + (cx->L+1);
+  cx->cur_bytes += (int64_t) sizeof(int) * 2 * (cx->L+1);
+  if (cx->cur_bytes > cx->peak_bytes) cx->peak_bytes = cx->cur_bytes;
+}
+static void
+trckpt_io_free(TR_CKPT_CTX *cx)
+{
+  if (cx->ioterm  != NULL) cx->cur_bytes -= cx->io_bytes;
+  if (cx->io_vhdn != NULL) cx->cur_bytes -= (int64_t) sizeof(int) * 2 * (cx->L+1);
+  free(cx->ioterm); free(cx->ioptr); free(cx->ioint); free(cx->io_vhdn);
+  cx->ioterm = NULL; cx->ioptr = NULL; cx->ioint = NULL; cx->io_vhdn = NULL; cx->io_vhdx = NULL; cx->io_bytes = 0;
+}
 
 /* deck = float** of j-rows; row[0] is the start of the contiguous cell block. */
 static float **
@@ -1635,108 +1697,187 @@ trckpt_tr_inside_deck(TR_CKPT_CTX *cx, int v,
     return;
   }
 
-  if (cm->sttype[v] == IL_st) { /* ML: see above */
-    for (j = jmin[v]; j <= jmax[v]; j++) {
-      jp_v = j - jmin[v];
-      yvalid_ct = 0; j_sdr = j - sdr;
-      for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++)
-        if ((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset;
-      for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-        i = j - d + 1;
-        dp_v = d - hd_min(cp9b, v, jp_v);
-        /* J and L */
-        if (do_J_v || do_L_v) {
-          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-            yoffset = yvalidA[yvalid_idx];
-            y = cm->cfirst[v] + yoffset;
-            do_J_y = Jv[y]; do_L_y = (Lv[y] && fill_L);
-            if (do_J_y || do_L_y) {
-              jp_y_sdr = j - jmin[y] - sdr;
-              if ((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) {
-                dp_y_sd = d - sd - hd_min(cp9b, y, jp_y_sdr);
-                if (do_J_v && do_J_y) Jav[jp_v][dp_v] = FLogsum(Jav[jp_v][dp_v], JA(y)[jp_y_sdr][dp_y_sd] + tsc_v[yoffset]);
-                if (do_L_v && do_L_y) Lav[jp_v][dp_v] = FLogsum(Lav[jp_v][dp_v], LA(y)[jp_y_sdr][dp_y_sd] + tsc_v[yoffset]);
-              }
+  if (cm->sttype[v] == IL_st) {
+    /* IL states can self transit: in the J and L decks a cell (j,d)
+     * depends on (j,d-1). As in cm_TrInsideAlignHB(): for each j, the
+     * other children's terms go into term rows (for y { for d { } }),
+     * then each cell's FLogsum()s are done in a serial pass over d in
+     * the old order, with the self term at its place among the
+     * children, so the result is identical to the old for j { for d {
+     * for y { } } } order. The serial passes of up to ILIR_NROWS rows
+     * are interleaved. The R deck has no self transition, so there each
+     * child is FLogsum'd into the cells directly (brief 26_0821-249).
+     */
+    int    j0, nr, r, k, maxw, yself_idx, vhdn, vhdx, dn, dx, dpn, dpx;
+    int    yhdnA[MAXCONNECT], yhdxA[MAXCONNECT];
+    int    rhdn[ILIR_NROWS], rw[ILIR_NROWS], rself[ILIR_NROWS];
+    int    rnJ[ILIR_NROWS], rnL[ILIR_NROWS], rsJ[ILIR_NROWS], rsL[ILIR_NROWS];
+    float *rJ[ILIR_NROWS][MAXCONNECT], *rL[ILIR_NROWS][MAXCONNECT];
+    int    rJn[ILIR_NROWS][MAXCONNECT], rJx[ILIR_NROWS][MAXCONNECT], rLn[ILIR_NROWS][MAXCONNECT], rLx[ILIR_NROWS][MAXCONNECT];
+    float  tsc_self = 0., sc;
+    float **Jay, **Lay, **Ray;
+    int    maxdw;
+    float *termA;
+
+    trckpt_io_scratch(cx);
+    maxdw = cx->io_maxdw;
+    termA = cx->ioterm;
+    for (j0 = jmin[v]; j0 <= jmax[v]; j0 += nr) {
+      nr   = ESL_MIN(ILIR_NROWS, jmax[v] - j0 + 1);
+      maxw = 0;
+      for (r = 0; r < nr; r++) {
+        j    = j0 + r;
+        jp_v = j - jmin[v];
+        yvalid_ct = 0; yself_idx = -1; j_sdr = j - sdr;
+        vhdn = hd_min(cp9b, v, jp_v);
+        vhdx = hd_max(cp9b, v, jp_v);
+        rhdn[r] = vhdn;
+        rw[r]   = vhdx - vhdn + 1;
+        maxw    = ESL_MAX(maxw, rw[r]);
+        for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++)
+          if ((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) {
+            if (y == v) yself_idx = yvalid_ct;
+            yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset;
+          }
+        rself[r] = (yself_idx >= 0) ? TRUE : FALSE;
+        if (yself_idx >= 0) tsc_self = tsc_v[yvalidA[yself_idx]];
+        rnJ[r] = rnL[r] = rsJ[r] = rsL[r] = 0;
+        for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+          if (yvalid_idx == yself_idx) { rsJ[r] = rnJ[r]; rsL[r] = rnL[r]; continue; } /* the self term goes after rs{J,L}[r] terms */
+          yoffset = yvalidA[yvalid_idx];
+          y = cm->cfirst[v] + yoffset;
+          do_J_y = Jv[y]; do_L_y = (Lv[y] && fill_L); do_R_y = (Rv[y] && fill_R);
+          Jay = JA(y); Lay = LA(y); Ray = RA(y);
+          jp_y_sdr = j - jmin[y] - sdr;
+          /* J and L: vhdn <= d <= vhdx and yhdn <= d-sd <= yhdx */
+          dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd);
+          dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
+          if (dn <= dx) {
+            dpn = dn - vhdn; dpx = dx - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+            ESL_DASSERT1((dpx - dpn < maxdw && rnJ[r] + rnL[r] < 2 * MAXCONNECT));
+            if (do_J_v && do_J_y) {
+              k = r * 2 * MAXCONNECT + rnJ[r] + rnL[r];
+              ilir_termrow(termA + (int64_t) k * maxdw + dpn, Jay[jp_y_sdr] + dp_y_sd, dpx-dpn+1, tsc_v[yoffset]);
+              rJ[r][rnJ[r]] = termA + (int64_t) k * maxdw; rJn[r][rnJ[r]] = dpn; rJx[r][rnJ[r]] = dpx; rnJ[r]++;
+            }
+            if (do_L_v && do_L_y) {
+              k = r * 2 * MAXCONNECT + rnJ[r] + rnL[r];
+              ilir_termrow(termA + (int64_t) k * maxdw + dpn, Lay[jp_y_sdr] + dp_y_sd, dpx-dpn+1, tsc_v[yoffset]);
+              rL[r][rnL[r]] = termA + (int64_t) k * maxdw; rLn[r][rnL[r]] = dpn; rLx[r][rnL[r]] = dpx; rnL[r]++;
             }
           }
-          if (do_J_v) { Jav[jp_v][dp_v] += esc_v[dsq[i]]; Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE); }
-          if (do_L_v) { Lav[jp_v][dp_v] = (d >= 2) ? Lav[jp_v][dp_v] + esc_v[dsq[i]] : esc_v[dsq[i]]; Lav[jp_v][dp_v] = ESL_MAX(Lav[jp_v][dp_v], IMPOSSIBLE); }
-          i--;
+          /* R: IL is silent in R mode, so d and dp_y, not d-sd */
+          if (do_R_v && (do_J_y || do_R_y)) {
+            dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]);
+            dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
+            if (dn <= dx) {
+              dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+              if (do_J_y) ilir_rowlogsum(Rav[jp_v] + dpn, Jay[jp_y_sdr] + dp_y, dx-dn+1, tsc_v[yoffset]);
+              if (do_R_y) ilir_rowlogsum(Rav[jp_v] + dpn, Ray[jp_y_sdr] + dp_y, dx-dn+1, tsc_v[yoffset]);
+            }
+          }
         }
-        /* R separately */
-        if (do_R_v) {
-          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-            yoffset = yvalidA[yvalid_idx];
-            y = cm->cfirst[v] + yoffset;
-            do_R_y = (Rv[y] && fill_R); do_J_y = Jv[y];
-            if ((do_J_y || do_R_y) && (y != v)) {
-              jp_y_sdr = j - jmin[y] - sdr;
-              if ((d) >= hd_min(cp9b, y, jp_y_sdr) && (d) <= hd_max(cp9b, y, jp_y_sdr)) {
-                dp_y = d - hd_min(cp9b, y, jp_y_sdr);
-                if (do_J_y) Rav[jp_v][dp_v] = FLogsum(Rav[jp_v][dp_v], JA(y)[jp_y_sdr][dp_y] + tsc_v[yoffset]);
-                if (do_R_y) Rav[jp_v][dp_v] = FLogsum(Rav[jp_v][dp_v], RA(y)[jp_y_sdr][dp_y] + tsc_v[yoffset]);
+        if (do_R_v) for (dp_v = 0; dp_v < rw[r]; dp_v++) Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE);
+      }
+      /* J and L: the serial passes over d of the nr rows, interleaved */
+      if (do_J_v || do_L_v) {
+        for (dp_v = 0; dp_v < maxw; dp_v++) {
+          for (r = 0; r < nr; r++) {
+            if (dp_v >= rw[r]) continue;
+            j    = j0 + r;
+            jp_v = j - jmin[v];
+            d    = rhdn[r] + dp_v;
+            i    = j - d + 1;
+            if (do_J_v) {
+              sc = Jav[jp_v][dp_v];
+              for (k = 0; k < rnJ[r]; k++) {
+                if (k == rsJ[r] && rself[r] && dp_v > 0) sc = FLogsum(sc, Jav[jp_v][dp_v-1] + tsc_self); /* d-sd is in v's band only if dp_v > 0 */
+                if (dp_v >= rJn[r][k] && dp_v <= rJx[r][k]) sc = FLogsum(sc, rJ[r][k][dp_v]);
               }
+              if (rsJ[r] == rnJ[r] && rself[r] && dp_v > 0) sc = FLogsum(sc, Jav[jp_v][dp_v-1] + tsc_self);
+              sc += esc_v[dsq[i]];
+              Jav[jp_v][dp_v] = ESL_MAX(sc, IMPOSSIBLE);
+            }
+            if (do_L_v) {
+              sc = Lav[jp_v][dp_v];
+              for (k = 0; k < rnL[r]; k++) {
+                if (k == rsL[r] && rself[r] && dp_v > 0) sc = FLogsum(sc, Lav[jp_v][dp_v-1] + tsc_self);
+                if (dp_v >= rLn[r][k] && dp_v <= rLx[r][k]) sc = FLogsum(sc, rL[r][k][dp_v]);
+              }
+              if (rsL[r] == rnL[r] && rself[r] && dp_v > 0) sc = FLogsum(sc, Lav[jp_v][dp_v-1] + tsc_self);
+              sc = (d >= 2) ? sc + esc_v[dsq[i]] : esc_v[dsq[i]];
+              Lav[jp_v][dp_v] = ESL_MAX(sc, IMPOSSIBLE);
             }
           }
-          Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE);
         }
       }
     }
     return;
   }
 
-  if (cm->sttype[v] == IR_st) { /* MR: see above */
-    /* J and R (use j_sdr) */
+  if (cm->sttype[v] == IR_st) {
+    /* IR states can self transit, but a J or R cell (j,d) depends only
+     * on (j-1,d-1), which is complete before we start on row j (IR
+     * cannot self transit in L mode). So, as in cm_TrInsideAlignHB(),
+     * for each j we FLogsum the children, v included, in ascending
+     * order with the for y { for d { } } nesting, then add the
+     * emission; each cell gets the same FLogsum()s in the same order
+     * (brief 26_0821-249).
+     */
+    int    vhdn, vhdx, dn, dx, dpn;
+    int    yhdnA[MAXCONNECT], yhdxA[MAXCONNECT];
+    float **Jay, **Lay, **Ray;
     if (do_J_v || do_R_v) {
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v];
         yvalid_ct = 0; j_sdr = j - sdr;
+        vhdn = hd_min(cp9b, v, jp_v);
+        vhdx = hd_max(cp9b, v, jp_v);
         for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++)
-          if ((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) yvalidA[yvalid_ct++] = yoffset;
-        for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-          dp_v = d - hd_min(cp9b, v, jp_v);
-          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-            yoffset = yvalidA[yvalid_idx];
-            y = cm->cfirst[v] + yoffset;
-            do_J_y = Jv[y]; do_R_y = (Rv[y] && fill_R);
-            if (do_J_y || do_R_y) {
-              jp_y_sdr = j - jmin[y] - sdr;
-              if ((d-sd) >= hd_min(cp9b, y, jp_y_sdr) && (d-sd) <= hd_max(cp9b, y, jp_y_sdr)) {
-                dp_y_sd = d - sd - hd_min(cp9b, y, jp_y_sdr);
-                if (do_J_v && do_J_y) Jav[jp_v][dp_v] = FLogsum(Jav[jp_v][dp_v], JA(y)[jp_y_sdr][dp_y_sd] + tsc_v[yoffset]);
-                if (do_R_v && do_R_y) Rav[jp_v][dp_v] = FLogsum(Rav[jp_v][dp_v], RA(y)[jp_y_sdr][dp_y_sd] + tsc_v[yoffset]);
-              }
-            }
-          }
+          if ((j_sdr) >= jmin[y] && ((j_sdr) <= jmax[y])) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j_sdr - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j_sdr - jmin[y]); yvalidA[yvalid_ct++] = yoffset; }
+        for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+          yoffset = yvalidA[yvalid_idx];
+          y = cm->cfirst[v] + yoffset;
+          do_J_y = Jv[y]; do_R_y = (Rv[y] && fill_R);
+          Jay = JA(y); Ray = RA(y);
+          jp_y_sdr = j - jmin[y] - sdr;
+          dn = ESL_MAX(vhdn, yhdnA[yvalid_idx] + sd);
+          dx = ESL_MIN(vhdx, yhdxA[yvalid_idx] + sd);
+          if (dn > dx) continue;
+          dpn = dn - vhdn; dp_y_sd = dn - sd - yhdnA[yvalid_idx];
+          if (do_J_v && do_J_y) ilir_rowlogsum(Jav[jp_v] + dpn, Jay[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset]);
+          if (do_R_v && do_R_y) ilir_rowlogsum(Rav[jp_v] + dpn, Ray[jp_y_sdr] + dp_y_sd, dx-dn+1, tsc_v[yoffset]);
+        }
+        for (d = vhdn, dp_v = 0; d <= vhdx; d++, dp_v++) {
           if (do_J_v) { Jav[jp_v][dp_v] += esc_v[dsq[j]]; Jav[jp_v][dp_v] = ESL_MAX(Jav[jp_v][dp_v], IMPOSSIBLE); }
           if (do_R_v) { Rav[jp_v][dp_v] = (d >= 2) ? Rav[jp_v][dp_v] + esc_v[dsq[j]] : esc_v[dsq[j]]; Rav[jp_v][dp_v] = ESL_MAX(Rav[jp_v][dp_v], IMPOSSIBLE); }
         }
       }
     }
-    /* L separately (use j) */
+    /* L separately (use j); no self transit in L mode */
     if (do_L_v) {
       for (j = jmin[v]; j <= jmax[v]; j++) {
         jp_v = j - jmin[v];
         yvalid_ct = 0;
+        vhdn = hd_min(cp9b, v, jp_v);
+        vhdx = hd_max(cp9b, v, jp_v);
         for (y = cm->cfirst[v], yoffset = 0; y < (cm->cfirst[v] + cm->cnum[v]); y++, yoffset++)
-          if (j >= jmin[y] && j <= jmax[y]) yvalidA[yvalid_ct++] = yoffset;
-        for (d = hd_min(cp9b, v, jp_v); d <= hd_max(cp9b, v, jp_v); d++) {
-          dp_v = d - hd_min(cp9b, v, jp_v);
-          for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
-            yoffset = yvalidA[yvalid_idx];
-            y = cm->cfirst[v] + yoffset;
-            do_L_y = (Lv[y] && fill_L); do_J_y = Jv[y];
-            if ((do_J_y || do_L_y) && (y != v)) {
-              jp_y = j - jmin[y];
-              if ((d) >= hd_min(cp9b, y, jp_y) && (d) <= hd_max(cp9b, y, jp_y)) {
-                dp_y = d - hd_min(cp9b, y, jp_y);
-                if (do_J_y) Lav[jp_v][dp_v] = FLogsum(Lav[jp_v][dp_v], JA(y)[jp_y][dp_y] + tsc_v[yoffset]);
-                if (do_L_y) Lav[jp_v][dp_v] = FLogsum(Lav[jp_v][dp_v], LA(y)[jp_y][dp_y] + tsc_v[yoffset]);
-              }
-            }
-          }
-          Lav[jp_v][dp_v] = ESL_MAX(Lav[jp_v][dp_v], IMPOSSIBLE);
+          if (j >= jmin[y] && j <= jmax[y]) { yhdnA[yvalid_ct] = hd_min(cp9b, y, j - jmin[y]); yhdxA[yvalid_ct] = hd_max(cp9b, y, j - jmin[y]); yvalidA[yvalid_ct++] = yoffset; }
+        for (yvalid_idx = 0; yvalid_idx < yvalid_ct; yvalid_idx++) {
+          yoffset = yvalidA[yvalid_idx];
+          y = cm->cfirst[v] + yoffset;
+          if (y == v) continue;
+          do_L_y = (Lv[y] && fill_L); do_J_y = Jv[y];
+          Jay = JA(y); Lay = LA(y);
+          jp_y = j - jmin[y];
+          dn = ESL_MAX(vhdn, yhdnA[yvalid_idx]);
+          dx = ESL_MIN(vhdx, yhdxA[yvalid_idx]);
+          if (dn > dx) continue;
+          dpn = dn - vhdn; dp_y = dn - yhdnA[yvalid_idx];
+          if (do_J_y) ilir_rowlogsum(Lav[jp_v] + dpn, Jay[jp_y] + dp_y, dx-dn+1, tsc_v[yoffset]);
+          if (do_L_y) ilir_rowlogsum(Lav[jp_v] + dpn, Lay[jp_y] + dp_y, dx-dn+1, tsc_v[yoffset]);
         }
+        for (dp_v = 0; dp_v <= vhdx - vhdn; dp_v++) Lav[jp_v][dp_v] = ESL_MAX(Lav[jp_v][dp_v], IMPOSSIBLE);
       }
     }
     return;
@@ -2100,102 +2241,367 @@ trckpt_tr_outside_deck(TR_CKPT_CTX *cx, int v, float ***Jbb, float ***Lbb, float
     }
   }
 
-  for (j = jmax[v]; j >= jmin[v]; j--) {
-    jp_v = j - jmin[v];
-    for (d = hd_max(cp9b, v, jp_v); d >= hd_min(cp9b, v, jp_v); d--) {
-      i = j - d + 1;
-      dp_v = d - hd_min(cp9b, v, jp_v);
-      for (y = cm->plast[v]; y > cm->plast[v] - cm->pnum[v]; y--) {
-        if (y == 0) continue;
-        voffset = v - cm->cfirst[y];
-        sd  = StateDelta(cm->sttype[y]);
-        sdl = StateLeftDelta(cm->sttype[y]);
-        sdr = StateRightDelta(cm->sttype[y]);
-        int do_J_y = Jv[y], do_L_y = (Lv[y] && fill_L), do_R_y = (Rv[y] && fill_R);
-        if (! (do_J_y || do_L_y || do_R_y)) continue;
-        float const *tsc_y = cm->tsc[y];
-        switch (cm->sttype[y]) {
-        case MP_st:  /* rung-4: pair-emitting parent; transcribed from cm_TrOutsideAlignHB MP_st */
-          jp_y = j - jmin[y];
-          if (j != L && d != j && do_J_v && do_J_y &&
-              (j+sdr >= jmin[y]            && j+sdr <= jmax[y]) &&
-              (d+sd  >= hd_min(cp9b, y, jp_y+sdr) && d+sd  <= hd_max(cp9b, y, jp_y+sdr))) {
-            dp_y = d - hd_min(cp9b, y, jp_y+sdr);
-            escore = cm->oesc[y][dsq[i-1]*cm->abc->Kp+dsq[j+1]];
-            Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], Jbb[y][jp_y+sdr][dp_y+sd] + tsc_y[voffset] + escore);
+  if (cm->sttype[v] != IL_st && cm->sttype[v] != IR_st) {
+    /* v cannot self transit, and its parents y are all finished
+     * (y < v), so its cells are independent of each other and we use
+     * the for y { for j { for d } } order, as cm_TrOutsideAlignHB()
+     * does: for each parent y, one (j, d) loop per kind of
+     * contribution, with the same expressions, conditions and parent
+     * order as the old for j { for d { for y } } order; each cell gets
+     * at most one term per parent, and the IMPOSSIBLE floor is applied
+     * after all parents, so the result is identical (brief
+     * 26_0821-249). BEGL_S/BEGR_S get no terms here (their parent B
+     * is done by the caller).
+     */
+    int   *vhdnA, *vhdxA, hdn_v, hdx_v, hdn_y, hdx_y, jn, jx, dn, dx, jsh, dsh;
+    float  tsc_yv;
+    trckpt_io_bands(cx);
+    vhdnA = cx->io_vhdn;
+    vhdxA = cx->io_vhdx;
+    for (jp_v = 0; jp_v <= jmax[v] - jmin[v]; jp_v++) { vhdnA[jp_v] = hd_min(cp9b, v, jp_v); vhdxA[jp_v] = hd_max(cp9b, v, jp_v); }
+
+    for (y = cm->plast[v]; y > cm->plast[v] - cm->pnum[v]; y--) {
+      if (y == 0) continue;
+      voffset = v - cm->cfirst[y];
+      sd  = StateDelta(cm->sttype[y]);
+      sdl = StateLeftDelta(cm->sttype[y]);
+      sdr = StateRightDelta(cm->sttype[y]);
+      int do_J_y = Jv[y], do_L_y = (Lv[y] && fill_L), do_R_y = (Rv[y] && fill_R);
+      if (! (do_J_y || do_L_y || do_R_y)) continue;
+      tsc_yv = cm->tsc[y][voffset];
+      switch (cm->sttype[y]) {
+      case MP_st:
+        /* J from J: j != L, d != j; y cell at j+sdr, d+sd */
+        if (do_J_v && do_J_y) {
+          jsh = sdr; dsh = sd;
+          jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+          jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+          for (j = jx; j >= jn; j--) {
+            jp_v = j - jmin[v]; jp_y = j + jsh - jmin[y];
+            hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+            hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+            dn = ESL_MAX(hdn_v, hdn_y - dsh); dx = ESL_MIN(hdx_v, hdx_y - dsh);
+            for (d = dx; d >= dn; d--) {
+              if (d == j) continue;
+              i = j - d + 1;
+              Jbv[jp_v][d-hdn_v] = FLogsum(Jbv[jp_v][d-hdn_v], Jbb[y][jp_y][d+dsh-hdn_y] + tsc_yv + cm->oesc[y][dsq[i-1]*cm->abc->Kp+dsq[j+1]]);
+            }
           }
-          if (j == L && d != j && do_L_y &&
-              (j     >= jmin[y]        && j     <= jmax[y]) &&
-              (d+sdl >= hd_min(cp9b, y, jp_y) && d+sdl <= hd_max(cp9b, y, jp_y))) {
-            dp_y = d - hd_min(cp9b, y, jp_y);
+        }
+        /* J and L from L: j == L, d != j; y cell at j, d+sdl */
+        if (do_L_y && (do_J_v || do_L_v) && L >= jmin[v] && L <= jmax[v] && L >= jmin[y] && L <= jmax[y]) {
+          j = L; jp_v = j - jmin[v]; jp_y = j - jmin[y];
+          hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y - sdl); dx = ESL_MIN(hdx_v, hdx_y - sdl);
+          for (d = dx; d >= dn; d--) {
+            if (d == j) continue;
+            i = j - d + 1;
             escore = cm->lmesc[y][dsq[i-1]];
-            if (do_J_v) Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], Lbb[y][jp_y][dp_y+sdl] + tsc_y[voffset] + escore);
-            if (do_L_v) Lbv[jp_v][dp_v] = FLogsum(Lbv[jp_v][dp_v], Lbb[y][jp_y][dp_y+sdl] + tsc_y[voffset] + escore);
+            if (do_J_v) Jbv[jp_v][d-hdn_v] = FLogsum(Jbv[jp_v][d-hdn_v], Lbb[y][jp_y][d+sdl-hdn_y] + tsc_yv + escore);
+            if (do_L_v) Lbv[jp_v][d-hdn_v] = FLogsum(Lbv[jp_v][d-hdn_v], Lbb[y][jp_y][d+sdl-hdn_y] + tsc_yv + escore);
           }
-          if (i == 1 && j != L && do_R_y &&
-              (j+sdr >= jmin[y]            && j+sdr <= jmax[y]) &&
-              (d+sdr >= hd_min(cp9b, y, jp_y+sdr) && d+sdr <= hd_max(cp9b, y, jp_y+sdr))) {
-            dp_y = d - hd_min(cp9b, y, jp_y+sdr);
-            escore = cm->rmesc[y][dsq[j+1]];
-            if (do_J_v) Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], Rbb[y][jp_y+sdr][dp_y+sdr] + tsc_y[voffset] + escore);
-            if (do_R_v) Rbv[jp_v][dp_v] = FLogsum(Rbv[jp_v][dp_v], Rbb[y][jp_y+sdr][dp_y+sdr] + tsc_y[voffset] + escore);
+        }
+        /* J and R from R: i == 1 (d == j), j != L; y cell at j+sdr, d+sdr */
+        if (do_R_y && (do_J_v || do_R_v)) {
+          jsh = sdr; dsh = sdr;
+          jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+          jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+          for (j = jx; j >= jn; j--) {
+            jp_v = j - jmin[v]; jp_y = j + jsh - jmin[y];
+            hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+            hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+            d = j;
+            if (d >= hdn_v && d <= hdx_v && d >= hdn_y - dsh && d <= hdx_y - dsh) {
+              escore = cm->rmesc[y][dsq[j+1]];
+              if (do_J_v) Jbv[jp_v][d-hdn_v] = FLogsum(Jbv[jp_v][d-hdn_v], Rbb[y][jp_y][d+dsh-hdn_y] + tsc_yv + escore);
+              if (do_R_v) Rbv[jp_v][d-hdn_v] = FLogsum(Rbv[jp_v][d-hdn_v], Rbb[y][jp_y][d+dsh-hdn_y] + tsc_yv + escore);
+            }
           }
-          break;
-        case ML_st:
-        case IL_st:
-          jp_y = j - jmin[y];
-          if (d != j &&
-              (j     >= jmin[y]        && j     <= jmax[y]) &&
-              (d+sdl >= hd_min(cp9b, y, jp_y) && d+sdl <= hd_max(cp9b, y, jp_y))) {
-            dp_y = d - hd_min(cp9b, y, jp_y);
-            escore = cm->oesc[y][dsq[i-1]];
-            if (do_J_v && do_J_y) Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], Jbb[y][jp_y][dp_y+sd] + tsc_y[voffset] + escore);
-            if (do_L_v && do_L_y) Lbv[jp_v][dp_v] = FLogsum(Lbv[jp_v][dp_v], Lbb[y][jp_y][dp_y+sd] + tsc_y[voffset] + escore);
+        }
+        break;
+      case ML_st:
+      case IL_st:
+        /* J from J, L from L: d != j; y cell at j, d+sdl */
+        if ((do_J_v && do_J_y) || (do_L_v && do_L_y)) {
+          jn = ESL_MAX(jmin[v], jmin[y]); jx = ESL_MIN(jmax[v], jmax[y]);
+          for (j = jx; j >= jn; j--) {
+            jp_v = j - jmin[v]; jp_y = j - jmin[y];
+            hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+            hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+            dn = ESL_MAX(hdn_v, hdn_y - sdl); dx = ESL_MIN(hdx_v, hdx_y - sdl);
+            for (d = dx; d >= dn; d--) {
+              if (d == j) continue;
+              i = j - d + 1;
+              escore = cm->oesc[y][dsq[i-1]];
+              if (do_J_v && do_J_y) Jbv[jp_v][d-hdn_v] = FLogsum(Jbv[jp_v][d-hdn_v], Jbb[y][jp_y][d+sd-hdn_y] + tsc_yv + escore);
+              if (do_L_v && do_L_y) Lbv[jp_v][d-hdn_v] = FLogsum(Lbv[jp_v][d-hdn_v], Lbb[y][jp_y][d+sd-hdn_y] + tsc_yv + escore);
+            }
           }
-          if (i == 1 && v != y && do_R_y &&
-              (j >= jmin[y] && j <= jmax[y]) &&
-              (d >= hd_min(cp9b, y, jp_y) && d <= hd_max(cp9b, y, jp_y))) {
-            dp_y = d - hd_min(cp9b, y, jp_y);
-            if (do_J_v) Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], Rbb[y][jp_y][dp_y] + tsc_y[voffset]);
-            if (do_R_v) Rbv[jp_v][dp_v] = FLogsum(Rbv[jp_v][dp_v], Rbb[y][jp_y][dp_y] + tsc_y[voffset]);
+        }
+        /* J and R from R: i == 1 (d == j); y cell at j, d (v is not IL, so y != v) */
+        if (do_R_y && (do_J_v || do_R_v)) {
+          jn = ESL_MAX(jmin[v], jmin[y]); jx = ESL_MIN(jmax[v], jmax[y]);
+          for (j = jx; j >= jn; j--) {
+            jp_v = j - jmin[v]; jp_y = j - jmin[y];
+            hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+            hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+            d = j;
+            if (d >= hdn_v && d <= hdx_v && d >= hdn_y && d <= hdx_y) {
+              if (do_J_v) Jbv[jp_v][d-hdn_v] = FLogsum(Jbv[jp_v][d-hdn_v], Rbb[y][jp_y][d-hdn_y] + tsc_yv);
+              if (do_R_v) Rbv[jp_v][d-hdn_v] = FLogsum(Rbv[jp_v][d-hdn_v], Rbb[y][jp_y][d-hdn_y] + tsc_yv);
+            }
           }
-          break;
-        case MR_st:
-        case IR_st:
-          jp_y = j - jmin[y];
-          if (j != L &&
-              (j+sdr >= jmin[y]            && j+sdr <= jmax[y]) &&
-              (d+sd  >= hd_min(cp9b, y, jp_y+sdr) && d+sd  <= hd_max(cp9b, y, jp_y+sdr))) {
-            dp_y = d - hd_min(cp9b, y, jp_y+sdr);
+        }
+        break;
+      case MR_st:
+      case IR_st:
+        /* J from J, R from R: j != L; y cell at j+sdr, d+sd */
+        if ((do_J_v && do_J_y) || (do_R_v && do_R_y)) {
+          jsh = sdr; dsh = sd;
+          jn  = ESL_MAX(jmin[v], jmin[y] - jsh);
+          jx  = ESL_MIN(ESL_MIN(jmax[v], jmax[y] - jsh), L-1);
+          for (j = jx; j >= jn; j--) {
+            jp_v = j - jmin[v]; jp_y = j + jsh - jmin[y];
+            hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+            hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+            dn = ESL_MAX(hdn_v, hdn_y - dsh); dx = ESL_MIN(hdx_v, hdx_y - dsh);
             escore = cm->oesc[y][dsq[j+1]];
-            if (do_J_v && do_J_y) Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], Jbb[y][jp_y+sdr][dp_y+sd] + tsc_y[voffset] + escore);
-            if (do_R_v && do_R_y) Rbv[jp_v][dp_v] = FLogsum(Rbv[jp_v][dp_v], Rbb[y][jp_y+sdr][dp_y+sd] + tsc_y[voffset] + escore);
+            for (d = dx; d >= dn; d--) {
+              if (do_J_v && do_J_y) Jbv[jp_v][d-hdn_v] = FLogsum(Jbv[jp_v][d-hdn_v], Jbb[y][jp_y][d+dsh-hdn_y] + tsc_yv + escore);
+              if (do_R_v && do_R_y) Rbv[jp_v][d-hdn_v] = FLogsum(Rbv[jp_v][d-hdn_v], Rbb[y][jp_y][d+dsh-hdn_y] + tsc_yv + escore);
+            }
           }
-          if (j == L && v != y && do_L_y &&
-              (j >= jmin[y] && j <= jmax[y]) &&
-              (d >= hd_min(cp9b, y, jp_y) && d <= hd_max(cp9b, y, jp_y))) {
-            dp_y = d - hd_min(cp9b, y, jp_y);
-            if (do_J_v) Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], Lbb[y][jp_y][dp_y] + tsc_y[voffset]);
-            if (do_L_v) Lbv[jp_v][dp_v] = FLogsum(Lbv[jp_v][dp_v], Lbb[y][jp_y][dp_y] + tsc_y[voffset]);
+        }
+        /* J and L from L: j == L; y cell at j, d (v is not IR, so y != v) */
+        if (do_L_y && (do_J_v || do_L_v) && L >= jmin[v] && L <= jmax[v] && L >= jmin[y] && L <= jmax[y]) {
+          j = L; jp_v = j - jmin[v]; jp_y = j - jmin[y];
+          hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y); dx = ESL_MIN(hdx_v, hdx_y);
+          for (d = dx; d >= dn; d--) {
+            if (do_J_v) Jbv[jp_v][d-hdn_v] = FLogsum(Jbv[jp_v][d-hdn_v], Lbb[y][jp_y][d-hdn_y] + tsc_yv);
+            if (do_L_v) Lbv[jp_v][d-hdn_v] = FLogsum(Lbv[jp_v][d-hdn_v], Lbb[y][jp_y][d-hdn_y] + tsc_yv);
           }
-          break;
-        case S_st:
-        case E_st:
-        case D_st:
-          jp_y = j - jmin[y];
-          if ((j >= jmin[y] && j <= jmax[y]) &&
-              (d >= hd_min(cp9b, y, jp_y) && d <= hd_max(cp9b, y, jp_y))) {
-            dp_y = d - hd_min(cp9b, y, jp_y);
-            if (do_J_v && do_J_y) Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], Jbb[y][jp_y][dp_y] + tsc_y[voffset]);
-            if (do_L_v && do_L_y) Lbv[jp_v][dp_v] = FLogsum(Lbv[jp_v][dp_v], Lbb[y][jp_y][dp_y] + tsc_y[voffset]);
-            if (do_R_v && do_R_y) Rbv[jp_v][dp_v] = FLogsum(Rbv[jp_v][dp_v], Rbb[y][jp_y][dp_y] + tsc_y[voffset]);
+        }
+        break;
+      case S_st:
+      case E_st:
+      case D_st:
+        /* J from J, L from L, R from R; y cell at j, d */
+        jn = ESL_MAX(jmin[v], jmin[y]); jx = ESL_MIN(jmax[v], jmax[y]);
+        for (j = jx; j >= jn; j--) {
+          jp_v = j - jmin[v]; jp_y = j - jmin[y];
+          hdn_v = vhdnA[jp_v]; hdx_v = vhdxA[jp_v];
+          hdn_y = hd_min(cp9b, y, jp_y); hdx_y = hd_max(cp9b, y, jp_y);
+          dn = ESL_MAX(hdn_v, hdn_y); dx = ESL_MIN(hdx_v, hdx_y);
+          for (d = dx; d >= dn; d--) {
+            if (do_J_v && do_J_y) Jbv[jp_v][d-hdn_v] = FLogsum(Jbv[jp_v][d-hdn_v], Jbb[y][jp_y][d-hdn_y] + tsc_yv);
+            if (do_L_v && do_L_y) Lbv[jp_v][d-hdn_v] = FLogsum(Lbv[jp_v][d-hdn_v], Lbb[y][jp_y][d-hdn_y] + tsc_yv);
+            if (do_R_v && do_R_y) Rbv[jp_v][d-hdn_v] = FLogsum(Rbv[jp_v][d-hdn_v], Rbb[y][jp_y][d-hdn_y] + tsc_yv);
           }
-          break;
+        }
+        break;
+      }
+    }
+    /* ensure all cells are >= IMPOSSIBLE */
+    for (j = jmax[v]; j >= jmin[v]; j--) {
+      jp_v = j - jmin[v];
+      for (dp_v = vhdxA[jp_v] - vhdnA[jp_v]; dp_v >= 0; dp_v--) {
+        if (do_J_v && Jbv[jp_v][dp_v] < IMPOSSIBLE) Jbv[jp_v][dp_v] = IMPOSSIBLE;
+        if (do_L_v && Lbv[jp_v][dp_v] < IMPOSSIBLE) Lbv[jp_v][dp_v] = IMPOSSIBLE;
+        if (do_R_v && Rbv[jp_v][dp_v] < IMPOSSIBLE) Rbv[jp_v][dp_v] = IMPOSSIBLE;
+      }
+    }
+  }
+  else {
+    /* IL or IR: an IR cell (j,d) gets its self term from (j+1,d+1),
+     * complete before row j, and an IL cell none in R mode; but in the
+     * J and L decks an IL cell (j,d) needs (j,d+1). As in
+     * cm_TrOutsideAlignHB(): for each j (descending), each parent's
+     * contribution of each kind goes into a term row; for IR, and the
+     * IL R deck, the term rows are FLogsum'd into the cells in parent
+     * order; for the IL J and L decks, each cell's FLogsum()s are done
+     * in a serial pass over d (descending) in the old order, with the
+     * self term at its place among the parents. IL rows are
+     * independent, so up to ILIR_NROWS rows are interleaved (brief
+     * 26_0821-249).
+     */
+    int     is_il    = (cm->sttype[v] == IL_st) ? TRUE : FALSE;
+    float   tsc_self = is_il ? cm->tsc[v][v - cm->cfirst[v]] : 0.;
+    int     tpr, maxdw, jg, nr, r, k, maxw, dd, sv, vhdn, vhdx, in0, in1, h0n, h0x, h1n, h1x, on, ox;
+    int     rhdn[ILIR_NROWS], rhdx[ILIR_NROWS], rself[ILIR_NROWS];
+    int     rnJ[ILIR_NROWS], rnL[ILIR_NROWS], rsJ[ILIR_NROWS], rsL[ILIR_NROWS];
+    float  *termA, *t, **opJ, **opL, **opR, sc, tsc;
+    int    *opJn, *opJx, *opLn, *opLx, *opRn, *opRx;
+    trckpt_io_scratch(cx);
+    tpr   = cx->io_tpr;
+    maxdw = cx->io_maxdw;
+    termA = cx->ioterm;
+    opJ   = cx->ioptr; opL = opJ + ILIR_NROWS * tpr; opR = opL + ILIR_NROWS * tpr;
+    opJn  = cx->ioint; opJx = opJn + ILIR_NROWS * tpr; opLn = opJx + ILIR_NROWS * tpr; opLx = opLn + ILIR_NROWS * tpr;
+    opRn  = opLx + ILIR_NROWS * tpr; opRx = opRn + tpr;
+    for (jg = jmax[v]; jg >= jmin[v]; jg -= nr) {
+      nr = is_il ? ESL_MIN(ILIR_NROWS, jg - jmin[v] + 1) : 1;
+      for (r = 0; r < nr; r++) {
+        j    = jg - r;
+        jp_v = j - jmin[v];
+        vhdn = hd_min(cp9b, v, jp_v);
+        vhdx = hd_max(cp9b, v, jp_v);
+        rhdn[r] = vhdn; rhdx[r] = vhdx;
+        float **oJ  = opJ  + r * tpr, **oL  = opL  + r * tpr;
+        int    *oJn = opJn + r * tpr,  *oJx = opJx + r * tpr, *oLn = opLn + r * tpr, *oLx = opLx + r * tpr;
+        int     nt  = r * tpr, nJo = 0, nLo = 0, nRo = 0;
+        rself[r] = FALSE; rsJ[r] = rsL[r] = 0;
+        for (y = cm->plast[v]; y > cm->plast[v] - cm->pnum[v]; y--) {
+          if (y == 0) continue;
+          sd  = StateDelta(cm->sttype[y]);
+          sdl = StateLeftDelta(cm->sttype[y]);
+          sdr = StateRightDelta(cm->sttype[y]);
+          int do_J_y = Jv[y], do_L_y = (Lv[y] && fill_L), do_R_y = (Rv[y] && fill_R);
+          if (! (do_J_y || do_L_y || do_R_y)) continue;
+          if (is_il && y == v) { rself[r] = TRUE; rsJ[r] = nJo; rsL[r] = nLo; continue; } /* the IL self term goes in the serial pass, after the rs{J,L}[r] terms so far */
+          voffset = v - cm->cfirst[y];
+          tsc     = cm->tsc[y][voffset];
+          jp_y    = j - jmin[y];
+          in0     = (j     >= jmin[y] && j     <= jmax[y]) ? TRUE : FALSE;
+          in1     = (j+sdr >= jmin[y] && j+sdr <= jmax[y]) ? TRUE : FALSE;
+          h0n     = in0 ? hd_min(cp9b, y, jp_y)     : 0; h0x = in0 ? hd_max(cp9b, y, jp_y)     : -1;
+          h1n     = in1 ? hd_min(cp9b, y, jp_y+sdr) : 0; h1x = in1 ? hd_max(cp9b, y, jp_y+sdr) : -1;
+          /* TRCKPT_IO_TERM(): a new term row t for d in [on,ox], fed to the J, L and/or R deck. A skipped
+           * cell (d == j) holds -inf, which FLogsum() adds exactly as nothing (see FLogsum()). */
+#define TRCKPT_IO_TERM(feedJ, feedL, feedR) do {                         \
+            ESL_DASSERT1((on >= vhdn && ox <= vhdx && ox - on < maxdw && nt < (r+1) * tpr)); \
+            t = termA + (int64_t) nt * maxdw; nt++;                         \
+            if (feedJ) { oJ[nJo] = t; oJn[nJo] = on - vhdn; oJx[nJo] = ox - vhdn; nJo++; } \
+            if (feedL) { oL[nLo] = t; oLn[nLo] = on - vhdn; oLx[nLo] = ox - vhdn; nLo++; } \
+            if (feedR) { opR[nRo] = t; opRn[nRo] = on - vhdn; opRx[nRo] = ox - vhdn; nRo++; } \
+          } while (0)
+          switch (cm->sttype[y]) {
+          case MP_st:
+            if (j != L && do_J_v && do_J_y && in1) {
+              on = ESL_MAX(vhdn, h1n - sd); ox = ESL_MIN(vhdx, h1x - sd);
+              if (on <= ox) {
+                TRCKPT_IO_TERM(TRUE, FALSE, FALSE);
+                for (d = on; d <= ox; d++) { i = j-d+1; t[d-vhdn] = (d == j) ? -eslINFINITY : Jbb[y][jp_y+sdr][d-h1n+sd] + tsc + cm->oesc[y][dsq[i-1]*cm->abc->Kp+dsq[j+1]]; }
+              }
+            }
+            if (j == L && do_L_y && in0 && (do_J_v || do_L_v)) {
+              on = ESL_MAX(vhdn, h0n - sdl); ox = ESL_MIN(vhdx, h0x - sdl);
+              if (on <= ox) {
+                TRCKPT_IO_TERM(do_J_v, do_L_v, FALSE);
+                for (d = on; d <= ox; d++) { i = j-d+1; t[d-vhdn] = (d == j) ? -eslINFINITY : Lbb[y][jp_y][d-h0n+sdl] + tsc + cm->lmesc[y][dsq[i-1]]; }
+              }
+            }
+            if (j != L && do_R_y && in1 && (do_J_v || do_R_v) && j >= vhdn && j <= vhdx && j+sdr >= h1n && j+sdr <= h1x) {
+              on = ox = j;
+              TRCKPT_IO_TERM(do_J_v, FALSE, do_R_v);
+              t[j-vhdn] = Rbb[y][jp_y+sdr][j-h1n+sdr] + tsc + cm->rmesc[y][dsq[j+1]];
+            }
+            break;
+          case ML_st:
+          case IL_st:
+            if (in0) {
+              on = ESL_MAX(vhdn, h0n - sdl); ox = ESL_MIN(vhdx, h0x - sdl);
+              if (on <= ox && do_J_v && do_J_y) {
+                TRCKPT_IO_TERM(TRUE, FALSE, FALSE);
+                for (d = on; d <= ox; d++) { i = j-d+1; t[d-vhdn] = (d == j) ? -eslINFINITY : Jbb[y][jp_y][d-h0n+sd] + tsc + cm->oesc[y][dsq[i-1]]; }
+              }
+              if (on <= ox && do_L_v && do_L_y) {
+                TRCKPT_IO_TERM(FALSE, TRUE, FALSE);
+                for (d = on; d <= ox; d++) { i = j-d+1; t[d-vhdn] = (d == j) ? -eslINFINITY : Lbb[y][jp_y][d-h0n+sd] + tsc + cm->oesc[y][dsq[i-1]]; }
+              }
+            }
+            if (v != y && do_R_y && in0 && (do_J_v || do_R_v) && j >= vhdn && j <= vhdx && j >= h0n && j <= h0x) {
+              on = ox = j;
+              TRCKPT_IO_TERM(do_J_v, FALSE, do_R_v);
+              t[j-vhdn] = Rbb[y][jp_y][j-h0n] + tsc;
+            }
+            break;
+          case MR_st:
+          case IR_st:
+            if (j != L && in1) {
+              on = ESL_MAX(vhdn, h1n - sd); ox = ESL_MIN(vhdx, h1x - sd);
+              if (on <= ox && do_J_v && do_J_y) {
+                TRCKPT_IO_TERM(TRUE, FALSE, FALSE);
+                for (d = on; d <= ox; d++) t[d-vhdn] = Jbb[y][jp_y+sdr][d-h1n+sd] + tsc + cm->oesc[y][dsq[j+1]];
+              }
+              if (on <= ox && do_R_v && do_R_y) {
+                TRCKPT_IO_TERM(FALSE, FALSE, TRUE);
+                for (d = on; d <= ox; d++) t[d-vhdn] = Rbb[y][jp_y+sdr][d-h1n+sd] + tsc + cm->oesc[y][dsq[j+1]];
+              }
+            }
+            if (j == L && v != y && do_L_y && in0 && (do_J_v || do_L_v)) {
+              on = ESL_MAX(vhdn, h0n); ox = ESL_MIN(vhdx, h0x);
+              if (on <= ox) {
+                TRCKPT_IO_TERM(do_J_v, do_L_v, FALSE);
+                for (d = on; d <= ox; d++) t[d-vhdn] = Lbb[y][jp_y][d-h0n] + tsc;
+              }
+            }
+            break;
+          case S_st:
+          case E_st:
+          case D_st:
+            if (in0) {
+              on = ESL_MAX(vhdn, h0n); ox = ESL_MIN(vhdx, h0x);
+              if (on <= ox && do_J_v && do_J_y) { TRCKPT_IO_TERM(TRUE, FALSE, FALSE); for (d = on; d <= ox; d++) t[d-vhdn] = Jbb[y][jp_y][d-h0n] + tsc; }
+              if (on <= ox && do_L_v && do_L_y) { TRCKPT_IO_TERM(FALSE, TRUE, FALSE); for (d = on; d <= ox; d++) t[d-vhdn] = Lbb[y][jp_y][d-h0n] + tsc; }
+              if (on <= ox && do_R_v && do_R_y) { TRCKPT_IO_TERM(FALSE, FALSE, TRUE); for (d = on; d <= ox; d++) t[d-vhdn] = Rbb[y][jp_y][d-h0n] + tsc; }
+            }
+            break;
+          }
+#undef TRCKPT_IO_TERM
+        }
+        /* the R deck (IL or IR), and the J and L decks of IR, have no self term from this row */
+        if (do_R_v) for (k = 0; k < nRo; k++) for (dp_v = opRn[k]; dp_v <= opRx[k]; dp_v++) Rbv[jp_v][dp_v] = FLogsum(Rbv[jp_v][dp_v], opR[k][dp_v]);
+        if (! is_il) {
+          if (do_J_v) for (k = 0; k < nJo; k++) for (dp_v = oJn[k]; dp_v <= oJx[k]; dp_v++) Jbv[jp_v][dp_v] = FLogsum(Jbv[jp_v][dp_v], oJ[k][dp_v]);
+          if (do_L_v) for (k = 0; k < nLo; k++) for (dp_v = oLn[k]; dp_v <= oLx[k]; dp_v++) Lbv[jp_v][dp_v] = FLogsum(Lbv[jp_v][dp_v], oL[k][dp_v]);
+        }
+        rnJ[r] = nJo; rnL[r] = nLo;
+        /* ensure all cells are >= IMPOSSIBLE (IL J and L: in the serial pass below) */
+        for (dp_v = vhdx - vhdn; dp_v >= 0; dp_v--) {
+          if (do_J_v && ! is_il && Jbv[jp_v][dp_v] < IMPOSSIBLE) Jbv[jp_v][dp_v] = IMPOSSIBLE;
+          if (do_L_v && ! is_il && Lbv[jp_v][dp_v] < IMPOSSIBLE) Lbv[jp_v][dp_v] = IMPOSSIBLE;
+          if (do_R_v &&            Rbv[jp_v][dp_v] < IMPOSSIBLE) Rbv[jp_v][dp_v] = IMPOSSIBLE;
         }
       }
-      if (do_J_v && Jbv[jp_v][dp_v] < IMPOSSIBLE) Jbv[jp_v][dp_v] = IMPOSSIBLE;
-      if (do_L_v && Lbv[jp_v][dp_v] < IMPOSSIBLE) Lbv[jp_v][dp_v] = IMPOSSIBLE;
-      if (do_R_v && Rbv[jp_v][dp_v] < IMPOSSIBLE) Rbv[jp_v][dp_v] = IMPOSSIBLE;
+      /* IL J and L: the serial passes over d (descending) of the nr rows, interleaved */
+      if (is_il && (do_J_v || do_L_v)) {
+        maxw = 0;
+        for (r = 0; r < nr; r++) maxw = ESL_MAX(maxw, rhdx[r] - rhdn[r] + 1);
+        for (dd = 0; dd < maxw; dd++) {
+          for (r = 0; r < nr; r++) {
+            d = rhdx[r] - dd;
+            if (d < rhdn[r]) continue;
+            j    = jg - r;
+            jp_v = j - jmin[v];
+            dp_v = d - rhdn[r];
+            i    = j - d + 1;
+            sv   = (rself[r] && d != j && d+1 <= rhdx[r]) ? TRUE : FALSE; /* is the self cell (j,d+1) in v's band? */
+            if (do_J_v) {
+              float **oJ = opJ + r * tpr; int *oJn = opJn + r * tpr, *oJx = opJx + r * tpr;
+              sc = Jbv[jp_v][dp_v];
+              for (k = 0; k < rnJ[r]; k++) {
+                if (k == rsJ[r] && sv) sc = FLogsum(sc, Jbv[jp_v][dp_v+1] + tsc_self + cm->oesc[v][dsq[i-1]]);
+                if (dp_v >= oJn[k] && dp_v <= oJx[k]) sc = FLogsum(sc, oJ[k][dp_v]);
+              }
+              if (rsJ[r] == rnJ[r] && sv) sc = FLogsum(sc, Jbv[jp_v][dp_v+1] + tsc_self + cm->oesc[v][dsq[i-1]]);
+              Jbv[jp_v][dp_v] = (sc < IMPOSSIBLE) ? IMPOSSIBLE : sc;
+            }
+            if (do_L_v) {
+              float **oL = opL + r * tpr; int *oLn = opLn + r * tpr, *oLx = opLx + r * tpr;
+              sc = Lbv[jp_v][dp_v];
+              for (k = 0; k < rnL[r]; k++) {
+                if (k == rsL[r] && sv) sc = FLogsum(sc, Lbv[jp_v][dp_v+1] + tsc_self + cm->oesc[v][dsq[i-1]]);
+                if (dp_v >= oLn[k] && dp_v <= oLx[k]) sc = FLogsum(sc, oL[k][dp_v]);
+              }
+              if (rsL[r] == rnL[r] && sv) sc = FLogsum(sc, Lbv[jp_v][dp_v+1] + tsc_self + cm->oesc[v][dsq[i-1]]);
+              Lbv[jp_v][dp_v] = (sc < IMPOSSIBLE) ? IMPOSSIBLE : sc;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -3311,7 +3717,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   cx.fill_L = TRUE; cx.fill_R = TRUE;   /* Inside fills all valid modes */
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   /* R-L.3 EL: have_el/el_selfsc are cheap scalars; the data-dependent EL
    * decks/dmax arrays are allocated lazily in Step B/OA below (need L, M). */
   cx.have_el   = (cm->flags & CMH_LOCAL_END) ? TRUE : FALSE;
@@ -3504,6 +3910,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
       }
     }
   }
+  trckpt_io_free(&cx); /* the IL/IR scratch is not used after the last Inside/Outside deck */
   for (v = 0; v < M; v++) {
     if (Jbb[v]) { trckpt_deck_free(&cx, v, Jbb[v]); Jbb[v]=NULL; }
     if (Lbb[v]) { trckpt_deck_free(&cx, v, Lbb[v]); Lbb[v]=NULL; }
@@ -3765,7 +4172,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   for (v = 0; v < M; v++) { if (JAoa[v]) trckpt_deck_free(&cx, v, JAoa[v]); if (LAoa[v]) trckpt_deck_free(&cx, v, LAoa[v]); if (RAoa[v]) trckpt_deck_free(&cx, v, RAoa[v]); }
   free(JA); free(LA); free(RA); free(Jba); free(Lba); free(Rba); free(Jbb); free(Lbb); free(Rbb);
   free(JAoa); free(LAoa); free(RAoa); free(tJa); free(tLa); free(tRa); free(tJs); free(tLs); free(tRs);
-  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL; trckpt_io_free(&cx);
   /* R-L.3 EL scratch: elbeta decks are freed right after their Step-B fold;
    * elalpha decks + el_esc + eldmax arrays live through Step OA/TB and are
    * freed here. */
@@ -3805,6 +4212,7 @@ cm_CheckptTrAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   if (tRs)  { for (v = 0; v < M; v++) if (tRs[v])  trckpt_cdeck_free(&cx, v, tRs[v]); free(tRs); }
   if (cx.deck_nc)  free(cx.deck_nc);
   if (cx.ilsc) free(cx.ilsc);
+  trckpt_io_free(&cx);
   if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelbeta)  trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelbeta);
@@ -4801,7 +5209,7 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
   cx.bkind = NULL; cx.kpin = NULL; cx.bbmode = cx.blmode = cx.brmode = NULL;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   /* brief 26_0610-079 (R2-L): was hardcoded FALSE (R2 was GLOBAL-only); now
    * live-wired like every other rung-4 checkpointed engine (mirror
    * cm_CheckptTrPostAlignHB/cm_CheckptTrOptAccAlignHB's R-L.5a setup). */
@@ -4942,7 +5350,7 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
   }
   free(JCY); free(LCY); free(RCY); free(TCY);
   free(tJa); free(tLa); free(tRa); free(tJs); free(tLs); free(tRs);
-  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL; trckpt_io_free(&cx);
 
   if (ret_tr   != NULL) *ret_tr   = tr; else FreeParsetree(tr);
   if (ret_mode != NULL) *ret_mode = mode;
@@ -4962,6 +5370,7 @@ cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_l
   if (tRs) { for (v = 0; v < M; v++) if (tRs[v]) trckpt_cdeck_free(&cx, v, tRs[v]); free(tRs); }
   if (cx.deck_nc)  free(cx.deck_nc);
   if (cx.ilsc) free(cx.ilsc);
+  trckpt_io_free(&cx);
   if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (tr) FreeParsetree(tr);
@@ -5027,7 +5436,7 @@ cm_PinTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limi
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_inside_deck/trckpt_tr_outside_deck read cx->have_el
@@ -5143,6 +5552,7 @@ if (imx == NULL || omx == NULL) ESL_FAIL(eslEMEM, errbuf, "cm_PinTrPostAlignHB()
     else
       trckpt_tr_outside_deck(&cx, v, omx->Jdp, omx->Ldp, omx->Rdp);
   }
+  trckpt_io_free(&cx); /* the IL/IR scratch is not used after the last Inside/Outside deck */
   /* R-L.5a: EL self-transition, then materialize the real Outside EL deck
    * omx->{J,L,R}dp[cm->M] from the accumulated elbeta (mirror cm_PinPostAlignHB:
    * 2313-2325, 3x per mode).  omx->{J,L,R}dp_mem was already IMPOSSIBLE-filled
@@ -5189,6 +5599,7 @@ if (imx == NULL || omx == NULL) ESL_FAIL(eslEMEM, errbuf, "cm_PinTrPostAlignHB()
   cm_tr_hb_mx_Destroy(omx);
   if (cx.deck_nc)  free(cx.deck_nc);
   if (cx.ilsc) free(cx.ilsc);
+  trckpt_io_free(&cx);
   if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jeldmax)  free(cx.Jeldmax);
@@ -5201,6 +5612,7 @@ if (imx == NULL || omx == NULL) ESL_FAIL(eslEMEM, errbuf, "cm_PinTrPostAlignHB()
   if (omx) cm_tr_hb_mx_Destroy(omx);
   if (cx.deck_nc)  free(cx.deck_nc);
   if (cx.ilsc) free(cx.ilsc);
+  trckpt_io_free(&cx);
   if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelbeta)  trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelbeta);
@@ -5297,7 +5709,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = cx.Ll_pp = cx.Jr_pp = cx.Rr_pp = NULL;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_inside_deck/trckpt_tr_outside_deck read cx->have_el
@@ -5512,6 +5924,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
       }
     }
   }
+  trckpt_io_free(&cx); /* the IL/IR scratch is not used after the last Inside/Outside deck */
   for (v = 0; v < M; v++) {
     if (Jbb[v]) { trckpt_deck_free(&cx, v, Jbb[v]); Jbb[v]=NULL; }
     if (Lbb[v]) { trckpt_deck_free(&cx, v, Lbb[v]); Lbb[v]=NULL; }
@@ -5643,7 +6056,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   for (v = 0; v < M; v++) { if (JA[v]) trckpt_deck_free(&cx, v, JA[v]); if (LA[v]) trckpt_deck_free(&cx, v, LA[v]); if (RA[v]) trckpt_deck_free(&cx, v, RA[v]); }
   free(JA); free(LA); free(RA); free(TAtmp);
   free(Jba); free(Lba); free(Rba); free(Jbb); free(Lbb); free(Rbb);
-  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL; trckpt_io_free(&cx);
   if (cx.Jeldmax) free(cx.Jeldmax);
   if (cx.Leldmax) free(cx.Leldmax);
   if (cx.Reldmax) free(cx.Reldmax);
@@ -5664,6 +6077,7 @@ cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_
   if (Rbb)   { for (v = 0; v < M; v++) if (Rbb[v])   trckpt_deck_free(&cx, v, Rbb[v]);   free(Rbb); }
   if (cx.deck_nc)  free(cx.deck_nc);
   if (cx.ilsc) free(cx.ilsc);
+  trckpt_io_free(&cx);
   if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelbeta)  trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelbeta);
@@ -5966,7 +6380,7 @@ cm_PinTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_li
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = emit_mx->Jl_pp; cx.Ll_pp = emit_mx->Ll_pp; cx.Jr_pp = emit_mx->Jr_pp; cx.Rr_pp = emit_mx->Rr_pp;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_optacc_deck reads cx->have_el/cx->el_endsc/
@@ -6094,7 +6508,7 @@ cm_PinTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_li
     if (Rsh[v]) trckpt_cdeck_free(&cx, v, Rsh[v]);
   }
   free(Joa); free(Loa); free(Roa); free(Toa); free(Jsh); free(Lsh); free(Rsh);
-  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL; trckpt_io_free(&cx);
   if (cx.Jelalpha) trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelalpha);
   if (cx.Lelalpha) trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelalpha);
   if (cx.Relalpha) trckpt_el_deck_free(&cx, cx.Reldmax, cx.Relalpha);
@@ -6120,6 +6534,7 @@ cm_PinTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_li
   if (Rsh) { for (v=0;v<M;v++) if (Rsh[v]) trckpt_cdeck_free(&cx,v,Rsh[v]); free(Rsh); }
   if (cx.deck_nc)  free(cx.deck_nc);
   if (cx.ilsc) free(cx.ilsc);
+  trckpt_io_free(&cx);
   if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelalpha) trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelalpha);
@@ -6194,7 +6609,7 @@ cm_CheckptTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float siz
   cx.fill_L = fill_L; cx.fill_R = fill_R; cx.fill_T = fill_T;
   cx.Jl_pp = emit_mx->Jl_pp; cx.Ll_pp = emit_mx->Ll_pp; cx.Jr_pp = emit_mx->Jr_pp; cx.Rr_pp = emit_mx->Rr_pp;
   cx.cur_bytes = cx.peak_bytes = 0;
-  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL;
+  cx.deck_nc = NULL; cx.deck_njr = NULL; cx.ilsc = NULL; cx.ilsh = NULL; cx.ioterm = NULL; cx.ioptr = NULL; cx.ioint = NULL; cx.io_vhdn = NULL; cx.io_vhdx = NULL; cx.io_bytes = 0;
   cx.bkind = bkind; cx.kpin = kpin; cx.bbmode = bbmode; cx.blmode = blmode; cx.brmode = brmode;
   /* R-L.5a: EL fields were previously left completely uninitialized (undefined-
    * behavior risk: trckpt_tr_optacc_deck reads cx->have_el/cx->el_endsc/
@@ -6353,7 +6768,7 @@ cm_CheckptTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float siz
 
   for (v = 0; v < M; v++) { if (JAoa[v]) trckpt_deck_free(&cx,v,JAoa[v]); if (LAoa[v]) trckpt_deck_free(&cx,v,LAoa[v]); if (RAoa[v]) trckpt_deck_free(&cx,v,RAoa[v]); if (Toa[v]) trckpt_deck_free(&cx,v,Toa[v]); }
   free(JAoa); free(LAoa); free(RAoa); free(Toa); free(tJa); free(tLa); free(tRa); free(tJs); free(tLs); free(tRs);
-  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL;
+  free(cx.deck_nc); free(cx.deck_njr); free(cx.ilsc); free(cx.ilsh); cx.ilsc = NULL; cx.ilsh = NULL; trckpt_io_free(&cx);
   if (cx.Jelalpha) trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelalpha);
   if (cx.Lelalpha) trckpt_el_deck_free(&cx, cx.Leldmax, cx.Lelalpha);
   if (cx.Relalpha) trckpt_el_deck_free(&cx, cx.Reldmax, cx.Relalpha);
@@ -6382,6 +6797,7 @@ cm_CheckptTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float siz
   if (tRs)  { for (v=0;v<M;v++) if (tRs[v])  trckpt_cdeck_free(&cx,v,tRs[v]); free(tRs); }
   if (cx.deck_nc)  free(cx.deck_nc);
   if (cx.ilsc) free(cx.ilsc);
+  trckpt_io_free(&cx);
   if (cx.ilsh) free(cx.ilsh);
   if (cx.deck_njr) free(cx.deck_njr);
   if (cx.Jelalpha) trckpt_el_deck_free(&cx, cx.Jeldmax, cx.Jelalpha);
