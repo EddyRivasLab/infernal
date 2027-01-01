@@ -389,7 +389,7 @@
    such sequences, crashed (segmentation fault) or returned
    suboptimal alignments on others, built models from such
    alignments, and `cmsearch` and `cmscan` silently missed hits that
-   contained a `*`.
+   contained a `*` (github issue #111).
 
  * consensus structure lines now annotate single-stranded positions
    between top-level stems as `:` (full WUSS notation) instead of `-`
