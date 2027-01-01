@@ -676,7 +676,7 @@ serial_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   ESL_WORK_QUEUE  *queue     = NULL;
 #endif
 
-  if ((status = init_master_cfg(go, cfg, errbuf)) != eslOK) cm_Fail(errbuf);
+  if ((status = init_master_cfg(go, cfg, errbuf)) != eslOK) cm_Fail("%s", errbuf);
 
 #ifdef HMMER_THREADS
   /* initialize thread data */
@@ -1243,7 +1243,7 @@ mpi_master(ESL_GETOPTS *go, struct cfg_s *cfg)
   int              pos;             /* for packing/unpacking an MPI buffer */
   int64_t          nhits;           /* nhits received from a worker */
   
-  if ((status = init_master_cfg(go, cfg, errbuf)) != eslOK) cm_Fail(errbuf);
+  if ((status = init_master_cfg(go, cfg, errbuf)) != eslOK) cm_Fail("%s", errbuf);
 
   /* <cfg->abc> is not known 'til first CM is read. Could be DNA or RNA*/
   qhstatus = cm_file_Read(cfg->cmfp, TRUE, &(cfg->abc), &cm);
@@ -1498,7 +1498,7 @@ mpi_worker(ESL_GETOPTS *go, struct cfg_s *cfg)
   int              buf_size, n, pos; /* for packing/unpacking an MPI buffer */
   CM_TOPHITS *th = NULL;
 
-  if ((status = init_shared_cfg(go, cfg, errbuf)) != eslOK) mpi_failure(errbuf);
+  if ((status = init_shared_cfg(go, cfg, errbuf)) != eslOK) mpi_failure("%s", errbuf);
 
   /* <cfg->abc> is not known 'til first CM is read. Could be DNA or RNA*/
   qhstatus = cm_file_Read(cfg->cmfp, TRUE, &(cfg->abc), &cm);
