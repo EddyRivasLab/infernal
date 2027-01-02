@@ -158,8 +158,10 @@ truncated one. This makes
 .B cmalign
 call full-length sequences truncated less often, at a small cost for
 sequences that are missing only a few nucleotides at an end. The bonus
-affects only that decision; within a full-length alignment, local
-begins and ends are scored as before. Use
+changes that decision and the reported score (see
+.BR --trbonus );
+within a full-length alignment, local begins and ends are scored as
+before. Use
 .B --trbonus <x>
 to change the bonus;
 .B --trbonus 0
