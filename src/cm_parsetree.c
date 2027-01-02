@@ -4150,6 +4150,7 @@ cm_TrStochasticParsetree(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char prese
   int      allow_S_trunc_end;         /* set to true to allow d==0 BEGL_S and BEGR_S truncated ends */
   int      pty_idx;                   /* index for truncation penalty, determined by pass_idx */
   float    trpenalty;                 /* truncation penalty, differs based on pass_idx and if we're local or global */
+  float    fl_bonus = cm_tr_FullLengthBonus(cm, preset_mode); /* full-length bonus for the mode/entry choice (0. if mode is preset) */
 
   /* the DP matrix */
   float ***Jalpha  = mx->Jdp; /* pointer to the Jalpha DP matrix */
@@ -4191,6 +4192,15 @@ cm_TrStochasticParsetree(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char prese
   if (preset_mode == TRMODE_UNKNOWN) { 
     cur_vec_size = 4;
     pA[0] = Jalpha[0][L][L]; validA[0] = TRUE; 
+    if(fl_bonus != 0.) { /* sample J with the full-length bonus: logsum(JFL + b, JO) = logsum(J, JFL + log2(2^b - 1)), see cm_tr_FullLengthBonus() */
+      float Jfl = IMPOSSIBLE;
+      for(y = 1; y < cm->M; y++) {
+	if(! cm_tr_IsFullLengthEntry(cm, y)) continue;
+	trpenalty = (cm->flags & CMH_LOCAL_BEGIN) ? cm->trp->l_ptyAA[pty_idx][y] : cm->trp->g_ptyAA[pty_idx][y];
+	if(NOT_IMPOSSIBLE(trpenalty)) Jfl = FLogsum(Jfl, trpenalty + Jalpha[y][L][L]);
+      }
+      pA[0] = FLogsum(pA[0], Jfl + fl_bonus + (float) (log1p(-pow(2., -fl_bonus)) / log(2.))); /* log2(2^b - 1), stable for large b */
+    }
     pA[1] = Lalpha[0][L][L]; validA[1] = TRUE; 
     pA[2] = Ralpha[0][L][L]; validA[2] = TRUE; 
     pA[3] = Talpha[0][L][L]; validA[3] = TRUE; 
@@ -4371,6 +4381,7 @@ cm_TrStochasticParsetree(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char prese
 	  trpenalty = (cm->flags & CMH_LOCAL_BEGIN) ? cm->trp->l_ptyAA[pty_idx][y] : cm->trp->g_ptyAA[pty_idx][y];
 	  if(NOT_IMPOSSIBLE(trpenalty)) { 
 	    if(do_J)               pA[y] = trpenalty + Jalpha[y][j][d];   
+	    if(do_J && fl_bonus != 0. && cm_tr_IsFullLengthEntry(cm, y)) pA[y] += fl_bonus; /* see cm_tr_FullLengthBonus() */
 	    if(filled_L && do_L)   pA[y] = trpenalty + Lalpha[y][j][d];
 	    if(filled_R && do_R)   pA[y] = trpenalty + Ralpha[y][j][d];
 	    if(filled_T && do_T && cm->sttype[y] == B_st) { 
@@ -4384,6 +4395,7 @@ cm_TrStochasticParsetree(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char prese
 	b_mode = v_mode; /* can't change mode out of a S_st */
 	trpenalty = (cm->flags & CMH_LOCAL_BEGIN) ? cm->trp->l_ptyAA[pty_idx][b] : cm->trp->g_ptyAA[pty_idx][b];
 	fsc += trpenalty;
+	if(fl_bonus != 0. && b_mode == TRMODE_J && cm_tr_IsFullLengthEntry(cm, b)) fsc += fl_bonus; /* score under the full-length bonus */
 	yoffset = USED_TRUNC_BEGIN; 
 	
 	/* set the truncation penalty parameter of the parsetree */
@@ -4660,6 +4672,7 @@ cm_TrStochasticParsetreeHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char pre
   int      allow_S_trunc_end;         /* set to true to allow d==0 BEGL_S and BEGR_S truncated ends, even if outside bands */
   int      pty_idx;                   /* index for truncation penalty, determined by pass_idx */
   float    trpenalty;                 /* truncation penalty, differs based on pass_idx and if we're local or global */
+  float    fl_bonus = cm_tr_FullLengthBonus(cm, preset_mode); /* full-length bonus for the mode/entry choice (0. if mode is preset) */
 
   /* variables used in HMM banded version but no nonbanded version */
   int      jp_v;          /* j - jmin[v] */
@@ -4733,6 +4746,19 @@ cm_TrStochasticParsetreeHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char pre
   if (preset_mode == TRMODE_UNKNOWN) { 
     cur_vec_size = 4;
     if(cp9b->Jvalid[0]) pA[0] = Jalpha[0][jp_0][Lp_0];
+    if(cp9b->Jvalid[0] && fl_bonus != 0.) { /* sample J with the full-length bonus: logsum(JFL + b, JO) = logsum(J, JFL + log2(2^b - 1)), see cm_tr_FullLengthBonus() */
+      float Jfl = IMPOSSIBLE;
+      for(y = 1; y < cm->M; y++) {
+	if(! cm_tr_IsFullLengthEntry(cm, y) || ! cp9b->Jvalid[y]) continue;
+	if(L < jmin[y] || L > jmax[y]) continue;
+	jp_y = L - jmin[y];
+	if(L < hd_min(cp9b, y, jp_y) || L > hd_max(cp9b, y, jp_y)) continue;
+	dp_y = L - hd_min(cp9b, y, jp_y);
+	trpenalty = (cm->flags & CMH_LOCAL_BEGIN) ? cm->trp->l_ptyAA[pty_idx][y] : cm->trp->g_ptyAA[pty_idx][y];
+	if(NOT_IMPOSSIBLE(trpenalty)) Jfl = FLogsum(Jfl, trpenalty + Jalpha[y][jp_y][dp_y]);
+      }
+      pA[0] = FLogsum(pA[0], Jfl + fl_bonus + (float) (log1p(-pow(2., -fl_bonus)) / log(2.))); /* log2(2^b - 1), stable for large b */
+    }
     if(cp9b->Lvalid[0]) pA[1] = Lalpha[0][jp_0][Lp_0];
     if(cp9b->Rvalid[0]) pA[2] = Ralpha[0][jp_0][Lp_0];
     if(cp9b->Tvalid[0]) pA[3] = Talpha[0][jp_0][Lp_0];
@@ -4989,6 +5015,7 @@ cm_TrStochasticParsetreeHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char pre
 	      trpenalty = (cm->flags & CMH_LOCAL_BEGIN) ? cm->trp->l_ptyAA[pty_idx][y] : cm->trp->g_ptyAA[pty_idx][y];
 	      if(NOT_IMPOSSIBLE(trpenalty)) { 
 		if(            do_J && cp9b->Jvalid[y])   pA[y] = trpenalty + Jalpha[y][jp_y][dp_y];   
+		if(do_J && cp9b->Jvalid[y] && fl_bonus != 0. && cm_tr_IsFullLengthEntry(cm, y)) pA[y] += fl_bonus; /* see cm_tr_FullLengthBonus() */
 		if(filled_L && do_L && cp9b->Lvalid[y])   pA[y] = trpenalty + Lalpha[y][jp_y][dp_y];
 		if(filled_R && do_R && cp9b->Rvalid[y])   pA[y] = trpenalty + Ralpha[y][jp_y][dp_y];
 		if(filled_T && do_T && cp9b->Tvalid[y] && cm->sttype[y] == B_st) { 
@@ -5004,6 +5031,7 @@ cm_TrStochasticParsetreeHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, char pre
 	b_mode = v_mode; /* can't change mode out of a S_st */
 	trpenalty = (cm->flags & CMH_LOCAL_BEGIN) ? cm->trp->l_ptyAA[pty_idx][b] : cm->trp->g_ptyAA[pty_idx][b];
 	fsc += trpenalty;
+	if(fl_bonus != 0. && b_mode == TRMODE_J && cm_tr_IsFullLengthEntry(cm, b)) fsc += fl_bonus; /* score under the full-length bonus */
 	yoffset = USED_TRUNC_BEGIN; 
 	/* set the truncation penalty parameter of the parsetree */
 	tr->trpenalty = trpenalty;

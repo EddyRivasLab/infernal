@@ -473,6 +473,55 @@ cm_tr_penalties_IdxForPass(int pass_idx)
   }
 }
 
+/* Function: cm_tr_IsFullLengthEntry()
+ * Date:     EPN, Wed Dec 30 2026 (w/Claude)
+ *
+ * Purpose:  Return TRUE if a truncated begin into state <v> is a
+ *           full-length entry, i.e. its consensus subtree spans
+ *           1..clen: the first state of node 1 (cm->nodemap[1]) or
+ *           one of ROOT_S's insert states ROOT_IL, ROOT_IR. These
+ *           are the states that share node 1's penalty in
+ *           cm_tr_penalties_Create(). Every other J-mode entry is a
+ *           local begin into an internal state.
+ */
+int
+cm_tr_IsFullLengthEntry(CM_t *cm, int v)
+{
+  if (cm->nodes < 2)          return FALSE;
+  if (v == cm->nodemap[1])    return TRUE;
+  if (cm->ndidx[v] == 0 && (cm->sttype[v] == IL_st || cm->sttype[v] == IR_st)) return TRUE; /* ROOT_IL, ROOT_IR */
+  return FALSE;
+}
+
+/* Function: cm_tr_FullLengthBonus()
+ * Date:     EPN, Wed Dec 30 2026 (w/Claude)
+ *
+ * Purpose:  Return the bonus, in bits, that truncated alignment adds
+ *           to full-length entries when it picks the alignment mode
+ *           (J, L, R or T), or 0. if the mode is preset by the caller
+ *           (e.g. a hit alignment whose mode the search already
+ *           determined), so the bonus only acts where the mode is
+ *           chosen.
+ *
+ *           The design prior (cm_tr_penalties_Create()) makes every
+ *           (start, end) fragment, including full length, equally
+ *           likely, so a full-length sequence is often called
+ *           truncated. With bonus b, full-length entries are treated
+ *           as 2^b times as likely as any single fragment, a relative
+ *           weight combined by logsum (the same convention as the null3
+ *           prior, ScoreCorrectionNull3()). Callers compare
+ *           logsum(JFL + b, JO) (Inside) or max(JFL + b, JO) (CYK) with
+ *           the L, R and T scores, where JFL is the J-mode root score
+ *           over full-length entries and JO over all other J entries,
+ *           and report that J score for a J-mode alignment. Within a
+ *           mode the DP is unchanged.
+ */
+float
+cm_tr_FullLengthBonus(CM_t *cm, char preset_mode)
+{
+  return (preset_mode == TRMODE_UNKNOWN) ? cm->trbonus : 0.;
+}
+
 /* Function: cm_tr_penalties_Validate()
  * Date:     EPN, Fri Jan 27 14:57:04 2012
  *

@@ -13,6 +13,13 @@
 # that missed the shift shows up as a difference of c bits or more
 # between the reported score and the --tfile score.
 #
+# In truncated alignment (the default and -g), a full-length parse's
+# reported score also includes cmalign's full-length bonus (--trbonus,
+# default 4 bits), a prior weight on the alignment mode that is not part
+# of the parse score: for a J-mode parse that begins at a full-length
+# entry (ROOT_IL, ROOT_IR or node 1's first state, states 1-3) the
+# expected difference is that bonus, otherwise 0.
+#
 # The sequences are three emitted tRNAs (emitted-tRNA.fa), each also
 # truncated at the 5' end, the 3' end and both ends, and with a 40 nt
 # insertion. The test fails if the local-mode parses don't use EL
@@ -33,6 +40,7 @@ use lib "$srcdir/testsuite";  # The BEGIN is necessary to make this work: sets $
 use i1;
 
 $tol = 0.015; # both scores are printed with 2 decimals
+$trbonus = 4.;  # cmalign's default --trbonus
 
 if (! -x "$builddir/src/cmalign") { die "FAIL: didn't find cmalign binary in $builddir/src\n"; }
 $cmfile  = "$srcdir/testsuite/tRNA1415G.c.cm";
@@ -79,13 +87,14 @@ foreach $opts ("", "--notrunc", "-g") {
     }
 
     # parse scores, EL residues and marginal modes from the --tfile
-    %tfH = (); %elH = (); %margH = (); $name = "";
+    %tfH = (); %elH = (); %margH = (); %flH = (); $name = "";
     open(TF, "$tmppfx.tfile") || die "FAIL: couldn't open $tmppfx.tfile\n";
     while ($line = <TF>) {
         if    ($line =~ /^>(\S+)/)               { $name = $1; $elH{$name} = 0; $margH{$name} = 0; }
         elsif ($line =~ /^\s+SCORE:\s+(\S+) bits/) { $tfH{$name} = $1; }
-        elsif ($line =~ /^\s+\d+\s+(\d+)\S*\s+(\d+)\S*\s+\d+(\S+)\s+(\S+)/) {
-            ($i, $j, $st, $mode) = ($1, $2, $3, $4);
+        elsif ($line =~ /^\s+(\d+)\s+(\d+)\S*\s+(\d+)\S*\s+(\d+)(\S+)\s+(\S+)/) {
+            ($row, $i, $j, $v, $st, $mode) = ($1, $2, $3, $4, $5, $6);
+            if ($row == 1) { $flH{$name} = ($mode eq "Joint" && $v <= 3) ? 1 : 0; } # first state after ROOT_S
             if ($st eq "EL" && $j >= $i)              { $elH{$name} += $j - $i + 1; }
             if ($mode eq "Left" || $mode eq "Right")  { $margH{$name}++; }
         }
@@ -94,8 +103,9 @@ foreach $opts ("", "--notrunc", "-g") {
 
     foreach $name (keys %repH) {
         if (! exists $tfH{$name}) { die "FAIL: no --tfile score for $name (cmalign --cyk $opts)\n"; }
-        if (abs($repH{$name} - $tfH{$name}) > $tol) {
-            die sprintf("FAIL: cmalign --cyk %s: %s reported score %s, parse score %s\n", $opts, $name, $repH{$name}, $tfH{$name});
+        $expdiff = ($opts ne "--notrunc" && $flH{$name}) ? $trbonus : 0.;
+        if (abs($repH{$name} - $tfH{$name} - $expdiff) > $tol) {
+            die sprintf("FAIL: cmalign --cyk %s: %s reported score %s, parse score %s (expected difference %g)\n", $opts, $name, $repH{$name}, $tfH{$name}, $expdiff);
         }
         if ($opts eq "")          { if ($elH{$name} > 0) { $nEL_local++;   } if ($margH{$name} > 0) { $nmarg_local++; } }
         if ($opts eq "--notrunc") { if ($elH{$name} > 0) { $nEL_notrunc++; } }

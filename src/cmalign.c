@@ -173,6 +173,7 @@ static ESL_OPTIONS options[] = {
   { "--sample",      eslARG_NONE,       FALSE, NULL,        NULL,    ALGOPTS,        NULL,     "--small", "sample alignment of each seq from posterior distribution",        2 },
   { "--seed",         eslARG_INT,       "181", NULL,      "n>=0",       NULL,  "--sample",          NULL, "w/--sample, set RNG seed to <n> (if 0: one-time arbitrary seed)", 2 },
   { "--notrunc",     eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,          NULL, "do not use truncated alignment algorithm",                        2 },
+  { "--trbonus",     eslARG_REAL,       "4.0", NULL,     "x>=0.",       NULL,        NULL,   "--notrunc", "favor full-length over truncated alignment by <x> bits (0: v1.1)", 2 },
   { "--hmm",         eslARG_NONE,       FALSE, NULL,        NULL,       NULL,        NULL,         NULL, "align with the p7 HMM only, no CM; -g acts only w/--notrunc",    2 },
   { "--hmmvit",      eslARG_NONE,       FALSE, NULL,        NULL,       NULL,   "--hmm", "--hmmnoband", "w/--hmm, use Viterbi traces (faster, less accurate)",               2 },
   { "--hmmnoband",   eslARG_NONE,       FALSE, NULL,        NULL,       NULL,   "--hmm",   "--hmmvit", "w/--hmm, do not use p7 bands for OA alignment",                  2 },
@@ -4028,6 +4029,8 @@ output_header(FILE *ofp, const ESL_GETOPTS *go, char *cmfile, char *sqfile, CM_t
     else                                       fprintf(ofp, "# random number seed set to:                   %d\n", esl_opt_GetInteger(go, "--seed"));
   }
   if (esl_opt_IsUsed(go, "--notrunc"))   {  fprintf(ofp, "# truncated sequence alignment mode:           off\n"); }
+  if (esl_opt_IsUsed(go, "--trbonus"))   {  fprintf(ofp, "# full-length bonus in truncated alignment:    %g bits%s\n", esl_opt_GetReal(go, "--trbonus"),
+                                                    esl_opt_GetBoolean(go, "--hmm") ? " [no effect: HMM-only alignment]" : ""); }
   if (esl_opt_IsUsed(go, "--hmm"))       {  fprintf(ofp, "# alignment method:                            p7 HMM only (no CM)%s\n",
                                                     hmm_autoswitched ? " [auto-selected for a 0-basepair CM; --nohmm to use the CM]" : ""); }
   if (hmm_kept_cm_opt != NULL)           {  fprintf(ofp, "# alignment method:                            CM [%s given; the default for a 0-basepair CM is its HMM]\n", hmm_kept_cm_opt); }
@@ -4330,6 +4333,7 @@ initialize_cm(const ESL_GETOPTS *go, struct cfg_s *cfg, char *errbuf, CM_t *cm)
   
   cm->tau    = esl_opt_GetReal(go, "--tau");
   cm->maxtau = esl_opt_GetReal(go, "--maxtau");
+  cm->trbonus = esl_opt_GetReal(go, "--trbonus"); /* full-length bonus in truncated alignment's mode choice, see cm_tr_FullLengthBonus() */
   /* One p7 band pad for both modes that use p7 bands (brief 26_0821-124).
    * Before, --p7band used --p7padplus (default 7) and --hmm used the CM's
    * built-in p7bpad (10). */

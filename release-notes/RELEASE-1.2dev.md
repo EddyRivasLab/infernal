@@ -148,9 +148,10 @@
    657 Rfam families with CLEN below 1000, and 3.9 times less on
    held-out and seed SSU and LSU rRNA (CLEN 1000 to 4000). On held-out
    Rfam seed sequences, aligned whole and with known amounts cut from
-   their ends, 0.2% to 0.6% of alignments differ from 1.1.5's (2% to
-   5% for four rRNA models), and the fraction of residues aligned to
-   their curated column is the same.
+   their ends, without the full-length bonus described below
+   (`--trbonus 0`), 0.2% to 0.6% of alignments differ from 1.1.5's
+   (2% to 5% for four rRNA models), and the fraction of residues
+   aligned to their curated column is the same.
    Besides the changes below, the default tail loss probability for
    the HMM bands (`--tau`) is now 1e-6 (it was 1e-7). On that
    benchmark this cut CPU time by 20% to 23% below CLEN 1000, left
@@ -202,6 +203,37 @@
    not match the model goes to insert states or to the unaligned
    ends, never to a `~` local-end column; the closest CM alignment is
    `-g` (`--nohmm -g` for a model with no basepairs).
+
+ * **`cmalign` calls full-length sequences truncated less often.**
+   Truncated alignment (the default) treated a full-length alignment
+   as just one of all the possible fragments of the model, so it often
+   called full-length sequences truncated. It now gives full-length
+   alignments a 4-bit bonus when it decides whether a sequence is full
+   length or truncated (5', 3' or both). On held-out Rfam seed
+   sequences, the fraction of full-length sequences called truncated
+   falls from about 14% to about 6%; the fraction of sequences missing
+   1-5 nucleotides at an end that are called full length rises from
+   about 6% to about 9%.
+   - What changes in the output: the `trunc` label, the `cm from`/`cm
+     to` span and the alignment of a sequence whose decision flips, and
+     the `bit sc` of every alignment labeled `no` (not truncated) in
+     truncated mode, which now includes the bonus on its full-length
+     part (up to 4 bits higher than in 1.1, usually close to 4, even
+     when the alignment is unchanged). Scores of alignments labeled
+     5', 3' or 5'&3' are unchanged, and `--tfile` parse scores do not
+     include the bonus.
+   - The new `--trbonus <x>` option sets the bonus in bits;
+     `--trbonus 0` restores 1.1's choice between full-length and
+     truncated alignment. `--notrunc` is still the
+     best choice for sequences known to be full length.
+   - `cmbuild --refine` uses the same default bonus and has no option
+     to change it (`cmbuild --notrunc` turns truncated alignment off).
+     `cmsearch` and `cmscan` are unchanged, and so is HMM-only
+     alignment (`cmalign --hmm`, the default for models with no base
+     pairs).
+   - This changes the truncated alignment model of Kolbe and Eddy
+     (2009), in which every fragment, including full length, was
+     equally likely a priori.
 
  * **`cmalign` stops with an error when a sequence has no valid
    truncated alignment within the HMM bands.** Earlier versions

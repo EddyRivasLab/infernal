@@ -144,6 +144,7 @@ CreateCMShell(void)
   cm->p7_ibv_width     = 20;             /* default fixed-width pad W around argmax-k pin (brief 26_0430-140, --p7ibv-width) */
   cm->null2_omega  = V1P0_NULL2_OMEGA;   /* will be redefined upon reading cmfile (if CM was created by Infernal version later than 1.0.2) */
   cm->null3_omega  = V1P0_NULL3_OMEGA;   /* will be redefined upon reading cmfile (if CM was created by Infernal version later than 1.0.2) */ 
+  cm->trbonus      = DEFAULT_TRBONUS;    /* full-length bonus in truncated alignment's mode choice; cmalign --trbonus */
   cm->cp9          = NULL;          
   cm->Lcp9         = NULL;          
   cm->Rcp9         = NULL;          
@@ -3302,6 +3303,7 @@ cm_Clone(CM_t *cm, char *errbuf, CM_t **ret_cm)
   new->pend        = cm->pend;
   new->null2_omega = cm->null2_omega;
   new->null3_omega = cm->null3_omega;
+  new->trbonus     = cm->trbonus;
   new->el_selfsc   = cm->el_selfsc;
   new->iel_selfsc  = cm->iel_selfsc;
   new->tau         = cm->tau;

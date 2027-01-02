@@ -87,6 +87,7 @@
 #define DEFAULT_ETARGET             0.59           /* EPN 07.10.07 (formerly (v0.7->v0.8)= 2.-0.54 = 1.46 */
 #define DEFAULT_NULL2_OMEGA         0.000015258791 /* 1/(2^16), the hard-coded prior probability of the null2 model */
 #define DEFAULT_NULL3_OMEGA         0.000015258791 /* 1/(2^16), the hard-coded prior probability of the null3 model */
+#define DEFAULT_TRBONUS             4.0            /* bits favoring full-length over truncated alignment when cmalign picks the truncation mode (--trbonus) */
 #define V1P0_NULL2_OMEGA            0.03125        /* 1/(2^5),  the prior probability of the null2 model for v0.56->v1.0.2 */
 #define V1P0_NULL3_OMEGA            0.03125        /* 1/(2^5),  the prior probability of the null3 model for v0.56->v1.0.2 */
 #define DEFAULT_EL_SELFPROB         0.94
@@ -1948,6 +1949,7 @@ typedef struct cm_s {
 
   float  null2_omega;   /* prior probability of the null2 model (if it is used) */
   float  null3_omega;   /* prior probability of the null3 model (if it is used) */
+  float  trbonus;       /* bits added to full-length entries when truncated alignment picks its mode (cmalign --trbonus); not saved in CM files */
 
   int    flags;		/* status flags                                    */
 
@@ -3183,10 +3185,10 @@ extern int   cm_CheckptTrAlignHB_Qualifies(CM_t *cm);
 extern int   cm_CheckptTrOptAccAlignHB_Qualifies(CM_t *cm);
 extern int   cm_CheckptTrAlignHB  (CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char preset_mode, int pass_idx, CM_TR_HB_EMIT_MX *emit_mx, char **ret_ppstr, Parsetree_t **ret_tr, char *ret_mode, float *ret_avgpp, float *ret_sc);
 /* brief 26_0610-078 R2: checkpointed, COMBINED-MODE (J/L/R/T) k*-DISCOVERING truncated CYK (no external kpin/preset mode); structured (bps>0), GLOBAL/non-truncated-local/no-EL only */
-extern int   cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, int pass_idx, Parsetree_t **ret_tr, char *ret_mode, float *ret_sc);
+extern int   cm_CheckptTrCYKAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, int pass_idx, float fl_bonus, Parsetree_t **ret_tr, char *ret_mode, float *ret_sc);
 /* rung-4 (R4.2a, brief 26_0610-053): pinned truncated structured (bps>0) posterior */
 extern int   cm_PinTrPostAlignHB  (CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char preset_mode, int pass_idx, CM_TR_HB_EMIT_MX *emit_mx, int *bkind, int *kpin, char *bbmode, char *blmode, char *brmode, float *ret_sc, char *ret_mode);
-extern int   cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char preset_mode, int pass_idx, CM_TR_HB_EMIT_MX *emit_mx, int *bkind, int *kpin, char *bbmode, char *blmode, char *brmode, float *ret_sc, char *ret_mode);
+extern int   cm_CheckptTrPostAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char preset_mode, int pass_idx, CM_TR_HB_EMIT_MX *emit_mx, int *bkind, int *kpin, char *bbmode, char *blmode, char *brmode, float fl_bonus, float *ret_sc, char *ret_mode);
 extern int   cm_PinTrOptAccAlignHB    (CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char preset_mode, int pass_idx, CM_TR_HB_EMIT_MX *emit_mx, int *bkind, int *kpin, char *bbmode, char *blmode, char *brmode, char **ret_ppstr, Parsetree_t **ret_tr, char *ret_mode, float *ret_avgpp, float *ret_pp);
 extern int   cm_CheckptTrOptAccAlignHB(CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit, char preset_mode, int pass_idx, CM_TR_HB_EMIT_MX *emit_mx, int *bkind, int *kpin, char *bbmode, char *blmode, char *brmode, char **ret_ppstr, Parsetree_t **ret_tr, char *ret_mode, float *ret_avgpp, float *ret_pp);
 extern int   cm_CYKInsideAlign    (CM_t *cm, char *errbuf, ESL_DSQ *dsq, int L, float size_limit,               CM_MX    *mx, CM_SHADOW_MX    *shmx, int *ret_b, float *ret_sc);
@@ -3593,6 +3595,8 @@ extern void             cm_tr_penalties_Dump(FILE *fp, const CM_t *cm, const CM_
 extern float            cm_tr_penalties_Sizeof(CM_TR_PENALTIES *trp);
 extern void             cm_tr_penalties_Destroy(CM_TR_PENALTIES *trp);
 extern int              cm_tr_penalties_IdxForPass(int pass_idx);
+extern int              cm_tr_IsFullLengthEntry(CM_t *cm, int v);
+extern float            cm_tr_FullLengthBonus(CM_t *cm, char preset_mode);
 
 /* Compatibility #defines -- TEMPORARY, remove before the 1.2 release.
  * Added by brief 26_0316-038; this comment rewritten by brief 26_0821-193.
